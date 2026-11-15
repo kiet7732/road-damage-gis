@@ -130,7 +130,7 @@ export default function App() {
   // Nếu vai trò là admin mà lọt vào đây -> Từ chối truy cập Mobile App
   if (currentUser && appRole === 'admin') {
     void clearMobileAuthSession();
-    return <MobileReporterApp key="unified-auth" />;
+    return <MobileReporterApp key="unified-auth" allowEngineerLogin />;
   }
 
   // Vai trò Kỹ sư hiện trường -> Tự động nạp App Kỹ sư hiện trường
@@ -144,7 +144,7 @@ export default function App() {
   }
 
   // 2. Khi chưa đăng nhập: Luôn nạp Cổng đăng nhập thống nhất (dùng cho Người dân & Kỹ sư)
-  return <MobileReporterApp key="unified-auth" />;
+  return <MobileReporterApp key="unified-auth" allowEngineerLogin />;
 }
 
 const styles = StyleSheet.create({

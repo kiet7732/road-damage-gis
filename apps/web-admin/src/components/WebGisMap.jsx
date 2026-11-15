@@ -1,8 +1,7 @@
 import 'leaflet/dist/leaflet.css';
-import L from 'leaflet';
 
 import { Fragment, memo, useEffect, useMemo, useState } from 'react';
-import { GeoJSON, MapContainer, Marker, Polyline, Popup, TileLayer, ZoomControl } from 'react-leaflet';
+import { MapContainer, Marker, TileLayer, ZoomControl } from 'react-leaflet';
 import { UI_COLORS } from '../constants/statusColors';
 import { getEffectiveDamageType } from '../utils/reportDamage';
 import {
@@ -16,78 +15,23 @@ import {
 import {
   MapViewportBridge,
   MapFocusBridge,
+  MapResizeBridge,
   ZoomLevelIndicator,
   RoadSelectionMapBridge,
 } from './gis/MapBridges';
 import ClusterMarker from './gis/ClusterMarker';
 import MapDetailCard from './gis/MapDetailCard';
-
-const POINT_A_ICON = L.divIcon({
-  className: 'road-start-point-marker',
-  html: `
-    <div style="
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      background: #16A34A;
-      color: #ffffff;
-      font-weight: 800;
-      font-size: 13px;
-      border: 2.5px solid #ffffff;
-      box-shadow: 0 4px 12px rgba(22, 163, 74, 0.5);
-    ">A</div>
-  `,
-  iconSize: [28, 28],
-  iconAnchor: [14, 14],
-});
-
-const POINT_B_ICON = L.divIcon({
-  className: 'road-end-point-marker',
-  html: `
-    <div style="
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      background: #DC2626;
-      color: #ffffff;
-      font-weight: 800;
-      font-size: 13px;
-      border: 2.5px solid #ffffff;
-      box-shadow: 0 4px 12px rgba(220, 38, 38, 0.5);
-    ">B</div>
-  `,
-  iconSize: [28, 28],
-  iconAnchor: [14, 14],
-});
-
-const PROVINCE_BOUNDARY_OUTER_STYLE = {
-  color: '#3B82F6',
-  weight: 7,
-  opacity: 0.25,
-  fill: false,
-  interactive: false,
-};
-
-const PROVINCE_BOUNDARY_INNER_STYLE = {
-  color: '#1D4ED8',
-  weight: 3,
-  opacity: 0.92,
-  dashArray: '8, 6',
-  fillColor: '#2563EB',
-  fillOpacity: 0.06,
-  interactive: false,
-};
+import { ProvinceBoundaryBadge, ProvinceBoundaryLayers } from './gis/ProvinceBoundaryOverlay';
+import { RoadRestrictionsLayer } from './gis/RoadRestrictionsLayer';
 
 function WebGisMap({
   items = [],
   serverClusters = null,
   provinceBoundary = null,
+  wardBoundaries = null,
+  showWardBoundaries = false,
+  onToggleWardBoundaries = null,
+  activeWardFilter = '',
   managedProvince = null,
   onFitProvinceBoundary,
   initialLoading = false,
@@ -104,13 +48,24 @@ function WebGisMap({
   focusTarget = null,
   fitBoundsTarget = null,
   roadRestrictions = [],
+  selectedRestrictionId = null,
   isSelectingRoad = false,
   startPoint = null,
   endPoint = null,
+  routePreview = null,
+  isPreviewLoading = false,
+  snapHint = '',
   onRoadPointSelected = null,
+  onUpdateStartPoint = null,
+  onUpdateEndPoint = null,
+  onConfirmRoadSelection = null,
+  onRestartRoadSelection = null,
   onCancelRoadSelection = null,
+  onSelectRestriction = null,
+  onEditRestriction = null,
   onToggleRestrictionStatus = null,
   onDeleteRestriction = null,
+  layoutTrigger = '',
 }) {
   const safeItems = Array.isArray(items) ? items : [];
   const [activeZoom, setActiveZoom] = useState(zoom);
@@ -197,156 +152,33 @@ function WebGisMap({
           onViewportChange={onViewportChange}
           onZoomChange={setActiveZoom}
         />
+        <MapResizeBridge triggerKey={layoutTrigger} />
         <MapFocusBridge focusTarget={focusTarget} fitBoundsTarget={fitBoundsTarget} />
         <ZoomLevelIndicator activeZoom={activeZoom} totalCount={safeItems.length} />
-        <RoadSelectionMapBridge isSelecting={isSelectingRoad} onMapClick={onRoadPointSelected} />
+        <RoadSelectionMapBridge isSelecting={isSelectingRoad && !endPoint} onMapClick={onRoadPointSelected} />
 
-        {startPoint ? (
-          <Marker
-            position={[startPoint.latitude, startPoint.longitude]}
-            icon={POINT_A_ICON}
-          />
-        ) : null}
+        <RoadRestrictionsLayer
+          roadRestrictions={roadRestrictions}
+          selectedRestrictionId={selectedRestrictionId}
+          onSelectRestriction={onSelectRestriction}
+          onEditRestriction={onEditRestriction}
+          onToggleRestrictionStatus={onToggleRestrictionStatus}
+          onDeleteRestriction={onDeleteRestriction}
+          startPoint={isSelectingRoad || startPoint ? startPoint : null}
+          endPoint={isSelectingRoad || endPoint ? endPoint : null}
+          routePreview={routePreview}
+          isPreviewLoading={isPreviewLoading}
+          onUpdateStartPoint={isSelectingRoad ? onUpdateStartPoint : null}
+          onUpdateEndPoint={isSelectingRoad ? onUpdateEndPoint : null}
+        />
 
-        {endPoint ? (
-          <Marker
-            position={[endPoint.latitude, endPoint.longitude]}
-            icon={POINT_B_ICON}
-          />
-        ) : null}
-
-        {startPoint && endPoint ? (
-          <Polyline
-            positions={[
-              [startPoint.latitude, startPoint.longitude],
-              [endPoint.latitude, endPoint.longitude],
-            ]}
-            pathOptions={{
-              color: '#DC2626',
-              weight: 5,
-              dashArray: '8, 8',
-              opacity: 0.9,
-            }}
-          />
-        ) : null}
-
-        {roadRestrictions.map((restr) => {
-          const isDanger = restr.severity === 'danger';
-          const isInfo = restr.severity === 'info';
-          const outerColor = !restr.is_active ? '#94A3B8' : isDanger ? '#EF4444' : isInfo ? '#3B82F6' : '#F59E0B';
-          const innerColor = !restr.is_active ? '#64748B' : isDanger ? '#DC2626' : isInfo ? '#1D4ED8' : '#D97706';
-          const positions = [
-            [restr.start_latitude, restr.start_longitude],
-            [restr.end_latitude, restr.end_longitude],
-          ];
-
-          return (
-            <Fragment key={restr.id}>
-              <Polyline
-                positions={positions}
-                pathOptions={{
-                  color: outerColor,
-                  weight: 12,
-                  opacity: 0.35,
-                }}
-              />
-              <Polyline
-                positions={positions}
-                pathOptions={{
-                  color: innerColor,
-                  weight: 6,
-                  dashArray: restr.is_active ? '10, 8' : '4, 4',
-                  opacity: restr.is_active ? 0.95 : 0.5,
-                }}
-              >
-                <Popup>
-                  <div style={{ minWidth: 220, padding: 4 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
-                      <span
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 700,
-                          padding: '2px 8px',
-                          borderRadius: 6,
-                          backgroundColor: restr.is_active ? '#FEE2E2' : '#F1F5F9',
-                          color: restr.is_active ? '#B91C1C' : '#64748B',
-                        }}
-                      >
-                        {restr.is_active ? '⛔ Hạn chế lưu thông' : '○ Đã gỡ bỏ'}
-                      </span>
-                    </div>
-                    <strong style={{ fontSize: 14, color: '#0F172A', display: 'block', marginBottom: 2 }}>
-                      {restr.road_name}
-                    </strong>
-                    <div style={{ fontSize: 11.5, color: '#64748B', marginBottom: 6 }}>
-                      {[restr.ward, restr.district, restr.province].filter(Boolean).join(', ')}
-                    </div>
-                    <div style={{ fontSize: 12, color: '#334155', marginBottom: 6, lineHeight: 1.4 }}>
-                      <strong>Lý do:</strong> {restr.reason}
-                    </div>
-                    <div style={{ fontSize: 11, color: '#64748B', marginBottom: 8 }}>
-                      Từ: {restr.start_date ? new Date(restr.start_date).toLocaleDateString('vi-VN') : ''}
-                      {restr.end_date ? ` - Đến: ${new Date(restr.end_date).toLocaleDateString('vi-VN')}` : ''}
-                    </div>
-                    <div style={{ display: 'flex', gap: 6, paddingTop: 6, borderTop: '1px solid #E2E8F0' }}>
-                      {onToggleRestrictionStatus ? (
-                        <button
-                          type="button"
-                          onClick={() => onToggleRestrictionStatus(restr.id, !restr.is_active)}
-                          style={{
-                            flex: 1,
-                            padding: '5px 8px',
-                            borderRadius: 6,
-                            border: '1px solid #CBD5E1',
-                            backgroundColor: restr.is_active ? '#FEF2F2' : '#F0FDF4',
-                            color: restr.is_active ? '#DC2626' : '#16A34A',
-                            fontSize: 11.5,
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {restr.is_active ? 'Gỡ bỏ' : 'Bật lại'}
-                        </button>
-                      ) : null}
-                      {onDeleteRestriction ? (
-                        <button
-                          type="button"
-                          onClick={() => onDeleteRestriction(restr.id)}
-                          style={{
-                            padding: '5px 8px',
-                            borderRadius: 6,
-                            border: '1px solid #E2E8F0',
-                            backgroundColor: '#F8FAFC',
-                            color: '#64748B',
-                            fontSize: 11.5,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          Xóa
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                </Popup>
-              </Polyline>
-            </Fragment>
-          );
-        })}
-
-        {provinceBoundary && Array.isArray(provinceBoundary.features) && provinceBoundary.features.length > 0 ? (
-          <>
-            <GeoJSON
-              key={`boundary-outer-${provinceBoundary.province || 'active'}`}
-              data={provinceBoundary}
-              style={PROVINCE_BOUNDARY_OUTER_STYLE}
-            />
-            <GeoJSON
-              key={`boundary-inner-${provinceBoundary.province || 'active'}`}
-              data={provinceBoundary}
-              style={PROVINCE_BOUNDARY_INNER_STYLE}
-            />
-          </>
-        ) : null}
+        <ProvinceBoundaryLayers
+          provinceBoundary={provinceBoundary}
+          wardBoundaries={wardBoundaries}
+          showWardBoundaries={showWardBoundaries}
+          activeWardFilter={activeWardFilter}
+          disableWardInteraction={isSelectingRoad}
+        />
 
         {clusters.map((cluster) => {
           const isCluster = cluster.type === 'cluster' && cluster.count > 1;
@@ -395,15 +227,6 @@ function WebGisMap({
         </div>
       ) : null}
 
-      {!initialLoading && !error && safeItems.length === 0 ? (
-        <div style={styles.overlayEmpty}>
-          <div style={styles.emptyCard}>
-            <strong style={styles.emptyTitle}>Không có vị trí hư hỏng phù hợp</strong>
-            <span style={styles.emptyDescription}>Mở rộng vùng xem hoặc đổi bộ lọc.</span>
-          </div>
-        </div>
-      ) : null}
-
       {refreshing && safeItems.length === 0 && !error ? (
         <div style={styles.refreshHint}>
           <span style={styles.refreshDot} />
@@ -411,28 +234,24 @@ function WebGisMap({
         </div>
       ) : null}
 
-      {provinceBoundary && Array.isArray(provinceBoundary.features) && provinceBoundary.features.length > 0 ? (
-        <div style={styles.boundaryBadge} title={provinceBoundary.road_management_authority || ''}>
-          <span style={styles.boundaryDot} />
-          <div style={styles.boundaryCopy}>
-            <strong style={styles.boundaryTitle}>
-              Khoanh vùng ranh giới: {provinceBoundary.display_name || provinceBoundary.province}
-            </strong>
-            <span style={styles.boundarySub}>
-              {managedProvince
-                ? '🔒 Phạm vi vùng được phân quyền quản lý'
-                : provinceBoundary.road_management_authority || 'Ranh giới địa giới hành chính cấp tỉnh'}
-            </span>
-          </div>
-          {onFitProvinceBoundary ? (
-            <button
-              type="button"
-              onClick={onFitProvinceBoundary}
-              style={styles.fitBoundaryBtn}
-              title="Căn chỉnh bản đồ bao quát toàn bộ ranh giới vùng quản lý"
-            >
-              Căn toàn vùng
-            </button>
+      {(provinceBoundary && Array.isArray(provinceBoundary.features) && provinceBoundary.features.length > 0) ||
+      (!initialLoading && !error && safeItems.length === 0) ? (
+        <div style={styles.bottomOverlayStack}>
+          <ProvinceBoundaryBadge
+            provinceBoundary={provinceBoundary}
+            managedProvince={managedProvince}
+            showWardBoundaries={showWardBoundaries}
+            onToggleWardBoundaries={onToggleWardBoundaries}
+            onFitProvinceBoundary={onFitProvinceBoundary}
+          />
+
+          {!initialLoading && !error && safeItems.length === 0 ? (
+            <div style={styles.overlayEmpty}>
+              <div style={styles.emptyCard}>
+                <strong style={styles.emptyTitle}>Không có vị trí hư hỏng phù hợp</strong>
+                <span style={styles.emptyDescription}>Mở rộng vùng xem hoặc đổi bộ lọc.</span>
+              </div>
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -442,20 +261,62 @@ function WebGisMap({
           <div style={styles.selectionBannerCopy}>
             <span style={styles.selectionDot} />
             <strong style={styles.selectionTitle}>
-              {!startPoint
-                ? '📍 Bước 1: Nhấp trên bản đồ để chọn Điểm bắt đầu (🟢 Điểm A)'
-                : '📍 Bước 2: Nhấp trên bản đồ để chọn Điểm kết thúc (🔴 Điểm B)'}
+              {snapHint ||
+                (!startPoint
+                  ? 'Bước 1: Nhấp trên bản đồ để chọn Điểm bắt đầu (A) — tự khít tim đường'
+                  : !endPoint
+                  ? 'Bước 2: Nhấp trên bản đồ để chọn Điểm kết thúc (B) — tự khít & tô viền tuyến'
+                  : 'Đã tô viền lộ trình hạn chế — Kéo điểm A/B để tinh chỉnh')}
             </strong>
           </div>
-          {onCancelRoadSelection ? (
-            <button
-              type="button"
-              onClick={onCancelRoadSelection}
-              style={styles.cancelSelectionBtn}
-            >
-              Hủy thao tác
-            </button>
-          ) : null}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            {endPoint && onConfirmRoadSelection ? (
+              <button
+                type="button"
+                onClick={onConfirmRoadSelection}
+                disabled={isPreviewLoading}
+                style={{
+                  border: 'none',
+                  borderRadius: 8,
+                  padding: '6px 12px',
+                  backgroundColor: '#16A34A',
+                  color: '#FFFFFF',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {isPreviewLoading ? 'Đang định tuyến...' : 'Lưu đoạn đường này'}
+              </button>
+            ) : null}
+            {endPoint && onRestartRoadSelection ? (
+              <button
+                type="button"
+                onClick={onRestartRoadSelection}
+                style={{
+                  border: '1px solid #CBD5E1',
+                  borderRadius: 8,
+                  padding: '6px 10px',
+                  backgroundColor: '#FFFFFF',
+                  color: '#334155',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Chọn lại
+              </button>
+            ) : null}
+            {onCancelRoadSelection ? (
+              <button
+                type="button"
+                onClick={onCancelRoadSelection}
+                style={styles.cancelSelectionBtn}
+              >
+                Hủy thao tác
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
@@ -471,58 +332,18 @@ function WebGisMap({
 export default memo(WebGisMap);
 
 const styles = {
-  boundaryBadge: {
+  bottomOverlayStack: {
     position: 'absolute',
     bottom: 18,
     left: 16,
+    right: 68,
     zIndex: 660,
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 10,
-    padding: '8px 14px',
-    borderRadius: 14,
-    background: 'rgba(255, 255, 255, 0.95)',
-    border: '1.5px solid #93C5FD',
-    boxShadow: '0 8px 24px rgba(29, 78, 216, 0.16)',
-    maxWidth: 'calc(100% - 96px)',
-  },
-  boundaryDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 999,
-    background: '#1D4ED8',
-    boxShadow: '0 0 0 3px rgba(59, 130, 246, 0.25)',
-    flexShrink: 0,
-  },
-  boundaryCopy: {
     display: 'flex',
-    flexDirection: 'column',
-    gap: 1,
-    minWidth: 0,
-  },
-  boundaryTitle: {
-    fontSize: 12.5,
-    fontWeight: 800,
-    color: '#1E3A8A',
-    lineHeight: 1.25,
-  },
-  boundarySub: {
-    fontSize: 11,
-    fontWeight: 600,
-    color: '#475569',
-    lineHeight: 1.25,
-  },
-  fitBoundaryBtn: {
-    padding: '5px 10px',
-    borderRadius: 8,
-    border: '1px solid #BFDBFE',
-    background: '#EFF6FF',
-    color: '#1D4ED8',
-    fontSize: 11.5,
-    fontWeight: 700,
-    cursor: 'pointer',
-    whiteSpace: 'nowrap',
-    flexShrink: 0,
+    flexWrap: 'wrap-reverse',
+    alignItems: 'flex-end',
+    justifyContent: 'flex-start',
+    gap: 10,
+    pointerEvents: 'none',
   },
   mapCanvas: {
     position: 'relative',
@@ -533,7 +354,7 @@ const styles = {
     minHeight: 0,
     overflow: 'hidden',
     border: `1px solid ${UI_COLORS.border}`,
-    borderRadius: 24,
+    borderRadius: 18,
     background: '#E5E7EB',
   },
   mapContainer: {
@@ -565,11 +386,7 @@ const styles = {
     fontSize: 14,
   },
   overlayEmpty: {
-    position: 'absolute',
-    bottom: 16,
-    left: '50%',
-    transform: 'translateX(-50%)',
-    zIndex: 700,
+    maxWidth: '100%',
     pointerEvents: 'none',
   },
   emptyCard: {
@@ -597,8 +414,8 @@ const styles = {
   },
   refreshHint: {
     position: 'absolute',
-    top: 76,
-    left: 16,
+    top: 14,
+    left: 14,
     zIndex: 680,
     display: 'inline-flex',
     alignItems: 'center',
@@ -622,7 +439,7 @@ const styles = {
   },
   selectionBanner: {
     position: 'absolute',
-    top: 20,
+    top: 14,
     left: '50%',
     transform: 'translateX(-50%)',
     zIndex: 900,

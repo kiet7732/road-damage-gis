@@ -8,25 +8,39 @@ type MenuOptionRowProps = {
   subtitle?: string;
   onPress?: () => void;
   badgeLabel?: string | null;
+  disabled?: boolean;
 };
 
-export default function MenuOptionRow({ icon, title, subtitle, onPress, badgeLabel }: MenuOptionRowProps) {
+export default function MenuOptionRow({
+  icon,
+  title,
+  subtitle,
+  onPress,
+  badgeLabel,
+  disabled = false,
+}: MenuOptionRowProps) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      disabled={disabled}
       hitSlop={6}
       onPress={onPress}
-      style={({ pressed }) => [styles.container, pressed && styles.pressed]}
+      style={({ pressed }) => [
+        styles.container,
+        disabled && styles.disabled,
+        pressed && !disabled && styles.pressed,
+      ]}
     >
       <View style={styles.iconWrapper}>
         <AppIcon name={icon} size={iconSize.md} color={colors.primaryDark} containerSize={24} />
       </View>
       <View style={styles.content}>
-        <Text selectable numberOfLines={1} ellipsizeMode="tail" style={styles.title}>
+        <Text selectable={false} numberOfLines={1} ellipsizeMode="tail" style={styles.title}>
           {title}
         </Text>
         {subtitle ? (
-          <Text selectable numberOfLines={1} ellipsizeMode="tail" style={styles.subtitle}>
+          <Text selectable={false} numberOfLines={1} ellipsizeMode="tail" style={styles.subtitle}>
             {subtitle}
           </Text>
         ) : null}
@@ -58,6 +72,9 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.75,
     transform: [{ scale: 0.99 }],
+  },
+  disabled: {
+    opacity: 0.6,
   },
   iconWrapper: {
     width: 40,

@@ -97,6 +97,10 @@ def _error_code_from_status(status_code: int) -> str:
 
 
 def _http_error_message(status_code: int, detail: object) -> str:
+    if isinstance(detail, dict):
+        msg = detail.get("message")
+        if isinstance(msg, str) and msg.strip():
+            return msg
     if isinstance(detail, str) and detail.strip():
         return detail
 
@@ -131,11 +135,16 @@ async def http_exception_handler(
     exc: HTTPException,
 ) -> JSONResponse:
     details = exc.detail if not isinstance(exc.detail, str) else None
+    custom_error_code = (
+        exc.detail.get("error_code")
+        if isinstance(exc.detail, dict) and isinstance(exc.detail.get("error_code"), str)
+        else None
+    )
 
     return JSONResponse(
         status_code=exc.status_code,
         content=build_error_response(
-            error_code=_error_code_from_status(exc.status_code),
+            error_code=custom_error_code or _error_code_from_status(exc.status_code),
             message=_http_error_message(exc.status_code, exc.detail),
             details=details,
         ).model_dump(),
@@ -208,10 +217,13 @@ def readiness_check() -> JSONResponse:
         )
 
 
+from app.modules.notifications.router import router as notifications_router
+
 app.include_router(reports_router, prefix=settings.api_prefix)
 app.include_router(auth_router, prefix=settings.api_prefix)
 app.include_router(admin_users_router, prefix=settings.api_prefix)
 app.include_router(gis_router, prefix=settings.api_prefix)
+app.include_router(notifications_router, prefix=settings.api_prefix)
 app.mount(
     settings.normalized_upload_url_prefix,
     StaticFiles(directory=settings.resolved_upload_dir.parent),

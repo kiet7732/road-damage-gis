@@ -35,7 +35,7 @@ import ReportDetailPhotoViewerModal from './components/ReportDetailPhotoViewerMo
 type ReportDetailScreenProps = NativeStackScreenProps<RootStackParamList, 'ReportDetailScreen'>;
 
 export default function ReportDetailScreen({ route }: ReportDetailScreenProps) {
-  const { reportId } = route.params;
+  const { reportId, accessScope = 'own' } = route.params;
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const [report, setReport] = useState<ReportDetail | null>(null);
@@ -62,7 +62,7 @@ export default function ReportDetailScreen({ route }: ReportDetailScreenProps) {
     setError('');
 
     try {
-      const nextReport = await fetchReportDetail(reportId);
+      const nextReport = await fetchReportDetail(reportId, accessScope);
       if (!isMountedRef.current || latestRequestIdRef.current !== requestId) {
         return;
       }
@@ -79,7 +79,7 @@ export default function ReportDetailScreen({ route }: ReportDetailScreenProps) {
         setIsRefreshing(false);
       }
     }
-  }, [reportId]);
+  }, [reportId, accessScope]);
 
   const handleRefresh = () => {
     loadReport('refresh');

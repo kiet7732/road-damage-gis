@@ -1,12 +1,12 @@
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getFieldEngineerUiLabel } from '../../../../packages/shared-constants/src/engineerLabels';
 import { AppIcon, colors, iconSize, spacing, touchTarget, UnifiedLoginScreen } from '../../../../packages/mobile-shared/src';
 import { configureMobileApiClient } from '../services/configureApiClient';
-import { bootstrapEngineerSession, getCachedAuthUser } from '../services/authService';
+import { bootstrapEngineerSession, getCachedAuthUser, subscribeAuthState } from '../services/authService';
 import EngineerLoginScreen from '../features/auth/EngineerLoginScreen';
 import EngineerHomeScreen from '../features/home/EngineerHomeScreen';
 import EngineerMapScreen from '../features/map/EngineerMapScreen';
@@ -30,9 +30,17 @@ export default function Navigation() {
   const [isAuthReady, setIsAuthReady] = useState(Boolean(initialUser));
   const [authBootstrapError, setAuthBootstrapError] = useState('');
   const [authBootstrapAttempt, setAuthBootstrapAttempt] = useState(0);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
-    let isMounted = true;
+    isMountedRef.current = true;
+    const unsubscribeAuth = subscribeAuthState((user) => {
+      if (!user && isMountedRef.current) {
+        setIsAuthenticated(false);
+        setIsAuthReady(true);
+        setAuthBootstrapError('');
+      }
+    });
 
     const runSessionBootstrap = async () => {
       if (!initialUser) {
@@ -42,7 +50,7 @@ export default function Navigation() {
 
       try {
         const result = await bootstrapEngineerSession();
-        if (!isMounted) {
+        if (!isMountedRef.current) {
           return;
         }
 
@@ -61,20 +69,20 @@ export default function Navigation() {
 
         setIsAuthenticated(false);
       } catch {
-        if (!isMounted) {
+        if (!isMountedRef.current) {
           return;
         }
 
         setAuthBootstrapError('Không thể khởi tạo ứng dụng kỹ sư hiện trường. Vui lòng thử lại.');
       } finally {
-        if (isMounted) {
+        if (isMountedRef.current) {
           setIsAuthReady(true);
         }
       }
     };
 
     configureMobileApiClient(() => {
-      if (!isMounted) {
+      if (!isMountedRef.current) {
         return;
       }
 
@@ -86,7 +94,8 @@ export default function Navigation() {
     void runSessionBootstrap();
 
     return () => {
-      isMounted = false;
+      isMountedRef.current = false;
+      unsubscribeAuth();
     };
   }, [authBootstrapAttempt]);
 
@@ -106,7 +115,13 @@ export default function Navigation() {
   }
 
   return isAuthenticated ? (
-    <RootNavigator onLogout={() => setIsAuthenticated(false)} />
+    <RootNavigator
+      onLogout={() => {
+        if (isMountedRef.current) {
+          setIsAuthenticated(false);
+        }
+      }}
+    />
   ) : (
     <AuthNavigator onLogin={() => setIsAuthenticated(true)} />
   );
@@ -119,7 +134,7 @@ function AuthNavigator({ onLogin }: { onLogin: () => void }) {
       screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}
     >
       <AuthStack.Screen name="Login">
-        {() => <UnifiedLoginScreen onLogin={onLogin} />}
+        {() => <UnifiedLoginScreen onLogin={onLogin} expectedAppRole="engineer" />}
       </AuthStack.Screen>
     </AuthStack.Navigator>
   );

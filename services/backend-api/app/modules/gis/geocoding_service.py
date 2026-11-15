@@ -10,6 +10,12 @@ import httpx
 
 from app.config import Settings
 from app.modules.reports.repository import ReportRepository
+from app.provinces_data import (
+    infer_province_from_coordinates,
+    is_supported_canonical_province,
+    normalize_province_name,
+    sync_formatted_address_with_province,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -65,15 +71,15 @@ class VietnamAddressParser:
         "thanh pho hai phong": "Hải Phòng",
         "tp hải phòng": "Hải Phòng",
         "hai phong": "Hải Phòng",
-        "tỉnh bình dương": "Bình Dương",
-        "tinh binh duong": "Bình Dương",
-        "bình dương": "Bình Dương",
-        "binh duong": "Bình Dương",
+        "tỉnh bình dương": "TP. Hồ Chí Minh",
+        "tinh binh duong": "TP. Hồ Chí Minh",
+        "bình dương": "TP. Hồ Chí Minh",
+        "binh duong": "TP. Hồ Chí Minh",
         "tỉnh đồng nai": "Đồng Nai",
         "tinh dong nai": "Đồng Nai",
         "đồng nai": "Đồng Nai",
-        "tỉnh bà rịa - vũng tàu": "Bà Rịa - Vũng Tàu",
-        "bà rịa - vũng tàu": "Bà Rịa - Vũng Tàu",
+        "tỉnh bà rịa - vũng tàu": "TP. Hồ Chí Minh",
+        "bà rịa - vũng tàu": "TP. Hồ Chí Minh",
     }
 
     DISTRICT_PREPENDS = {
@@ -187,8 +193,16 @@ class VietnamAddressParser:
             "hamlet",
         ]
 
-        # First pass: check if any candidate already has official prefix
+        # First pass: check if any primary candidate already has official ward prefix
         for key in candidate_keys:
+            val = address.get(key)
+            if val and isinstance(val, str) and val.strip():
+                cleaned = cls._clean_text(val)
+                if cls._has_ward_prefix(cleaned):
+                    return cls._normalize_ward(cleaned)
+
+        # Post-merger OSM responses sometimes place 2-level wards into county/city_district/town
+        for key in ("county", "city_district", "town"):
             val = address.get(key)
             if val and isinstance(val, str) and val.strip():
                 cleaned = cls._clean_text(val)
@@ -215,19 +229,28 @@ class VietnamAddressParser:
         for key in candidate_keys:
             val = address.get(key)
             if val and isinstance(val, str) and val.strip():
-                return cls._normalize_district(cls._clean_text(val))
+                cleaned = cls._clean_text(val)
+                if cls._has_ward_prefix(cleaned):
+                    continue
+                if is_supported_canonical_province(cleaned):
+                    continue
+                return cls._normalize_district(cleaned)
 
         return None
 
     @classmethod
     def _extract_province(cls, address: dict[str, Any]) -> str | None:
-        candidate_keys = [
-            "city",
-            "state",
-            "province",
-            "region",
-        ]
-        for key in candidate_keys:
+        # Check higher-level administrative keys ("state", "province") before "city" so provincial cities
+        # like "Đồng Xoài" (Đồng Nai) or "Tân An" (Tây Ninh) do not shadow their parent merged province.
+        province_first_keys = ("state", "province", "region", "city")
+        for key in province_first_keys:
+            val = address.get(key)
+            if val and isinstance(val, str) and val.strip():
+                candidate = cls._normalize_province(cls._clean_text(val))
+                if is_supported_canonical_province(candidate):
+                    return candidate
+
+        for key in province_first_keys:
             val = address.get(key)
             if val and isinstance(val, str) and val.strip():
                 return cls._normalize_province(cls._clean_text(val))
@@ -342,6 +365,10 @@ class VietnamAddressParser:
         if lower_val in cls.PROVINCE_NORMALIZATIONS:
             return cls.PROVINCE_NORMALIZATIONS[lower_val]
 
+        canonical = normalize_province_name(val)
+        if canonical:
+            return canonical
+
         # Proper casing for "Tỉnh ..." / "Thành phố ..."
         match = re.match(r"^(tỉnh|thành phố)\s+(.*)$", val, re.IGNORECASE)
         if match:
@@ -416,19 +443,34 @@ class ReverseGeocodingService:
                 max_distance_meters=radius,
             )
             if cached_row is not None:
+                raw_cached_prov = cached_row["province"]
+                norm_cached_prov = normalize_province_name(raw_cached_prov)
+                effective_prov = (
+                    norm_cached_prov
+                    if is_supported_canonical_province(norm_cached_prov)
+                    else infer_province_from_coordinates(latitude, longitude) or norm_cached_prov or raw_cached_prov
+                )
+                synced_addr = (
+                    sync_formatted_address_with_province(
+                        cached_row["formatted_address"],
+                        effective_prov,
+                        previous_province=raw_cached_prov,
+                    )
+                    or cached_row["formatted_address"]
+                )
                 logger.info(
                     "Geocoding cache hit for (%.6f, %.6f) -> %s (hits=%s)",
                     latitude,
                     longitude,
-                    cached_row["formatted_address"],
+                    synced_addr,
                     cached_row["hit_count"],
                 )
                 return GeocodingAddress(
                     road_name=cached_row["road_name"],
                     ward=cached_row["ward"],
                     district=cached_row["district"],
-                    province=cached_row["province"],
-                    formatted_address=cached_row["formatted_address"],
+                    province=effective_prov,
+                    formatted_address=synced_addr,
                     source="cache",
                 )
         except Exception as exc:
@@ -444,12 +486,27 @@ class ReverseGeocodingService:
                 latitude=latitude,
                 longitude=longitude,
             )
+            effective_prov = parsed.province
+            effective_addr = parsed.formatted_address
+            if not is_supported_canonical_province(effective_prov):
+                poly_prov = infer_province_from_coordinates(latitude, longitude)
+                if poly_prov:
+                    effective_prov = poly_prov
+                    effective_addr = (
+                        sync_formatted_address_with_province(
+                            parsed.formatted_address,
+                            poly_prov,
+                            previous_province=parsed.province,
+                        )
+                        or parsed.formatted_address
+                    )
+
             parsed_with_source = GeocodingAddress(
                 road_name=parsed.road_name,
                 ward=parsed.ward,
                 district=parsed.district,
-                province=parsed.province,
-                formatted_address=parsed.formatted_address,
+                province=effective_prov,
+                formatted_address=effective_addr,
                 source=source,
             )
 
@@ -461,8 +518,8 @@ class ReverseGeocodingService:
                     road_name=parsed.road_name,
                     ward=parsed.ward,
                     district=parsed.district,
-                    province=parsed.province,
-                    formatted_address=parsed.formatted_address,
+                    province=effective_prov,
+                    formatted_address=effective_addr,
                 )
             except Exception as exc:
                 logger.warning("Failed to save geocoding cache: %s", exc)

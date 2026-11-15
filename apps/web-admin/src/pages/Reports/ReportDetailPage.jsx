@@ -11,16 +11,20 @@ import ReportImageInspector from '../../components/ReportImageInspector';
 import ReportMiniMap from '../../components/ReportMiniMap';
 import Skeleton from '../../components/Skeleton';
 import { useToast } from '../../components/ToastProvider';
-import WebButton from '../../components/WebButton';
 import useAsyncData from '../../hooks/useAsyncData';
+import { useAuth } from '../../hooks/useAuth';
 import {
-  approveReportForSurvey,
+  assignReportEngineer,
   fetchAdminReportDetail,
   fetchEngineerTimeline,
+  fetchProvinceEngineers,
   getReportDetailErrorMessage,
+  reassignReportEngineer,
+  revokeReportEngineer,
   updateAdminReportDamageType,
   updateAdminReportStatus,
 } from '../../services/reportDetailService';
+import ReportEngineerAssignCard from '../../components/report-detail/ReportEngineerAssignCard';
 import ReportInfoCard from '../../components/report-detail/ReportInfoCard';
 import ReportPriorityAssessmentCard from '../../components/report-detail/ReportPriorityAssessmentCard';
 import ReportSurveyEvidenceCard from '../../components/report-detail/ReportSurveyEvidenceCard';
@@ -32,13 +36,16 @@ export default function ReportDetailPage() {
   const { reportId } = useParams();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const { managedProvince, canAccessProvince } = useAuth();
   const [reportState, setReportState] = useState(null);
   const [statusDraft, setStatusDraft] = useState('pending');
   const [adminNoteDraft, setAdminNoteDraft] = useState('');
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [damageTypeDraft, setDamageTypeDraft] = useState('D40');
   const [isUpdatingDamageType, setIsUpdatingDamageType] = useState(false);
-  const [isApprovingForSurvey, setIsApprovingForSurvey] = useState(false);
+  const [selectedEngineerId, setSelectedEngineerId] = useState('');
+  const [isAssigningEngineer, setIsAssigningEngineer] = useState(false);
+  const [isRevokingEngineer, setIsRevokingEngineer] = useState(false);
   const [selectedPhoto, setSelectedPhoto] = useState(null);
 
   const {
@@ -82,9 +89,24 @@ export default function ReportDetailPage() {
     setStatusDraft(report.status || 'pending');
     setAdminNoteDraft(report.admin_note || '');
     setDamageTypeDraft(getEffectiveDamageType(report));
+    setSelectedEngineerId(report.assigned_engineer_id || '');
   }, [report]);
 
   const activeReport = reportState || report;
+  const engineerFilterProvince = activeReport?.province || managedProvince || '';
+
+  const {
+    data: provinceEngineersData,
+    isLoading: isLoadingEngineers,
+  } = useAsyncData(async () => {
+    try {
+      const resp = await fetchProvinceEngineers(engineerFilterProvince);
+      return Array.isArray(resp?.items) ? resp.items : [];
+    } catch (engError) {
+      console.warn('Không thể tải danh sách kỹ sư cùng vùng:', engError);
+      return [];
+    }
+  }, [engineerFilterProvince]);
   const displayError = isError ? getReportDetailErrorMessage(rawError) : error;
   const isNotFound = rawError instanceof ApiClientError && rawError.status === 404;
 
@@ -96,13 +118,13 @@ export default function ReportDetailPage() {
     const items = [
       {
         key: 'created',
-        title: 'Tiếp nhận phản ánh từ Công dân',
-        description: `Phản ánh được ghi nhận vào lúc ${formatDateTime(activeReport.created_at)}.`,
+        title: 'Tiếp nhận phản ánh',
+        description: `Ghi nhận lúc ${formatDateTime(activeReport.created_at)}.`,
       },
       {
         key: 'ai',
-        title: 'Kết quả nhận dạng AI ban đầu',
-        description: activeReport?.ai_result?.message || 'Hệ thống chưa có kết quả nhận dạng.',
+        title: 'Phân tích AI ban đầu',
+        description: activeReport?.ai_result?.message || 'Chưa có kết quả nhận dạng.',
       },
     ];
 
@@ -118,8 +140,8 @@ export default function ReportDetailPage() {
         if (event.action_type === 'claim') {
           items.push({
             key: `action-${event.id}`,
-            title: 'Kỹ sư tiếp nhận nhiệm vụ',
-            description: `${engineerName} đã tiếp nhận sự cố vào lúc ${timeStr}. Khóa quyền kiểm tra trong 60 phút.`,
+            title: 'Kỹ sư tiếp nhận',
+            description: `${engineerName} · ${timeStr}`,
           });
         } else if (event.action_type === 'check_in') {
           const dist = event.action_payload_json?.distance_meters != null
@@ -130,45 +152,45 @@ export default function ReportDetailPage() {
             : 'chuẩn';
           items.push({
             key: `action-${event.id}`,
-            title: '✓ Xác thực có mặt tại hiện trường (Check-in hợp lệ)',
-            description: `${engineerName} đã check-in thành công tại hiện trường (Cự ly: ${dist} ≤ 30m, GPS ${acc}) vào lúc ${timeStr}.`,
+            title: '✓ Check-in hiện trường',
+            description: `${engineerName} · ${dist} (GPS ${acc}) · ${timeStr}`,
             isSuccess: true,
           });
         } else if (event.action_type === 'rejected_check_in') {
           const reason = event.action_payload_json?.rejection_reason === 'mock_location_detected'
-            ? 'Phát hiện ứng dụng định vị giả lập (Mock Location)'
-            : 'Cự ly check-in vượt quá bán kính 30m';
+            ? 'Phát hiện vị trí giả lập'
+            : 'Vượt quá bán kính 30m';
           items.push({
             key: `action-${event.id}`,
-            title: '⚠️ Từ chối check-in (Cảnh báo gian lận vị trí)',
-            description: `Hệ thống phát hiện vi phạm: ${reason} vào lúc ${timeStr}. Thao tác bị khóa cứng.`,
+            title: '⚠️ Từ chối check-in',
+            description: `${reason} · ${timeStr}`,
             isWarning: true,
           });
         } else if (event.action_type === 'upload_attachment') {
           items.push({
             key: `action-${event.id}`,
-            title: 'Chụp ảnh khảo sát thực địa',
-            description: `${engineerName} đã tải lên ảnh hiện trường có đóng dấu Watermark tọa độ vào lúc ${timeStr}.`,
+            title: 'Tải ảnh khảo sát',
+            description: `${engineerName} · ${timeStr}`,
           });
         } else if (event.action_type === 'submit_survey') {
           const payload = event.action_payload_json || {};
           items.push({
             key: `action-${event.id}`,
-            title: '✓ Hoàn thành nộp phiếu khảo sát kỹ thuật',
-            description: `${engineerName} đã nộp phiếu khảo sát: Loại [${payload.verified_damage_type || 'N/A'}], Mức độ [${payload.severity || 'N/A'}], Mức ưu tiên [${payload.priority || 'N/A'}] vào lúc ${timeStr}.`,
+            title: '✓ Hoàn thành khảo sát',
+            description: `${engineerName}: ${payload.verified_damage_type || 'N/A'} | ${payload.severity || 'N/A'} | ${payload.priority || 'N/A'} · ${timeStr}`,
             isSuccess: true,
           });
         } else if (event.action_type === 'admin_assign') {
           items.push({
             key: `action-${event.id}`,
-            title: 'Cán bộ điều phối phân công',
-            description: `Cán bộ đã phân công kỹ sư xử lý vào lúc ${timeStr}.`,
+            title: 'Điều phối kỹ sư',
+            description: `Phân công lúc ${timeStr}`,
           });
         } else if (event.action_type === 'admin_revoke') {
           items.push({
             key: `action-${event.id}`,
-            title: 'Thu hồi quyền kiểm tra sự cố',
-            description: `Cán bộ đã thu hồi quyền kiểm tra sự cố vào lúc ${timeStr}.`,
+            title: 'Thu hồi quyền kiểm tra',
+            description: `Thu hồi lúc ${timeStr}`,
           });
         }
       }
@@ -177,7 +199,7 @@ export default function ReportDetailPage() {
     items.push({
       key: 'updated',
       title: 'Trạng thái hiện tại',
-      description: `Trạng thái xử lý là "${getStatusLabel(activeReport.status)}", cập nhật lúc ${formatDateTime(activeReport.updated_at)}.`,
+      description: `${getStatusLabel(activeReport.status)} · ${formatDateTime(activeReport.updated_at)}`,
     });
 
     if (activeReport.admin_note) {
@@ -307,31 +329,71 @@ export default function ReportDetailPage() {
     }
   };
 
-  const handleApproveForSurvey = async () => {
-    if (!reportId) return;
-    setIsApprovingForSurvey(true);
+  const handleAssignEngineer = async () => {
+    if (!reportId || !selectedEngineerId) {
+      return;
+    }
+
+    setIsAssigningEngineer(true);
     try {
-      await approveReportForSurvey(reportId, adminNoteDraft.trim() || undefined);
+      if (activeReport.assigned_engineer_id) {
+        await reassignReportEngineer(reportId, selectedEngineerId);
+        showToast('Đã đổi kỹ sư giám sát phụ trách phản ánh.');
+      } else {
+        await assignReportEngineer(reportId, selectedEngineerId);
+        showToast('Đã phân công kỹ sư giám sát kiểm tra phản ánh.');
+      }
       await reload('refresh');
-      showToast('Đã xác nhận cho kiểm tra. Kỹ sư giám sát hiện đã có thể nhìn thấy báo cáo.');
     } catch (requestError) {
       showToast(getReportDetailErrorMessage(requestError), 'error');
     } finally {
-      setIsApprovingForSurvey(false);
+      setIsAssigningEngineer(false);
     }
   };
+
+  const handleRevokeEngineer = async () => {
+    if (!reportId) {
+      return;
+    }
+
+    setIsRevokingEngineer(true);
+    try {
+      await revokeReportEngineer(reportId);
+      setSelectedEngineerId('');
+      await reload('refresh');
+      showToast('Đã thu hồi phân công kỹ sư.');
+    } catch (requestError) {
+      showToast(getReportDetailErrorMessage(requestError), 'error');
+    } finally {
+      setIsRevokingEngineer(false);
+    }
+  };
+
+  const reportRegionLabel = activeReport.province || managedProvince || 'Chưa xác định';
+  const isWithinManagedRegion = canAccessProvince(activeReport.province);
 
   return (
     <section style={styles.page}>
       <PageHeader
         title={`Chi tiết phản ánh #${activeReport.id}`}
-        subtitle="Xem đầy đủ ảnh hiện trường, kết quả nhận dạng, vị trí bản đồ và thông tin xử lý."
+        subtitle="Ảnh hiện trường, vị trí, mức ưu tiên và thông tin xử lý."
         action={(
-          <Link to="/reports" style={styles.backLink}>
-            Quay lại danh sách
-          </Link>
+          <div style={styles.headerActions}>
+            <span style={styles.regionChip}>
+              📍 Vùng: <strong>{reportRegionLabel}</strong>
+            </span>
+            <Link to="/reports" style={styles.backLink}>
+              Quay lại danh sách
+            </Link>
+          </div>
         )}
       />
+
+      {!isWithinManagedRegion ? (
+        <div style={styles.regionAlert}>
+          Phản ánh này thuộc <strong>{reportRegionLabel}</strong>, nằm ngoài vùng quản lý được phân công ({managedProvince}). Bạn chỉ có quyền duyệt và xử lý các phản ánh trong vùng phụ trách.
+        </div>
+      ) : null}
 
       <div className="road-report-detail-layout" style={styles.layout}>
         <div style={styles.mainColumn}>
@@ -354,6 +416,19 @@ export default function ReportDetailPage() {
             <ReportMiniMap latitude={activeReport.latitude} longitude={activeReport.longitude} />
           </Panel>
 
+          <ReportEngineerAssignCard
+            report={activeReport}
+            engineers={provinceEngineersData || []}
+            isLoadingEngineers={isLoadingEngineers}
+            selectedEngineerId={selectedEngineerId}
+            setSelectedEngineerId={setSelectedEngineerId}
+            isAssigning={isAssigningEngineer}
+            isRevoking={isRevokingEngineer}
+            onAssignEngineer={handleAssignEngineer}
+            onRevokeEngineer={handleRevokeEngineer}
+            disabled={!isWithinManagedRegion}
+          />
+
           <ReportStatusActionCard
             report={activeReport}
             statusDraft={statusDraft}
@@ -366,20 +441,9 @@ export default function ReportDetailPage() {
             setDamageTypeDraft={setDamageTypeDraft}
             isUpdatingDamageType={isUpdatingDamageType}
             onUpdateDamageType={handleUpdateDamageType}
-            isApprovingForSurvey={isApprovingForSurvey}
-            onApproveForSurvey={handleApproveForSurvey}
           />
 
           <ReportTimelineCard historyItems={historyItems} />
-
-          <Panel title="Thao tác nhanh">
-            <div style={styles.actionStack}>
-              <WebButton onClick={() => navigate('/reports')}>Về danh sách phản ánh</WebButton>
-              <WebButton variant="secondary" onClick={() => navigate('/map')}>
-                Xem trên bản đồ
-              </WebButton>
-            </div>
-          </Panel>
         </div>
       </div>
 
@@ -396,6 +460,9 @@ const styles = {
     display: 'flex',
     flexDirection: 'column',
     gap: 24,
+    minWidth: 0,
+    width: '100%',
+    boxSizing: 'border-box',
   },
   layout: {
     display: 'grid',
@@ -406,15 +473,21 @@ const styles = {
   mainColumn: {
     display: 'grid',
     gap: 18,
+    minWidth: 0,
   },
   sideColumn: {
     display: 'grid',
     gap: 18,
+    minWidth: 0,
   },
   backLink: {
     color: UI_COLORS.primary,
     fontWeight: 800,
     textDecoration: 'none',
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
+    display: 'inline-flex',
+    alignItems: 'center',
   },
   loadingGrid: {
     display: 'grid',
@@ -425,8 +498,32 @@ const styles = {
     display: 'grid',
     gap: 14,
   },
-  actionStack: {
-    display: 'grid',
-    gap: 10,
+  headerActions: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 12,
+    flexWrap: 'wrap',
+  },
+  regionChip: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+    padding: '7px 12px',
+    borderRadius: 999,
+    background: UI_COLORS.primarySoft,
+    border: '1px solid #BFDBFE',
+    color: UI_COLORS.primaryDark,
+    fontSize: 13,
+    fontWeight: 700,
+    whiteSpace: 'nowrap',
+  },
+  regionAlert: {
+    padding: '12px 16px',
+    borderRadius: 12,
+    background: '#FEF2F2',
+    border: '1px solid #FECACA',
+    color: '#991B1B',
+    fontSize: 13,
+    fontWeight: 600,
   },
 };

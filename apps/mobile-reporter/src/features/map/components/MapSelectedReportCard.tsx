@@ -8,6 +8,7 @@ import {
   radius,
   reportStatusTheme,
   spacing,
+  UNKNOWN_DAMAGE_THEME,
   type DamageTypeCode,
   type ReportStatus,
 } from '../../../constants/theme';
@@ -30,7 +31,7 @@ export default function MapSelectedReportCard({
   const selectedReportStatusTheme =
     reportStatusTheme[selectedReport.status as ReportStatus] ?? reportStatusTheme.pending;
   const selectedReportDamageTheme =
-    damageTypeTheme[selectedReport.type as DamageTypeCode] ?? damageTypeTheme.D40;
+    (selectedReport.type ? damageTypeTheme[selectedReport.type as DamageTypeCode] : null) ?? UNKNOWN_DAMAGE_THEME;
 
   const selectedReportConfidence = useMemo(() => {
     if (
@@ -63,7 +64,7 @@ export default function MapSelectedReportCard({
                 numberOfLines={1}
                 style={[styles.selectedReportBadgeText, { color: selectedReportDamageTheme.color }]}
               >
-                {getDamageTypeDisplayLabel(selectedReport.type) ?? selectedReport.type}
+                {getDamageTypeDisplayLabel(selectedReport.type) ?? selectedReport.type ?? UNKNOWN_DAMAGE_THEME.label}
               </Text>
             </View>
 

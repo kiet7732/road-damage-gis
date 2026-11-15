@@ -7,7 +7,7 @@ import {
 } from 'react-icons/fi';
 import { UI_COLORS } from '../../constants/statusColors';
 
-export default function UserStatsCards({ stats = {} }) {
+export default function UserStatsCards({ stats = {}, isProvinceOfficer = false }) {
   return (
     <div style={styles.statsGrid}>
       <div style={styles.statCard}>
@@ -30,15 +30,17 @@ export default function UserStatsCards({ stats = {} }) {
         </div>
       </div>
 
-      <div style={styles.statCard}>
-        <div style={styles.statIconBox('#047857', '#ECFDF5')}>
-          <FiUser size={22} color="#047857" />
+      {!isProvinceOfficer && (
+        <div style={styles.statCard}>
+          <div style={styles.statIconBox('#047857', '#ECFDF5')}>
+            <FiUser size={22} color="#047857" />
+          </div>
+          <div>
+            <div style={styles.statVal}>{stats.total_reporters ?? '—'}</div>
+            <div style={styles.statLabel}>Người dân phản ánh</div>
+          </div>
         </div>
-        <div>
-          <div style={styles.statVal}>{stats.total_reporters ?? '—'}</div>
-          <div style={styles.statLabel}>Người dân phản ánh</div>
-        </div>
-      </div>
+      )}
 
       <div style={styles.statCard}>
         <div style={styles.statIconBox('#7C3AED', '#F5F3FF')}>
@@ -68,7 +70,7 @@ export default function UserStatsCards({ stats = {} }) {
 const styles = {
   statsGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))',
     gap: 16,
   },
   statCard: {
@@ -79,6 +81,7 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     gap: 14,
+    minWidth: 0,
     boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
   },
   statIconBox: (color, bg) => ({

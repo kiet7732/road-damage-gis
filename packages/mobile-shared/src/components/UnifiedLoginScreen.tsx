@@ -18,14 +18,20 @@ import AppButton from './AppButton';
 import AppIcon from './AppIcon';
 import ForgotPasswordModal from './ForgotPasswordModal';
 import { colors, iconSize, radius, spacing, touchTarget } from '../theme';
-import { getLoginErrorMessage, login, type AuthUser } from '../authService';
+import {
+  getLoginErrorMessage,
+  login,
+  type AuthUser,
+  type ExpectedMobileAppRole,
+} from '../authService';
 
 type Props = {
   onLogin?: (user?: AuthUser) => void;
   onRegisterPress?: () => void;
+  expectedAppRole?: ExpectedMobileAppRole;
 };
 
-export default function UnifiedLoginScreen({ onLogin, onRegisterPress }: Props) {
+export default function UnifiedLoginScreen({ onLogin, onRegisterPress, expectedAppRole }: Props) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
@@ -84,10 +90,13 @@ export default function UnifiedLoginScreen({ onLogin, onRegisterPress }: Props) 
     setSubmitError('');
 
     try {
-      const session = await login({
-        email: email.trim(),
-        password,
-      });
+      const session = await login(
+        {
+          email: email.trim(),
+          password,
+        },
+        expectedAppRole ? { expectedAppRole } : undefined,
+      );
       onLogin?.(session.user);
     } catch (error) {
       setSubmitError(getLoginErrorMessage(error));

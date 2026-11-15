@@ -6,8 +6,12 @@ from typing import Any
 from app.config import get_settings
 from app.modules.auth.dependencies import _infer_province_from_district
 from app.provinces_data import (
+    build_district_sql_clause,
     build_province_sql_clause,
+    infer_province_from_address,
+    infer_province_from_coordinates,
     normalize_province_name,
+    sync_formatted_address_with_province,
 )
 from app.modules.reports.repository_analytics import ReportAnalyticsMixin
 from app.modules.reports.repository_constants import (
@@ -64,6 +68,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
         status: str,
         ai_result: AiDetectionResult,
         admin_approved_for_survey: int = 1,
+        province: str | None = None,
         created_at: str,
         updated_at: str,
     ) -> ReporterReportResponse:
@@ -86,10 +91,11 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
                     ai_message,
                     detections_json,
                     admin_approved_for_survey,
+                    province,
                     created_at,
                     updated_at
                 )
-                VALUES (?, ?, ?, ST_SetSRID(ST_MakePoint(?, ?), 4326), ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)
+                VALUES (?, ?, ?, ST_SetSRID(ST_MakePoint(?, ?), 4326), ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?)
                 """,
                 (
                     report_id,
@@ -106,6 +112,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
                     ai_result.message,
                     detections_json,
                     admin_approved_for_survey,
+                    province,
                     created_at,
                     updated_at,
                 ),
@@ -128,10 +135,11 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
                     ai_message,
                     detections_json,
                     admin_approved_for_survey,
+                    province,
                     created_at,
                     updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     report_id,
@@ -148,6 +156,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
                     ai_result.message,
                     detections_json,
                     admin_approved_for_survey,
+                    province,
                     created_at,
                     updated_at,
                 ),
@@ -317,6 +326,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
         search: str | None = None,
         ai_status: str | None = None,
         has_damage_detected: bool | None = None,
+        admin_approved_for_survey: bool | None = None,
         province: str | None = None,
         district: str | None = None,
         ward: str | None = None,
@@ -333,6 +343,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
             search=search,
             ai_status=ai_status,
             has_damage_detected=has_damage_detected,
+            admin_approved_for_survey=admin_approved_for_survey,
             province=province,
             district=district,
             ward=ward,
@@ -442,6 +453,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
         search: str | None = None,
         ai_status: str | None = None,
         has_damage_detected: bool | None = None,
+        admin_approved_for_survey: bool | None = None,
         province: str | None = None,
         district: str | None = None,
         ward: str | None = None,
@@ -495,6 +507,11 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
                     "(COALESCE(json_extract(reports.detections_json, '$.detections_count'), 0) = 0 OR LOWER(TRIM(COALESCE(reports.ai_status, ''))) = 'no_damage_detected')"
                 )
 
+        if admin_approved_for_survey is True:
+            where_clauses.append("COALESCE(reports.admin_approved_for_survey, 0) = 1")
+        elif admin_approved_for_survey is False:
+            where_clauses.append("COALESCE(reports.admin_approved_for_survey, 0) = 0")
+
         if province and province.strip():
             prov_clause, prov_params = build_province_sql_clause(province, "reports")
             if prov_clause:
@@ -502,14 +519,10 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
                 params.extend(prov_params)
 
         if district and district.strip():
-            d = district.strip()
-            stripped_d = re.sub(r"^(thành phố|thị xã|quận|huyện)\s+", "", d, flags=re.IGNORECASE).strip()
-            where_clauses.append(
-                "(TRIM(COALESCE(reports.district, '')) = ? "
-                "OR LOWER(TRIM(COALESCE(reports.district, ''))) = ? "
-                "OR LOWER(TRIM(COALESCE(reports.district, ''))) LIKE ?)"
-            )
-            params.extend([d, d.lower(), f"%{stripped_d.lower()}%"])
+            dist_clause, dist_params = build_district_sql_clause(district, "reports")
+            if dist_clause:
+                where_clauses.append(dist_clause)
+                params.extend(dist_params)
 
         if ward and ward.strip():
             w = ward.strip()
@@ -572,7 +585,14 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
 
         raw_district = row["district"] if "district" in row_keys else None
         raw_province = row["province"] if "province" in row_keys else None
-        effective_province = normalize_province_name(raw_province) or _infer_province_from_district(raw_district) or raw_province
+        raw_formatted_address = row["formatted_address"] if "formatted_address" in row_keys else None
+        effective_province = (
+            normalize_province_name(raw_province)
+            or _infer_province_from_district(raw_district)
+            or infer_province_from_address(raw_formatted_address)
+            or infer_province_from_coordinates(row["latitude"], row["longitude"])
+            or raw_province
+        )
 
         base_payload = {
             "id": row["id"],
@@ -588,7 +608,11 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
             "ward": row["ward"] if "ward" in row_keys else None,
             "district": raw_district,
             "province": effective_province,
-            "formatted_address": row["formatted_address"] if "formatted_address" in row_keys else None,
+            "formatted_address": sync_formatted_address_with_province(
+                raw_formatted_address,
+                effective_province,
+                previous_province=raw_province,
+            ),
             "ai_status": row["ai_status"],
             "status": row["normalized_status"] or self._normalize_status(row["status"]),
             "ai_result": AiDetectionResult.model_validate(raw_ai_result),

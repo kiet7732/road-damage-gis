@@ -32,159 +32,60 @@ export const DISTRICT_CENTERS = {
   'Huyện Phú Giáo': { latitude: 11.2925, longitude: 106.7982, zoom: 12 },
 };
 
+const HCM_MERGED_BOUNDS = {
+  latitude: 10.911976,
+  longitude: 106.948729,
+  zoom: 9,
+  bbox: [106.327727, 10.321274, 107.56973, 11.502677],
+};
+
 export const PROVINCE_CENTERS = {
-  'Bình Dương': {
-    latitude: 11.1604,
-    longitude: 106.6719,
-    zoom: 10,
-    bbox: [106.330, 10.865, 106.968, 11.498],
-  },
-  'Tỉnh Bình Dương': {
-    latitude: 11.1604,
-    longitude: 106.6719,
-    zoom: 10,
-    bbox: [106.330, 10.865, 106.968, 11.498],
-  },
-  'TP. Hồ Chí Minh': {
-    latitude: 10.7769,
-    longitude: 106.7009,
-    zoom: 10,
-    bbox: [106.356, 10.376, 107.018, 11.160],
-  },
-  'Thành phố Hồ Chí Minh': {
-    latitude: 10.7769,
-    longitude: 106.7009,
-    zoom: 10,
-    bbox: [106.356, 10.376, 107.018, 11.160],
-  },
+  'TP. Hồ Chí Minh': HCM_MERGED_BOUNDS,
+  'Thành phố Hồ Chí Minh': HCM_MERGED_BOUNDS,
+  'Bình Dương': HCM_MERGED_BOUNDS,
+  'Tỉnh Bình Dương': HCM_MERGED_BOUNDS,
+  'Bà Rịa - Vũng Tàu': HCM_MERGED_BOUNDS,
+  'Tỉnh Bà Rịa - Vũng Tàu': HCM_MERGED_BOUNDS,
   'Đồng Nai': {
-    latitude: 10.9574,
-    longitude: 106.8427,
-    zoom: 10,
-    bbox: [106.762, 10.582, 107.575, 11.581],
+    latitude: 11.439856,
+    longitude: 106.993792,
+    zoom: 9,
+    bbox: [106.411796, 10.579703, 107.575787, 12.300009],
   },
-  'Bà Rịa - Vũng Tàu': {
-    latitude: 10.5417,
-    longitude: 107.2429,
-    zoom: 10,
-    bbox: [107.018, 10.320, 107.585, 10.805],
+  'Tây Ninh': {
+    latitude: 11.089934,
+    longitude: 106.122695,
+    zoom: 9,
+    bbox: [105.499718, 10.395975, 106.745673, 11.783892],
   },
   'Hà Nội': {
-    latitude: 21.0285,
-    longitude: 105.8542,
+    latitude: 20.97448,
+    longitude: 105.652626,
     zoom: 10,
-    bbox: [105.285, 20.564, 106.020, 21.385],
+    bbox: [105.28695, 20.564756, 106.018302, 21.384203],
   },
   'Đà Nẵng': {
-    latitude: 16.0544,
-    longitude: 108.2022,
-    zoom: 11,
-    bbox: [107.912, 15.918, 108.338, 16.215],
+    latitude: 15.65,
+    longitude: 108.05,
+    zoom: 9,
+    bbox: [107.22, 14.95, 108.73, 16.22],
   },
   'Cần Thơ': {
-    latitude: 10.0452,
-    longitude: 105.7469,
-    zoom: 10,
-    bbox: [105.375, 9.920, 105.845, 10.325],
+    latitude: 9.85,
+    longitude: 105.75,
+    zoom: 9,
+    bbox: [105.21, 9.24, 106.29, 10.32],
   },
   'Hải Phòng': {
-    latitude: 20.8449,
-    longitude: 106.6881,
+    latitude: 20.84,
+    longitude: 106.56,
     zoom: 10,
-    bbox: [106.480, 20.560, 107.080, 21.015],
+    bbox: [106.13, 20.53, 107.09, 21.18],
   },
 };
 
-export const PROVINCE_BOUNDARIES_FALLBACK = {
-  'Bình Dương': {
-    type: 'FeatureCollection',
-    province: 'Bình Dương',
-    display_name: 'Tỉnh Bình Dương',
-    road_management_authority: 'Sở Xây dựng / Sở GTVT Tỉnh Bình Dương & Khu Quản lý đường bộ IV',
-    center: { latitude: 11.1604, longitude: 106.6719, zoom: 10 },
-    bbox: [106.330, 10.865, 106.968, 11.498],
-    features: [
-      {
-        type: 'Feature',
-        properties: {
-          name: 'Bình Dương',
-          display_name: 'Tỉnh Bình Dương',
-          admin_level: 'province',
-          road_authority: 'Sở Xây dựng / Sở GTVT Tỉnh Bình Dương & Khu Quản lý đường bộ IV',
-        },
-        geometry: {
-          type: 'Polygon',
-          coordinates: [
-            [
-              [106.352, 11.432],
-              [106.445, 11.485],
-              [106.565, 11.498],
-              [106.685, 11.472],
-              [106.825, 11.425],
-              [106.935, 11.345],
-              [106.968, 11.215],
-              [106.942, 11.095],
-              [106.865, 10.998],
-              [106.812, 10.925],
-              [106.792, 10.878],
-              [106.735, 10.865],
-              [106.662, 10.892],
-              [106.615, 10.952],
-              [106.555, 11.028],
-              [106.462, 11.112],
-              [106.365, 11.218],
-              [106.330, 11.325],
-              [106.352, 11.432],
-            ],
-          ],
-        },
-      },
-    ],
-  },
-  'TP. Hồ Chí Minh': {
-    type: 'FeatureCollection',
-    province: 'TP. Hồ Chí Minh',
-    display_name: 'Thành phố Hồ Chí Minh',
-    road_management_authority: 'Sở Giao thông công chánh TP. Hồ Chí Minh & Khu Quản lý đường bộ IV',
-    center: { latitude: 10.7769, longitude: 106.7009, zoom: 10 },
-    bbox: [106.356, 10.376, 107.018, 11.160],
-    features: [
-      {
-        type: 'Feature',
-        properties: {
-          name: 'TP. Hồ Chí Minh',
-          display_name: 'Thành phố Hồ Chí Minh',
-          admin_level: 'province',
-          road_authority: 'Sở Giao thông công chánh TP. Hồ Chí Minh & Khu Quản lý đường bộ IV',
-        },
-        geometry: {
-          type: 'Polygon',
-          coordinates: [
-            [
-              [106.356, 11.160],
-              [106.482, 11.142],
-              [106.588, 11.055],
-              [106.662, 10.892],
-              [106.768, 10.885],
-              [106.855, 10.895],
-              [106.892, 10.795],
-              [106.968, 10.665],
-              [107.018, 10.515],
-              [106.955, 10.376],
-              [106.815, 10.412],
-              [106.725, 10.555],
-              [106.635, 10.625],
-              [106.512, 10.682],
-              [106.435, 10.798],
-              [106.382, 10.965],
-              [106.356, 11.160],
-            ],
-          ],
-        },
-      },
-    ],
-  },
-};
+// Không dùng đa giác vẽ tay thô 17 điểm — ranh giới chính thức luôn tải từ /gis/boundaries/province (NQ 202/2025/QH15)
+export const PROVINCE_BOUNDARIES_FALLBACK = {};
 
 export const DEFAULT_FILTERS = {
   status: '',

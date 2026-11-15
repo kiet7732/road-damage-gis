@@ -1,6 +1,12 @@
 import { FiEdit2, FiAlertCircle, FiX } from 'react-icons/fi';
 import { UI_COLORS } from '../../../constants/statusColors';
-import { DISTRICT_OPTIONS, PROVINCE_OPTIONS } from '../../../constants/userConstants';
+import {
+  DISTRICT_OPTIONS,
+  PROVINCE_OPTIONS,
+  getProvinceMergerSummary,
+  getProvinceOptionLabel,
+} from '../../../constants/userConstants';
+import { normalizeProvinceName } from '../../../utils/formatters';
 
 export default function UserEditModal({
   isOpen,
@@ -11,12 +17,18 @@ export default function UserEditModal({
   onSubmit,
   actionLoading,
   actionError,
+  isProvinceOfficer = false,
+  lockedProvince = '',
 }) {
   if (!isOpen || !selectedUser) return null;
 
   const isNoScopeRole =
     editForm.role === 'reporter' || editForm.role === 'admin' || editForm.role === 'system_admin';
-  const isProvinceRole = editForm.role === 'province_officer';
+  const isProvinceRole = editForm.role === 'province_officer' || editForm.role === 'field_engineer';
+  const normalizedSelectedProvince =
+    normalizeProvinceName(isProvinceOfficer ? (lockedProvince || editForm.managedProvince) : editForm.managedProvince)
+    || editForm.managedProvince
+    || '';
 
   const handleRoleChange = (e) => {
     const newRole = e.target.value;
@@ -26,10 +38,31 @@ export default function UserEditModal({
       ...(newRole === 'reporter' || newRole === 'admin' || newRole === 'system_admin'
         ? { managedProvince: '', managedDistrict: '', managedWard: '' }
         : newRole === 'province_officer'
-        ? { managedProvince: editForm.managedProvince || 'Bình Dương', managedDistrict: '', managedWard: '' }
+        ? { managedProvince: editForm.managedProvince || 'TP. Hồ Chí Minh', managedDistrict: '', managedWard: '' }
+        : newRole === 'field_engineer'
+        ? {
+            managedProvince: isProvinceOfficer
+              ? (lockedProvince || editForm.managedProvince || 'TP. Hồ Chí Minh')
+              : (editForm.managedProvince || 'TP. Hồ Chí Minh'),
+            managedWard: '',
+          }
         : {}),
     });
   };
+
+  const renderRoleOptions = () => (
+    <>
+      {!isProvinceOfficer ? (
+        <>
+          <option value="province_officer">Quản trị viên cấp tỉnh</option>
+          <option value="admin">Quản trị viên hệ thống</option>
+        </>
+      ) : null}
+      <option value="field_engineer">Kỹ sư hiện trường</option>
+      <option value="district_officer">Cán bộ địa bàn</option>
+      <option value="reporter">Người phản ánh</option>
+    </>
+  );
 
   return (
     <div style={styles.modalOverlay} onClick={() => !actionLoading && onClose()}>
@@ -82,49 +115,71 @@ export default function UserEditModal({
                 onChange={handleRoleChange}
                 style={styles.input}
               >
-                <option value="province_officer">Quản trị viên cấp tỉnh</option>
-                <option value="admin">Quản trị viên hệ thống</option>
-                <option value="district_officer">Cán bộ địa bàn</option>
-                <option value="field_engineer">Kỹ sư hiện trường</option>
-                <option value="reporter">Người phản ánh</option>
+                {renderRoleOptions()}
               </select>
             </div>
           ) : isProvinceRole ? (
-            <div style={styles.formRow}>
-              <div style={styles.formCol}>
-                <label style={styles.label}>Vai trò</label>
-                <select
-                  id="edit-user-role"
-                  value={editForm.role}
-                  onChange={handleRoleChange}
-                  style={styles.input}
-                >
-                  <option value="province_officer">Quản trị viên cấp tỉnh</option>
-                  <option value="admin">Quản trị viên hệ thống</option>
-                  <option value="district_officer">Cán bộ địa bàn</option>
-                  <option value="field_engineer">Kỹ sư hiện trường</option>
-                  <option value="reporter">Người phản ánh</option>
-                </select>
+            <>
+              <div style={styles.formRow}>
+                <div style={styles.formCol}>
+                  <label style={styles.label}>Vai trò</label>
+                  <select
+                    id="edit-user-role"
+                    value={editForm.role}
+                    onChange={handleRoleChange}
+                    style={styles.input}
+                  >
+                    {renderRoleOptions()}
+                  </select>
+                </div>
+
+                <div style={styles.formCol}>
+                  <label style={styles.label}>Vùng phụ trách (34 Tỉnh/TP sau sáp nhập)</label>
+                  <select
+                    id="edit-user-province"
+                    value={normalizedSelectedProvince}
+                    onChange={(e) => setEditForm({ ...editForm, managedProvince: e.target.value })}
+                    style={{
+                      ...styles.input,
+                      ...(isProvinceOfficer ? { background: '#F8FAFC', color: '#475569' } : null),
+                    }}
+                    disabled={isProvinceOfficer}
+                    required
+                  >
+                    <option value="">-- Chọn Tỉnh / Thành phố --</option>
+                    {PROVINCE_OPTIONS.map((p) => (
+                      <option key={p} value={p}>
+                        {getProvinceOptionLabel(p)}
+                      </option>
+                    ))}
+                  </select>
+                  {normalizedSelectedProvince ? (
+                    <span style={{ fontSize: 11.5, color: '#0369A1', fontWeight: 600 }}>
+                      Phạm vi NQ 202/2025: {getProvinceMergerSummary(normalizedSelectedProvince)}
+                    </span>
+                  ) : null}
+                </div>
               </div>
 
-              <div style={styles.formCol}>
-                <label style={styles.label}>Vùng quản lý (Tỉnh / TP)</label>
-                <select
-                  id="edit-user-province"
-                  value={editForm.managedProvince || ''}
-                  onChange={(e) => setEditForm({ ...editForm, managedProvince: e.target.value })}
-                  style={styles.input}
-                  required
-                >
-                  <option value="">-- Chọn Tỉnh / Thành phố --</option>
-                  {PROVINCE_OPTIONS.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+              {editForm.role === 'field_engineer' ? (
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>Địa bàn ưu tiên (Quận / Huyện - tùy chọn)</label>
+                  <select
+                    id="edit-user-district"
+                    value={editForm.managedDistrict}
+                    onChange={(e) => setEditForm({ ...editForm, managedDistrict: e.target.value })}
+                    style={styles.input}
+                  >
+                    <option value="">Toàn vùng Tỉnh/TP phụ trách</option>
+                    {DISTRICT_OPTIONS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+            </>
           ) : (
             <div style={styles.formRow}>
               <div style={styles.formCol}>
@@ -135,11 +190,7 @@ export default function UserEditModal({
                   onChange={handleRoleChange}
                   style={styles.input}
                 >
-                  <option value="province_officer">Quản trị viên cấp tỉnh</option>
-                  <option value="admin">Quản trị viên hệ thống</option>
-                  <option value="district_officer">Cán bộ địa bàn</option>
-                  <option value="field_engineer">Kỹ sư hiện trường</option>
-                  <option value="reporter">Người phản ánh</option>
+                  {renderRoleOptions()}
                 </select>
               </div>
 

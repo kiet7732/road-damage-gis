@@ -78,11 +78,13 @@ export default function MapReportListOverlay({
 const styles = {
   reportListOverlay: {
     position: 'absolute',
-    top: 76,
-    right: 16,
+    top: 0,
+    right: 0,
     zIndex: 660,
-    width: 'min(360px, calc(100% - 32px))',
-    maxHeight: 'calc(100% - 96px)',
+    width: 'min(360px, 100%)',
+    maxWidth: '100%',
+    maxHeight: '100%',
+    pointerEvents: 'auto',
     display: 'flex',
     flexDirection: 'column',
     borderRadius: 20,

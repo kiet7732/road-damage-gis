@@ -102,6 +102,8 @@ class RoadRestrictionCreate(BaseModel):
     start_longitude: float
     end_latitude: float
     end_longitude: float
+    coordinates: list[tuple[float, float]] | None = None
+    route_distance_meters: float | None = None
     restriction_type: str = "under_maintenance"
     severity: str = "warning"
     reason: str
@@ -115,6 +117,12 @@ class RoadRestrictionUpdate(BaseModel):
     province: str | None = None
     district: str | None = None
     ward: str | None = None
+    start_latitude: float | None = None
+    start_longitude: float | None = None
+    end_latitude: float | None = None
+    end_longitude: float | None = None
+    coordinates: list[tuple[float, float]] | None = None
+    route_distance_meters: float | None = None
     restriction_type: str | None = None
     severity: str | None = None
     reason: str | None = None
@@ -125,6 +133,44 @@ class RoadRestrictionUpdate(BaseModel):
 
 class RoadRestrictionStatusUpdate(BaseModel):
     is_active: bool
+
+
+class RoadSnapRequest(BaseModel):
+    latitude: float
+    longitude: float
+
+
+class RoadSnapResponse(BaseModel):
+    snapped_latitude: float
+    snapped_longitude: float
+    road_name: str | None = None
+    province: str | None = None
+    district: str | None = None
+    ward: str | None = None
+    snapped: bool = True
+    distance_to_road_meters: float | None = None
+
+
+class RoadRoutePreviewRequest(BaseModel):
+    start_latitude: float
+    start_longitude: float
+    end_latitude: float
+    end_longitude: float
+
+
+class RoadRoutePreviewResponse(BaseModel):
+    start_latitude: float
+    start_longitude: float
+    end_latitude: float
+    end_longitude: float
+    coordinates: list[tuple[float, float]]
+    distance_meters: float
+    road_name: str | None = None
+    province: str | None = None
+    district: str | None = None
+    ward: str | None = None
+    snapped: bool = True
+    snap_source: str = "osrm"
 
 
 class RoadRestrictionItem(BaseModel):
@@ -138,6 +184,7 @@ class RoadRestrictionItem(BaseModel):
     end_latitude: float
     end_longitude: float
     coordinates: list[tuple[float, float]] = []
+    route_distance_meters: float | None = None
     restriction_type: str
     severity: str
     reason: str
@@ -152,4 +199,26 @@ class RoadRestrictionItem(BaseModel):
 class RoadRestrictionListResponse(BaseModel):
     total: int
     items: list[RoadRestrictionItem]
+
+
+class RestrictedZoneMatch(BaseModel):
+    id: str
+    road_name: str
+    province: str
+    district: str | None = None
+    restriction_type: str
+    restriction_type_label: str
+    severity: str
+    reason: str
+    distance_meters: float
+    start_date: str
+    end_date: str | None = None
+
+
+class RestrictedZoneCheckResponse(BaseModel):
+    is_restricted: bool
+    radius_meters: float
+    message: str | None = None
+    matched_restriction: RestrictedZoneMatch | None = None
+    notification_id: int | None = None
 

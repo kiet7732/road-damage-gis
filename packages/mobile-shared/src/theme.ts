@@ -77,6 +77,12 @@ export const damageTypeTheme = Object.fromEntries(
 export type ReportStatus = keyof typeof reportStatusTheme;
 export type DamageTypeCode = keyof typeof damageTypeTheme;
 
+export const UNKNOWN_DAMAGE_THEME = {
+  label: 'Chưa xác định',
+  color: '#64748B',
+  backgroundColor: '#F1F5F9',
+};
+
 export const spacing = {
   xs: 4,
   sm: 8,

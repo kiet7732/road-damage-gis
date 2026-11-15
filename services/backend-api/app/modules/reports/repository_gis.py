@@ -5,6 +5,7 @@ from math import atan2, cos, radians, sin, sqrt
 from typing import Any
 from uuid import uuid4
 
+from app.provinces_data import build_province_sql_clause
 from app.modules.reports.repository_constants import (
     SQL_EFFECTIVE_DAMAGE_TYPE_EXPRESSION,
     SQL_STATUS_EXPRESSION,
@@ -86,6 +87,8 @@ class ReportGisMixin:
         radius_meters: float = 200.0,
         status: str | None = None,
         exclude_repaired: bool = True,
+        engineer_id: str | None = None,
+        province: str | None = None,
         limit: int = 50,
     ) -> list[NearbyReportItem]:
         if self.settings.gis_backend == "postgis":
@@ -96,17 +99,30 @@ class ReportGisMixin:
                 conditions.append("reports.status = ?")
                 params.append(status)
             elif exclude_repaired:
-                conditions.append("reports.status != 'repaired'")
+                conditions.append("LOWER(TRIM(COALESCE(reports.status, ''))) NOT IN ('repaired', 'resolved', 'done', 'rejected')")
+            else:
+                conditions.append("LOWER(TRIM(COALESCE(reports.status, ''))) != 'rejected'")
 
-            conditions.append(
-                """(
-                    COALESCE(reports.admin_approved_for_survey, 0) = 1
-                    OR (
-                        COALESCE(reports.ai_status, '') != 'no_damage_detected'
-                        AND COALESCE((reports.detections_json->>'detections_count')::int, 1) > 0
-                    )
-                )"""
-            )
+            if province and province.strip():
+                prov_clause, prov_params = build_province_sql_clause(province, "reports")
+                if prov_clause:
+                    conditions.append(prov_clause)
+                    params.extend(prov_params)
+
+            if engineer_id:
+                conditions.append(
+                    """(
+                        reports.assigned_engineer_id = ?
+                        OR (
+                            reports.assigned_engineer_id IS NULL
+                            AND (
+                                LOWER(TRIM(COALESCE(reports.ai_status, ''))) = 'no_damage_detected'
+                                OR COALESCE((reports.detections_json->>'detections_count')::int, 0) = 0
+                            )
+                        )
+                    )"""
+                )
+                params.append(engineer_id)
 
             params.append(limit)
             where_sql = " AND ".join(conditions)
@@ -163,17 +179,30 @@ class ReportGisMixin:
                 conditions.append("reports.status = ?")
                 params.append(status)
             elif exclude_repaired:
-                conditions.append("reports.status != 'repaired'")
+                conditions.append("LOWER(TRIM(COALESCE(reports.status, ''))) NOT IN ('repaired', 'resolved', 'done', 'rejected')")
+            else:
+                conditions.append("LOWER(TRIM(COALESCE(reports.status, ''))) != 'rejected'")
 
-            conditions.append(
-                """(
-                    COALESCE(reports.admin_approved_for_survey, 0) = 1
-                    OR (
-                        COALESCE(reports.ai_status, '') != 'no_damage_detected'
-                        AND COALESCE(CAST(json_extract(reports.detections_json, '$.detections_count') AS INTEGER), 1) > 0
-                    )
-                )"""
-            )
+            if province and province.strip():
+                prov_clause, prov_params = build_province_sql_clause(province, "reports")
+                if prov_clause:
+                    conditions.append(prov_clause)
+                    params.extend(prov_params)
+
+            if engineer_id:
+                conditions.append(
+                    """(
+                        reports.assigned_engineer_id = ?
+                        OR (
+                            reports.assigned_engineer_id IS NULL
+                            AND (
+                                LOWER(TRIM(COALESCE(reports.ai_status, ''))) = 'no_damage_detected'
+                                OR COALESCE(CAST(json_extract(reports.detections_json, '$.detections_count') AS INTEGER), 0) = 0
+                            )
+                        )
+                    )"""
+                )
+                params.append(engineer_id)
 
             where_sql = " AND ".join(conditions)
             sql = f"""
@@ -218,12 +247,18 @@ class ReportGisMixin:
         eps: float = 0.001,
         min_points: int = 3,
         status: str | None = None,
+        province: str | None = None,
         district: str | None = None,
         ward: str | None = None,
     ) -> DamageClustersResponse:
         filter_clauses = ["reports.status != 'rejected'"]
         filter_params: list[Any] = []
 
+        if province and province.strip():
+            prov_clause, prov_params = build_province_sql_clause(province, table_alias="reports")
+            if prov_clause:
+                filter_clauses.append(prov_clause)
+                filter_params.extend(prov_params)
         if status:
             filter_clauses.append("reports.status = ?")
             filter_params.append(status)

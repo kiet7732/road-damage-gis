@@ -9,7 +9,7 @@ import {
   FiUser,
 } from 'react-icons/fi';
 import { UI_COLORS } from '../../constants/statusColors';
-import { ROLE_CONFIGS } from '../../constants/userConstants';
+import { ROLE_CONFIGS, getProvinceMergerSummary } from '../../constants/userConstants';
 import { getUserErrorMessage } from '../../services/userAdminService';
 
 export default function UserTable({
@@ -54,7 +54,7 @@ export default function UserTable({
           </div>
         </div>
       ) : (
-        <div style={styles.tableResponsive}>
+        <div className="road-admin-table-wrap" style={styles.tableResponsive}>
           <table style={styles.table}>
             <thead>
               <tr style={styles.tableHeaderRow}>
@@ -119,10 +119,17 @@ export default function UserTable({
                       {u.role === 'reporter' ? (
                         <span style={styles.textMuted}>—</span>
                       ) : u.managedProvince || u.managed_province ? (
-                        <span style={styles.districtBadge}>
-                          🗺️ Tỉnh/TP: {u.managedProvince || u.managed_province}
-                          {u.managedDistrict ? ` • ${u.managedDistrict}` : ''}
-                        </span>
+                        <div style={styles.regionCell}>
+                          <span style={styles.districtBadge}>
+                            🗺️ {u.managedProvince || u.managed_province}
+                            {u.managedDistrict ? ` • ${u.managedDistrict}` : ''}
+                          </span>
+                          {getProvinceMergerSummary(u.managedProvince || u.managed_province) ? (
+                            <span style={styles.regionSubtext}>
+                              {getProvinceMergerSummary(u.managedProvince || u.managed_province)}
+                            </span>
+                          ) : null}
+                        </div>
                       ) : u.managedDistrict ? (
                         <span style={styles.districtBadge}>{u.managedDistrict}</span>
                       ) : (
@@ -241,12 +248,16 @@ const styles = {
     border: '1px solid #E2E8F0',
     boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
     overflow: 'hidden',
+    minWidth: 0,
   },
   tableResponsive: {
     overflowX: 'auto',
+    width: '100%',
+    maxWidth: '100%',
   },
   table: {
     width: '100%',
+    minWidth: 860,
     borderCollapse: 'collapse',
     textAlign: 'left',
   },
@@ -255,12 +266,13 @@ const styles = {
     borderBottom: '1px solid #E2E8F0',
   },
   th: {
-    padding: '12px 16px',
+    padding: '12px 14px',
     fontSize: 12,
     fontWeight: 700,
     color: '#64748B',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+    whiteSpace: 'nowrap',
   },
   tableRow: {
     borderBottom: '1px solid #F1F5F9',
@@ -315,13 +327,27 @@ const styles = {
     whiteSpace: 'nowrap',
   }),
   districtBadge: {
-    display: 'inline-block',
+    display: 'inline-flex',
+    alignItems: 'center',
     padding: '3px 8px',
     borderRadius: 6,
     fontSize: 12,
     fontWeight: 600,
-    background: '#F1F5F9',
-    color: '#334155',
+    background: '#EFF6FF',
+    color: '#1E40AF',
+    border: '1px solid #BFDBFE',
+    whiteSpace: 'nowrap',
+  },
+  regionCell: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 3,
+  },
+  regionSubtext: {
+    fontSize: 11,
+    color: '#64748B',
+    lineHeight: 1.3,
   },
   textMuted: {
     color: '#94A3B8',
@@ -335,6 +361,7 @@ const styles = {
     borderRadius: 20,
     fontSize: 12,
     fontWeight: 700,
+    whiteSpace: 'nowrap',
     background: active ? '#ECFDF5' : '#FEF2F2',
     color: active ? '#059669' : '#DC2626',
     border: `1px solid ${active ? '#A7F3D0' : '#FECACA'}`,
@@ -348,6 +375,7 @@ const styles = {
   dateText: {
     fontSize: 13,
     color: '#64748B',
+    whiteSpace: 'nowrap',
   },
   actionGroup: {
     display: 'inline-flex',

@@ -63,8 +63,8 @@ class TestCutoverAndRollback(unittest.TestCase):
             ready_res = client.get("/ready")
             self.assertEqual(ready_res.status_code, 200)
 
-            # GET requests should succeed
-            get_res = client.get("/api/reports/clusters")
+            # GET requests should succeed on public read endpoint
+            get_res = client.get("/api/gis/provinces")
             self.assertEqual(get_res.status_code, 200)
 
             # POST requests should be intercepted with 503 MAINTENANCE_MODE

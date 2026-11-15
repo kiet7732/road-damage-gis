@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from 'react-native';
 import StatusBadge from '../../../components/StatusBadge';
-import { colors, damageTypeTheme, radius, spacing } from '../../../constants/theme';
+import { colors, damageTypeTheme, radius, spacing, UNKNOWN_DAMAGE_THEME } from '../../../constants/theme';
 import { getDamageTypeDisplayLabel } from '../../../services/reportService';
 import type { ReportDetail } from '../../../types/roadDamage';
 
@@ -9,7 +9,7 @@ type ReportDetailHeaderCardProps = {
 };
 
 export default function ReportDetailHeaderCard({ report }: ReportDetailHeaderCardProps) {
-  const finalDamageTheme = damageTypeTheme[report.type] ?? damageTypeTheme.D40;
+  const finalDamageTheme = (report.type ? damageTypeTheme[report.type] : null) ?? UNKNOWN_DAMAGE_THEME;
 
   return (
     <View style={styles.card}>
@@ -30,7 +30,7 @@ export default function ReportDetailHeaderCard({ report }: ReportDetailHeaderCar
           style={[styles.damageTypeBadgeText, { color: finalDamageTheme?.color ?? colors.primaryDark }]}
           testID="report-detail-type"
         >
-          Kết quả cuối: {getDamageTypeDisplayLabel(report.type) ?? finalDamageTheme?.label ?? report.type}
+          Kết quả cuối: {getDamageTypeDisplayLabel(report.type) ?? finalDamageTheme.label}
         </Text>
       </View>
       <Text selectable style={styles.title} testID="report-detail-title">

@@ -9,8 +9,18 @@ from app.config import Settings
 from app.modules.auth.dependencies import _infer_province_from_district
 from app.modules.gis.provinces_data import (
     PROVINCE_DISTRICT_HIERARCHY,
+    build_district_sql_clause,
     build_province_sql_clause,
+    infer_province_from_address,
+    infer_province_from_coordinates,
     normalize_province_name,
+    sync_formatted_address_with_province,
+)
+from app.modules.gis.road_routing import (
+    RESTRICTED_CORRIDOR_RADIUS_METERS,
+    compute_polyline_distance_meters,
+    is_restriction_currently_active,
+    point_to_polyline_distance_meters,
 )
 from app.modules.gis.schemas import (
     AdministrativeHierarchyResponse,
@@ -41,6 +51,7 @@ END
 SQL_EFFECTIVE_DAMAGE_TYPE_EXPRESSION = """
 COALESCE(
     NULLIF(UPPER(TRIM(COALESCE(reports.corrected_damage_type, ''))), ''),
+    NULLIF(UPPER(TRIM(COALESCE(reports.field_verified_damage_type, ''))), ''),
     NULLIF(UPPER(TRIM(COALESCE(json_extract(reports.detections_json, '$.detections[0].damage_type'), ''))), '')
 )
 """.strip()
@@ -105,6 +116,7 @@ class GisRepository:
         road_name: str | None = None,
         period_days: int | None = None,
         exclude_repaired: bool = False,
+        exclude_rejected: bool = False,
         bbox: tuple[float, float, float, float] | None = None,
         limit: int = 500,
     ) -> ReportGeoJsonFeatureCollection:
@@ -118,6 +130,7 @@ class GisRepository:
             road_name=road_name,
             period_days=period_days,
             exclude_repaired=exclude_repaired,
+            exclude_rejected=exclude_rejected,
             bbox=bbox,
         )
 
@@ -164,6 +177,7 @@ class GisRepository:
         road_name: str | None = None,
         period_days: int | None = None,
         exclude_repaired: bool = False,
+        exclude_rejected: bool = False,
         bbox: tuple[float, float, float, float] | None = None,
     ) -> tuple[list[str], list[object]]:
         where_clauses: list[str] = []
@@ -190,16 +204,10 @@ class GisRepository:
                 params.extend(prov_params)
 
         if district and district.strip():
-            d = district.strip().lower()
-            clean_d = d
-            for prefix in ["thành phố ", "thị xã ", "quận ", "huyện "]:
-                if clean_d.startswith(prefix):
-                    clean_d = clean_d[len(prefix):].strip()
-                    break
-            where_clauses.append(
-                "(LOWER(TRIM(COALESCE(reports.district, ''))) = ? OR LOWER(TRIM(COALESCE(reports.district, ''))) = ? OR LOWER(TRIM(COALESCE(reports.district, ''))) LIKE ?)"
-            )
-            params.extend([d, clean_d, f"%{clean_d}%"])
+            dist_clause, dist_params = build_district_sql_clause(district, "reports")
+            if dist_clause:
+                where_clauses.append(dist_clause)
+                params.extend(dist_params)
 
         if ward and ward.strip():
             w = ward.strip().lower()
@@ -227,6 +235,9 @@ class GisRepository:
 
         if exclude_repaired:
             where_clauses.append(f"{SQL_STATUS_EXPRESSION} <> 'repaired'")
+
+        if exclude_rejected:
+            where_clauses.append(f"{SQL_STATUS_EXPRESSION} <> 'rejected'")
 
         if period_days is not None:
             threshold = (datetime.now() - timedelta(days=int(period_days))).isoformat()
@@ -370,8 +381,29 @@ class GisRepository:
             "top_damage_label": top_damage_row["top_damage_label"] if top_damage_row else None,
         }
 
+    @staticmethod
+    def _resolve_row_province_and_address(row: sqlite3.Row) -> tuple[str | None, str | None]:
+        row_keys = row.keys() if hasattr(row, "keys") else ()
+        raw_district = row["district"] if "district" in row_keys else None
+        raw_province = row["province"] if "province" in row_keys else None
+        raw_formatted_address = row["formatted_address"] if "formatted_address" in row_keys else None
+        effective_province = (
+            normalize_province_name(raw_province)
+            or _infer_province_from_district(raw_district)
+            or infer_province_from_address(raw_formatted_address)
+            or infer_province_from_coordinates(row["latitude"], row["longitude"])
+            or raw_province
+        )
+        effective_address = sync_formatted_address_with_province(
+            raw_formatted_address,
+            effective_province,
+            previous_province=raw_province,
+        )
+        return effective_province, effective_address
+
     def _row_to_feature(self, row: sqlite3.Row) -> ReportGeoJsonFeature:
         image_url = self.settings.build_public_upload_url(row["image_path"])
+        effective_province, effective_address = self._resolve_row_province_and_address(row)
         return ReportGeoJsonFeature(
             id=row["id"],
             geometry=GeoJsonPointGeometry(
@@ -392,8 +424,8 @@ class GisRepository:
                 road_name=row["road_name"] if "road_name" in row.keys() else None,
                 ward=row["ward"] if "ward" in row.keys() else None,
                 district=row["district"] if "district" in row.keys() else None,
-                province=row["province"] if "province" in row.keys() else None,
-                formatted_address=row["formatted_address"] if "formatted_address" in row.keys() else None,
+                province=effective_province,
+                formatted_address=effective_address,
                 corrected_damage_type=row["corrected_damage_type"],
                 is_ai_overridden=bool(row["is_ai_overridden"]),
                 confidence=float(row["primary_confidence"]) if row["primary_confidence"] is not None else None,
@@ -404,6 +436,7 @@ class GisRepository:
 
     def _row_to_map_point(self, row: sqlite3.Row) -> ReportMapPoint:
         image_url = self.settings.build_public_upload_url(row["image_path"])
+        effective_province, effective_address = self._resolve_row_province_and_address(row)
         return ReportMapPoint(
             id=row["id"],
             image_url=image_url,
@@ -417,8 +450,8 @@ class GisRepository:
             road_name=row["road_name"] if "road_name" in row.keys() else None,
             ward=row["ward"] if "ward" in row.keys() else None,
             district=row["district"] if "district" in row.keys() else None,
-            province=row["province"] if "province" in row.keys() else None,
-            formatted_address=row["formatted_address"] if "formatted_address" in row.keys() else None,
+            province=effective_province,
+            formatted_address=effective_address,
             corrected_damage_type=row["corrected_damage_type"],
             is_ai_overridden=bool(row["is_ai_overridden"]),
             confidence=float(row["primary_confidence"]) if row["primary_confidence"] is not None else None,
@@ -466,7 +499,9 @@ class GisRepository:
         province: str | None = None,
         district: str | None = None,
     ) -> AdministrativeHierarchyResponse:
-        where_clauses = ["district IS NOT NULL", "TRIM(district) <> ''"]
+        where_clauses: list[str] = [
+            "(TRIM(COALESCE(district, '')) <> '' OR TRIM(COALESCE(ward, '')) <> '' OR TRIM(COALESCE(road_name, '')) <> '')"
+        ]
         params: list[object] = []
         if province and province.strip():
             prov_clause, prov_params = build_province_sql_clause(province, "reports")
@@ -475,27 +510,35 @@ class GisRepository:
                 params.extend(prov_params)
 
         if district and district.strip():
-            d = district.strip()
-            where_clauses.append("(TRIM(district) = ? OR LOWER(TRIM(district)) = ?)")
-            params.extend([d, d.lower()])
+            dist_clause, dist_params = build_district_sql_clause(district, "reports")
+            if dist_clause:
+                where_clauses.append(dist_clause)
+                params.extend(dist_params)
 
         where_sql = f"WHERE {' AND '.join(where_clauses)}"
         rows = self.connection.execute(
             f"""
             SELECT
-                CASE
-                    WHEN TRIM(COALESCE(province, '')) <> '' THEN TRIM(province)
-                    WHEN TRIM(COALESCE(district, '')) IN ('Thủ Dầu Một', 'Thuận An', 'Dĩ An', 'Bến Cát', 'Tân Uyên', 'Bắc Tân Uyên', 'Bàu Bàng', 'Phú Giáo', 'Dầu Tiếng', 'Thành phố Thủ Dầu Một', 'Thành phố Thuận An', 'Thành phố Dĩ An', 'Thị xã Bến Cát', 'Thành phố Bến Cát', 'Thành phố Tân Uyên') THEN 'Bình Dương'
-                    ELSE 'TP. Hồ Chí Minh'
-                END AS province,
-                TRIM(district) AS district,
-                TRIM(ward) AS ward,
-                TRIM(road_name) AS road_name,
+                sub.prov_group AS province,
+                sub.dist_group AS district,
+                sub.ward_group AS ward,
+                sub.road_group AS road_name,
                 COUNT(*) AS cnt
-            FROM reports
-            {where_sql}
-            GROUP BY province, district, ward, road_name
-            ORDER BY province ASC, district ASC
+            FROM (
+                SELECT
+                    CASE
+                        WHEN TRIM(COALESCE(province, '')) <> '' THEN TRIM(province)
+                        WHEN TRIM(COALESCE(district, '')) IN ('Thủ Dầu Một', 'Thuận An', 'Dĩ An', 'Bến Cát', 'Tân Uyên', 'Bắc Tân Uyên', 'Bàu Bàng', 'Phú Giáo', 'Dầu Tiếng', 'Thành phố Thủ Dầu Một', 'Thành phố Thuận An', 'Thành phố Dĩ An', 'Thị xã Bến Cát', 'Thành phố Bến Cát', 'Thành phố Tân Uyên') THEN 'TP. Hồ Chí Minh'
+                        ELSE 'TP. Hồ Chí Minh'
+                    END AS prov_group,
+                    COALESCE(NULLIF(TRIM(district), ''), 'Cấp Phường / Xã (Trực thuộc Tỉnh/TP)') AS dist_group,
+                    TRIM(ward) AS ward_group,
+                    TRIM(road_name) AS road_group
+                FROM reports
+                {where_sql}
+            ) sub
+            GROUP BY sub.prov_group, sub.dist_group, sub.ward_group, sub.road_group
+            ORDER BY sub.prov_group ASC, sub.dist_group ASC
             """,
             params,
         ).fetchall()
@@ -559,19 +602,42 @@ class GisRepository:
         ward: str | None = None,
     ) -> list[GisReportClusterItem]:
         if self.settings.gis_backend == "postgis":
-            sql = """
+            where_parts = [
+                "(?::varchar IS NULL OR status = ?)",
+                "(?::varchar IS NULL OR ward = ?)",
+            ]
+            params: list[object] = [eps, min_points, status, status, ward, ward]
+            if province and province.strip():
+                prov_clause, prov_params = build_province_sql_clause(
+                    province,
+                    table_alias="reports",
+                    include_formatted_address=False,
+                )
+                if prov_clause:
+                    where_parts.append(prov_clause)
+                    params.extend(prov_params)
+            if district and district.strip():
+                dist_clause, dist_params = build_district_sql_clause(district, "reports")
+                if dist_clause:
+                    where_parts.append(dist_clause)
+                    params.extend(dist_params)
+
+            where_sql = " AND ".join(where_parts)
+            sql = f"""
             WITH clustered_points AS (
                 SELECT
                     id,
                     geom,
                     status,
-                    COALESCE(corrected_damage_type, detections_json->'detections'->0->>'damage_type', 'unknown') AS effective_damage_type,
+                    COALESCE(
+                        NULLIF(UPPER(TRIM(COALESCE(corrected_damage_type, ''))), ''),
+                        NULLIF(UPPER(TRIM(COALESCE(field_verified_damage_type, ''))), ''),
+                        NULLIF(UPPER(TRIM(COALESCE(detections_json->'detections'->0->>'damage_type', ''))), ''),
+                        'unknown'
+                    ) AS effective_damage_type,
                     ST_ClusterDBSCAN(geom, eps := ?, minpoints := ?) OVER () AS cluster_id
                 FROM reports
-                WHERE (?::varchar IS NULL OR status = ?)
-                  AND (?::varchar IS NULL OR province ILIKE ?)
-                  AND (?::varchar IS NULL OR district = ?)
-                  AND (?::varchar IS NULL OR ward = ?)
+                WHERE {where_sql}
             )
             SELECT
                 cluster_id,
@@ -595,9 +661,7 @@ class GisRepository:
             GROUP BY cluster_id
             ORDER BY count DESC;
             """
-            prov_param = f"%{province.strip()}%" if province and province.strip() else None
-            params = (eps, min_points, status, status, prov_param, prov_param, district, district, ward, ward)
-            rows = self.connection.execute(sql, params).fetchall()
+            rows = self.connection.execute(sql, tuple(params)).fetchall()
 
             results: list[GisReportClusterItem] = []
             for row in rows:
@@ -652,17 +716,19 @@ class GisRepository:
                 where_clauses.append("reports.status = ?")
                 params.append(status)
             if province and province.strip():
-                where_clauses.append("LOWER(TRIM(COALESCE(reports.province, ''))) LIKE ?")
-                params.append(f"%{province.strip().lower()}%")
-            if district and district.strip():
-                d = district.strip()
-                stripped_d = re.sub(r"^(thành phố|thị xã|quận|huyện)\s+", "", d, flags=re.IGNORECASE).strip()
-                where_clauses.append(
-                    "(TRIM(COALESCE(reports.district, '')) = ? "
-                    "OR LOWER(TRIM(COALESCE(reports.district, ''))) = ? "
-                    "OR LOWER(TRIM(COALESCE(reports.district, ''))) LIKE ?)"
+                prov_clause, prov_params = build_province_sql_clause(
+                    province,
+                    table_alias="reports",
+                    include_formatted_address=False,
                 )
-                params.extend([d, d.lower(), f"%{stripped_d.lower()}%"])
+                if prov_clause:
+                    where_clauses.append(prov_clause)
+                    params.extend(prov_params)
+            if district and district.strip():
+                dist_clause, dist_params = build_district_sql_clause(district, "reports")
+                if dist_clause:
+                    where_clauses.append(dist_clause)
+                    params.extend(dist_params)
             if ward and ward.strip():
                 w = ward.strip()
                 stripped_w = re.sub(r"^(phường|xã|thị trấn)\s+", "", w, flags=re.IGNORECASE).strip()
@@ -791,6 +857,52 @@ class GisRepository:
             results.sort(key=lambda item: item.count, reverse=True)
             return results
 
+    def _restriction_select_columns(self) -> str:
+        geom_col = (
+            "ST_AsGeoJSON(geom) AS geom_geojson"
+            if self.settings.gis_backend == "postgis"
+            else "route_coordinates_json"
+        )
+        return f"""
+            id,
+            road_name,
+            province,
+            district,
+            ward,
+            start_latitude,
+            start_longitude,
+            end_latitude,
+            end_longitude,
+            {geom_col},
+            route_distance_meters,
+            restriction_type,
+            severity,
+            reason,
+            start_date,
+            end_date,
+            is_active,
+            created_by_user_id,
+            created_at,
+            updated_at
+        """
+
+    @staticmethod
+    def _normalize_restriction_coords(
+        raw_coords: list[Any] | None,
+        start_lng: float,
+        start_lat: float,
+        end_lng: float,
+        end_lat: float,
+    ) -> list[tuple[float, float]]:
+        if raw_coords and len(raw_coords) >= 2:
+            cleaned: list[tuple[float, float]] = []
+            for pt in raw_coords:
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                    cleaned.append((float(pt[0]), float(pt[1])))
+            if len(cleaned) >= 2:
+                return cleaned
+        return [(float(start_lng), float(start_lat)), (float(end_lng), float(end_lat))]
+
     def get_road_restrictions(
         self,
         *,
@@ -803,12 +915,16 @@ class GisRepository:
         params: list[Any] = []
 
         if province:
-            clause, p_params = build_province_sql_clause(province, table_alias="road_restrictions")
+            clause, p_params = build_province_sql_clause(
+                province,
+                table_alias="road_restrictions",
+                include_formatted_address=False,
+            )
             where_clauses.append(clause)
             params.extend(p_params)
 
         if district:
-            where_clauses.append("road_restrictions.district ILIKE ?")
+            where_clauses.append("LOWER(COALESCE(road_restrictions.district, '')) LIKE LOWER(?)")
             params.append(f"%{district.strip()}%")
 
         if is_active is not None:
@@ -826,24 +942,7 @@ class GisRepository:
         where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
         sql = f"""
         SELECT
-            id,
-            road_name,
-            province,
-            district,
-            ward,
-            start_latitude,
-            start_longitude,
-            end_latitude,
-            end_longitude,
-            restriction_type,
-            severity,
-            reason,
-            start_date,
-            end_date,
-            is_active,
-            created_by_user_id,
-            created_at,
-            updated_at
+            {self._restriction_select_columns()}
         FROM road_restrictions
         {where_sql}
         ORDER BY created_at DESC
@@ -852,26 +951,9 @@ class GisRepository:
         return [self._row_to_road_restriction(row) for row in rows]
 
     def get_road_restriction_by_id(self, restriction_id: str) -> RoadRestrictionItem | None:
-        sql = """
+        sql = f"""
         SELECT
-            id,
-            road_name,
-            province,
-            district,
-            ward,
-            start_latitude,
-            start_longitude,
-            end_latitude,
-            end_longitude,
-            restriction_type,
-            severity,
-            reason,
-            start_date,
-            end_date,
-            is_active,
-            created_by_user_id,
-            created_at,
-            updated_at
+            {self._restriction_select_columns()}
         FROM road_restrictions
         WHERE id = ?
         """
@@ -889,50 +971,68 @@ class GisRepository:
         now_iso = datetime.utcnow().isoformat()
         start_date = data.start_date or now_iso
         end_date = data.end_date
+        canonical_province = normalize_province_name(data.province) or data.province
+        coords = self._normalize_restriction_coords(
+            data.coordinates,
+            data.start_longitude,
+            data.start_latitude,
+            data.end_longitude,
+            data.end_latitude,
+        )
+        route_distance_m = (
+            float(data.route_distance_meters)
+            if data.route_distance_meters is not None
+            else compute_polyline_distance_meters(coords)
+        )
 
         if self.settings.gis_backend == "postgis":
+            geojson_str = json.dumps({"type": "LineString", "coordinates": coords})
             sql = """
             INSERT INTO road_restrictions (
                 id, road_name, province, district, ward,
                 start_latitude, start_longitude, end_latitude, end_longitude,
-                geom, restriction_type, severity, reason,
+                geom, route_distance_meters, restriction_type, severity, reason,
                 start_date, end_date, is_active, created_by_user_id,
                 created_at, updated_at
             ) VALUES (
                 ?, ?, ?, ?, ?,
                 ?, ?, ?, ?,
-                ST_SetSRID(ST_MakeLine(ST_MakePoint(?, ?), ST_MakePoint(?, ?)), 4326),
-                ?, ?, ?,
+                ST_SetSRID(ST_GeomFromGeoJSON(?), 4326),
+                ?, ?, ?, ?,
                 ?, ?, ?, ?,
                 NOW(), NOW()
             )
             """
             params = (
-                item_id, data.road_name, data.province, data.district, data.ward,
+                item_id, data.road_name, canonical_province, data.district, data.ward,
                 data.start_latitude, data.start_longitude, data.end_latitude, data.end_longitude,
-                data.start_longitude, data.start_latitude, data.end_longitude, data.end_latitude,
-                data.restriction_type, data.severity, data.reason,
+                geojson_str,
+                route_distance_m, data.restriction_type, data.severity, data.reason,
                 start_date, end_date, bool(data.is_active), user_id,
             )
         else:
+            coords_json = json.dumps(coords)
             sql = """
             INSERT INTO road_restrictions (
                 id, road_name, province, district, ward,
                 start_latitude, start_longitude, end_latitude, end_longitude,
+                route_coordinates_json, route_distance_meters,
                 restriction_type, severity, reason,
                 start_date, end_date, is_active, created_by_user_id,
                 created_at, updated_at
             ) VALUES (
                 ?, ?, ?, ?, ?,
                 ?, ?, ?, ?,
+                ?, ?,
                 ?, ?, ?,
                 ?, ?, ?, ?,
                 ?, ?
             )
             """
             params = (
-                item_id, data.road_name, data.province, data.district, data.ward,
+                item_id, data.road_name, canonical_province, data.district, data.ward,
                 data.start_latitude, data.start_longitude, data.end_latitude, data.end_longitude,
+                coords_json, route_distance_m,
                 data.restriction_type, data.severity, data.reason,
                 start_date, end_date, 1 if data.is_active else 0, user_id,
                 now_iso, now_iso,
@@ -962,7 +1062,7 @@ class GisRepository:
             params.append(data.road_name)
         if data.province is not None:
             updates.append("province = ?")
-            params.append(data.province)
+            params.append(normalize_province_name(data.province) or data.province)
         if data.district is not None:
             updates.append("district = ?")
             params.append(data.district)
@@ -987,6 +1087,47 @@ class GisRepository:
         if data.is_active is not None:
             updates.append("is_active = ?")
             params.append(bool(data.is_active) if self.settings.gis_backend == "postgis" else (1 if data.is_active else 0))
+
+        geom_touched = any(
+            v is not None
+            for v in (
+                data.start_latitude,
+                data.start_longitude,
+                data.end_latitude,
+                data.end_longitude,
+                data.coordinates,
+            )
+        )
+        if geom_touched:
+            s_lat = data.start_latitude if data.start_latitude is not None else existing.start_latitude
+            s_lng = data.start_longitude if data.start_longitude is not None else existing.start_longitude
+            e_lat = data.end_latitude if data.end_latitude is not None else existing.end_latitude
+            e_lng = data.end_longitude if data.end_longitude is not None else existing.end_longitude
+            coords = self._normalize_restriction_coords(
+                data.coordinates if data.coordinates is not None else existing.coordinates,
+                s_lng,
+                s_lat,
+                e_lng,
+                e_lat,
+            )
+            dist_m = (
+                float(data.route_distance_meters)
+                if data.route_distance_meters is not None
+                else compute_polyline_distance_meters(coords)
+            )
+            updates.extend(["start_latitude = ?", "start_longitude = ?", "end_latitude = ?", "end_longitude = ?"])
+            params.extend([s_lat, s_lng, e_lat, e_lng])
+            if self.settings.gis_backend == "postgis":
+                updates.append("geom = ST_SetSRID(ST_GeomFromGeoJSON(?), 4326)")
+                params.append(json.dumps({"type": "LineString", "coordinates": coords}))
+            else:
+                updates.append("route_coordinates_json = ?")
+                params.append(json.dumps(coords))
+            updates.append("route_distance_meters = ?")
+            params.append(dist_m)
+        elif data.route_distance_meters is not None:
+            updates.append("route_distance_meters = ?")
+            params.append(float(data.route_distance_meters))
 
         if self.settings.gis_backend == "postgis":
             updates.append("updated_at = NOW()")
@@ -1026,21 +1167,64 @@ class GisRepository:
         return True
 
     def _row_to_road_restriction(self, row: Any) -> RoadRestrictionItem:
+        row_keys = set(row.keys()) if hasattr(row, "keys") else set()
         start_lat = float(row["start_latitude"])
         start_lng = float(row["start_longitude"])
         end_lat = float(row["end_latitude"])
         end_lng = float(row["end_longitude"])
+
+        raw_coords = None
+        if "geom_geojson" in row_keys and row["geom_geojson"]:
+            try:
+                geom_obj = (
+                    json.loads(row["geom_geojson"])
+                    if isinstance(row["geom_geojson"], str)
+                    else row["geom_geojson"]
+                )
+                if isinstance(geom_obj, dict) and isinstance(geom_obj.get("coordinates"), list):
+                    raw_coords = geom_obj["coordinates"]
+            except (TypeError, ValueError, json.JSONDecodeError):
+                raw_coords = None
+        elif "route_coordinates_json" in row_keys and row["route_coordinates_json"]:
+            try:
+                parsed = (
+                    json.loads(row["route_coordinates_json"])
+                    if isinstance(row["route_coordinates_json"], str)
+                    else row["route_coordinates_json"]
+                )
+                if isinstance(parsed, list):
+                    raw_coords = parsed
+            except (TypeError, ValueError, json.JSONDecodeError):
+                raw_coords = None
+
+        coordinates = self._normalize_restriction_coords(
+            raw_coords,
+            start_lng,
+            start_lat,
+            end_lng,
+            end_lat,
+        )
+        dist_raw = row["route_distance_meters"] if "route_distance_meters" in row_keys else None
+        route_distance_m = (
+            float(dist_raw)
+            if dist_raw is not None
+            else compute_polyline_distance_meters(coordinates)
+        )
+        raw_province = str(row["province"])
+        canonical_province = normalize_province_name(raw_province) or raw_province
+
         return RoadRestrictionItem(
             id=str(row["id"]),
             road_name=str(row["road_name"]),
-            province=str(row["province"]),
+            province=canonical_province,
             district=str(row["district"]) if row["district"] else None,
             ward=str(row["ward"]) if row["ward"] else None,
             start_latitude=start_lat,
             start_longitude=start_lng,
             end_latitude=end_lat,
             end_longitude=end_lng,
-            coordinates=[(start_lng, start_lat), (end_lng, end_lat)],
+            coordinates=coordinates,
+            route_distance_meters=route_distance_m,
             restriction_type=str(row["restriction_type"]),
             severity=str(row["severity"]),
             reason=str(row["reason"]),
@@ -1051,5 +1235,81 @@ class GisRepository:
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
         )
+
+    def find_active_restrictions_near_point(
+        self,
+        latitude: float,
+        longitude: float,
+        radius_meters: float = RESTRICTED_CORRIDOR_RADIUS_METERS,
+    ) -> list[tuple[RoadRestrictionItem, float]]:
+        prefilter_meters = max(float(radius_meters) * 3.0, 200.0)
+        if self.settings.gis_backend == "postgis":
+            sql = f"""
+            SELECT
+                {self._restriction_select_columns()}
+            FROM road_restrictions
+            WHERE road_restrictions.is_active = ?
+              AND (
+                  road_restrictions.geom IS NULL
+                  OR ST_DWithin(
+                      road_restrictions.geom::geography,
+                      ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography,
+                      ?
+                  )
+              )
+            ORDER BY created_at DESC
+            """
+            rows = self.connection.execute(
+                sql,
+                (True, float(longitude), float(latitude), prefilter_meters),
+            ).fetchall()
+        else:
+            sql = f"""
+            SELECT
+                {self._restriction_select_columns()}
+            FROM road_restrictions
+            WHERE road_restrictions.is_active = 1
+            ORDER BY created_at DESC
+            """
+            rows = self.connection.execute(sql).fetchall()
+
+        matches: list[tuple[RoadRestrictionItem, float]] = []
+        for row in rows:
+            item = self._row_to_road_restriction(row)
+            if not is_restriction_currently_active(item.is_active, item.start_date, item.end_date):
+                continue
+            dist_m = point_to_polyline_distance_meters(latitude, longitude, item.coordinates)
+            if dist_m <= radius_meters:
+                matches.append((item, round(dist_m, 1)))
+
+        matches.sort(key=lambda pair: pair[1])
+        return matches
+
+
+RESTRICTION_TYPE_LABELS: dict[str, str] = {
+    "under_maintenance": "Đang thi công sửa chữa",
+    "full_closure": "Cấm toàn bộ phương tiện",
+    "heavy_vehicle_ban": "Cấm xe tải / tải trọng lớn",
+    "lane_closure": "Thu hẹp làn chạy",
+    "speed_limit": "Hạn chế tốc độ",
+    "road_closed": "Cấm lưu thông",
+    "construction": "Thi công sửa chữa",
+    "flooded": "Ngập úng / sạt lở",
+}
+
+
+def get_restriction_type_label(restriction_type: str) -> str:
+    key = str(restriction_type or "").strip()
+    return RESTRICTION_TYPE_LABELS.get(key, key or "Vùng hạn chế")
+
+
+def build_restricted_report_block_message(restriction: RoadRestrictionItem) -> str:
+    type_label = get_restriction_type_label(restriction.restriction_type)
+    reason_text = restriction.reason.strip() if restriction.reason else ""
+    reason_suffix = f": {reason_text}" if reason_text else ""
+    return (
+        f'Không thể gửi báo cáo vì ảnh/vị trí phản ánh nằm trong vùng hạn chế '
+        f'"{restriction.road_name}" ({type_label}{reason_suffix}).'
+    )
 
 

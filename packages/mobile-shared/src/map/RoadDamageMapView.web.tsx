@@ -3,15 +3,17 @@ import 'leaflet/dist/leaflet.css';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import L from 'leaflet';
-import { MapContainer, Marker, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet';
+import { GeoJSON, MapContainer, Marker, Pane, Polyline, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import { StyleSheet, Text, View } from 'react-native';
-import { colors, damageTypeTheme, radius, reportStatusTheme, spacing } from '../theme';
+import { colors, damageTypeTheme, radius, reportStatusTheme, spacing, UNKNOWN_DAMAGE_THEME } from '../theme';
 import type {
   MapRegion,
+  ProvinceBoundaryGeoJson,
   RoadDamageMapHandle,
   RoadDamageMarkerTone,
   RoadDamageMapViewProps,
 } from './RoadDamageMapView.types';
+import { buildProvinceMaskGeoJson, extractProvinceBounds } from './provinceBoundaryMask';
 
 type LeafletMapInstance = L.Map;
 
@@ -94,19 +96,57 @@ const resolveMarkerTone = (
 
 function MapBridge({
   region,
+  provinceBoundary,
+  lockToProvinceBoundary,
   onRegionChangeComplete,
   onMapReady,
 }: {
   region: MapRegion;
+  provinceBoundary?: ProvinceBoundaryGeoJson | null;
+  lockToProvinceBoundary?: boolean;
   onRegionChangeComplete: (region: MapRegion) => void;
   onMapReady: (map: LeafletMapInstance) => void;
 }) {
   const map = useMap();
   const initializedRef = useRef(false);
+  const fittedBoundaryRef = useRef(false);
 
   useEffect(() => {
     onMapReady(map);
   }, [map, onMapReady]);
+
+  useEffect(() => {
+    const boundsArr = extractProvinceBounds(provinceBoundary);
+    if (!boundsArr) {
+      map.setMaxBounds(undefined as any);
+      map.setMinZoom(MIN_ZOOM);
+      fittedBoundaryRef.current = false;
+      return;
+    }
+
+    const leafletBounds = L.latLngBounds(
+      [boundsArr[1], boundsArr[0]],
+      [boundsArr[3], boundsArr[2]],
+    );
+
+    if (lockToProvinceBoundary) {
+      const paddedBounds = leafletBounds.pad(0.08);
+      map.setMaxBounds(paddedBounds);
+      map.options.maxBoundsViscosity = 0.9;
+      const fitZoom = map.getBoundsZoom(paddedBounds, false);
+      if (Number.isFinite(fitZoom)) {
+        map.setMinZoom(Math.max(MIN_ZOOM, fitZoom - 1));
+      }
+    } else {
+      map.setMaxBounds(undefined as any);
+      map.setMinZoom(MIN_ZOOM);
+    }
+
+    if (!fittedBoundaryRef.current) {
+      fittedBoundaryRef.current = true;
+      map.fitBounds(leafletBounds.pad(0.05), { animate: false });
+    }
+  }, [map, provinceBoundary, lockToProvinceBoundary]);
 
   useEffect(() => {
     const nextZoom = getZoomFromRegion(region);
@@ -144,6 +184,9 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
   (
     {
       reports,
+      restrictions = [],
+      provinceBoundary = null,
+      lockToProvinceBoundary = false,
       region,
       selectedReportId,
       showsUserLocation,
@@ -173,6 +216,12 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
       },
     }));
 
+    const svgBoundaryRenderer = useMemo(() => L.svg({ padding: 0.5 }), []);
+    const provinceMaskGeoJson = useMemo(
+      () => buildProvinceMaskGeoJson(provinceBoundary),
+      [provinceBoundary],
+    );
+
     const reportMarkers = useMemo(
       () =>
         reports.map((report) => {
@@ -182,7 +231,7 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
             ...report,
             markerTone,
             icon: createMarkerIcon(
-              damageTypeTheme[report.type]?.color ?? colors.warning,
+              (report.type ? damageTypeTheme[report.type]?.color : undefined) ?? UNKNOWN_DAMAGE_THEME.color,
               markerTone.borderColor,
             ),
           };
@@ -209,11 +258,110 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
 
           <MapBridge
             region={region}
+            provinceBoundary={provinceBoundary}
+            lockToProvinceBoundary={lockToProvinceBoundary}
             onMapReady={(map) => {
               mapRef.current = map;
             }}
             onRegionChangeComplete={onRegionChangeComplete}
           />
+
+          {provinceMaskGeoJson ? (
+            <Pane name="engineerProvinceMask" style={{ zIndex: 350 }}>
+              <GeoJSON
+                key={`mask-${provinceBoundary?.features?.length || 0}`}
+                data={provinceMaskGeoJson as any}
+                pathOptions={{
+                  renderer: svgBoundaryRenderer,
+                  stroke: false,
+                  fillColor: '#0F172A',
+                  fillOpacity: 0.22,
+                  fillRule: 'evenodd',
+                  interactive: false,
+                }}
+              />
+            </Pane>
+          ) : null}
+
+          {provinceBoundary && Array.isArray(provinceBoundary.features) && provinceBoundary.features.length > 0 ? (
+            <Pane name="engineerProvinceOutline" style={{ zIndex: 355 }}>
+              <GeoJSON
+                key={`halo-${provinceBoundary.features.length}`}
+                data={provinceBoundary as any}
+                pathOptions={{
+                  renderer: svgBoundaryRenderer,
+                  color: '#3B82F6',
+                  weight: 8,
+                  opacity: 0.22,
+                  fill: false,
+                  lineCap: 'round',
+                  lineJoin: 'round',
+                  interactive: false,
+                }}
+              />
+              <GeoJSON
+                key={`casing-${provinceBoundary.features.length}`}
+                data={provinceBoundary as any}
+                pathOptions={{
+                  renderer: svgBoundaryRenderer,
+                  color: '#FFFFFF',
+                  weight: 4.5,
+                  opacity: 0.9,
+                  fill: false,
+                  lineCap: 'round',
+                  lineJoin: 'round',
+                  interactive: false,
+                }}
+              />
+              <GeoJSON
+                key={`primary-${provinceBoundary.features.length}`}
+                data={provinceBoundary as any}
+                pathOptions={{
+                  renderer: svgBoundaryRenderer,
+                  color: '#1D4ED8',
+                  weight: 2.5,
+                  opacity: 0.96,
+                  dashArray: '10, 6',
+                  fill: false,
+                  lineCap: 'round',
+                  lineJoin: 'round',
+                  interactive: false,
+                }}
+              />
+            </Pane>
+          ) : null}
+
+          {restrictions.map((item) => {
+            if (!Array.isArray(item.coordinates) || item.coordinates.length < 2) {
+              return null;
+            }
+            const positions = item.coordinates.map(
+              ([lng, lat]) => [lat, lng] as [number, number],
+            );
+            const strokeColor = item.severity === 'danger' ? '#DC2626' : '#EA580C';
+            return (
+              <Polyline
+                key={`restriction-${item.id}`}
+                positions={positions}
+                pathOptions={{
+                  color: strokeColor,
+                  weight: 6,
+                  opacity: 0.9,
+                  dashArray: '8 6',
+                }}
+              >
+                <Popup>
+                  <div style={popupContentStyle}>
+                    <strong style={popupTitleStyle}>Vùng hạn chế: {item.road_name}</strong>
+                    {item.reason ? <span>{item.reason}</span> : null}
+                    <span style={{ color: '#DC2626', fontWeight: 700 }}>
+                      Không thể gửi báo cáo tại tuyến đường này
+                    </span>
+                  </div>
+                </Popup>
+              </Polyline>
+            );
+          })}
 
           {showsUserLocation ? (
             <Marker
@@ -242,7 +390,7 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
               <Popup minWidth={220}>
                 <div style={popupContentStyle}>
                   <strong style={popupTitleStyle}>
-                    {damageTypeTheme[report.type]?.label ?? report.title}
+                    {(report.type ? damageTypeTheme[report.type]?.label : undefined) ?? report.title}
                   </strong>
                   <span style={popupStatusStyle}>
                     {getPopupStatusLabel?.(report) ?? reportStatusTheme[report.status]?.label ?? 'Chưa xác định'}

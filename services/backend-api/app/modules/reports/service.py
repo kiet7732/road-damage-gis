@@ -23,6 +23,12 @@ from app.modules.reports.schemas import (
     AiPreviewDetectionResult,
     ReporterReportResponse,
 )
+from app.provinces_data import (
+    infer_province_from_coordinates,
+    is_supported_canonical_province,
+    normalize_province_name,
+    sync_formatted_address_with_province,
+)
 
 
 async def geocode_report_background(
@@ -39,20 +45,34 @@ async def geocode_report_background(
             repository=repository,
         )
         address = await geocoding_service.reverse_geocode(latitude, longitude)
+        norm_prov = normalize_province_name(address.province)
+        effective_province = (
+            norm_prov
+            if is_supported_canonical_province(norm_prov)
+            else infer_province_from_coordinates(latitude, longitude) or norm_prov or address.province
+        )
+        effective_formatted_address = (
+            sync_formatted_address_with_province(
+                address.formatted_address,
+                effective_province,
+                previous_province=address.province,
+            )
+            or address.formatted_address
+        )
         repository.update_report_administrative_address(
             report_id,
             road_name=address.road_name,
             ward=address.ward,
             district=address.district,
-            province=address.province,
-            formatted_address=address.formatted_address,
+            province=effective_province,
+            formatted_address=effective_formatted_address,
         )
         elapsed_ms = round((perf_counter() - started_at) * 1000, 2)
         logger.info(
             "Background geocoding completed in %.2fms for report %s: %s (source=%s)",
             elapsed_ms,
             report_id,
-            address.formatted_address,
+            effective_formatted_address,
             address.source,
         )
         return address
@@ -163,6 +183,15 @@ class ReportService:
         self._validate_coordinates(effective_latitude, effective_longitude)
         self._validate_accuracy(effective_gps_accuracy)
 
+        if (current_user.role or "").strip().lower() in {"reporter", "citizen", "user"}:
+            self._enforce_reporter_restricted_zone(
+                current_user_id=current_user.id,
+                coordinates=[
+                    (effective_latitude, effective_longitude),
+                    (latitude, longitude),
+                ],
+            )
+
         optimized_image_bytes = self._prepare_image_for_ai(image_bytes)
         optimized_image_hash = self._build_image_hash(optimized_image_bytes)
         report_id = str(uuid4())
@@ -181,7 +210,7 @@ class ReportService:
         relative_image_path = self._to_upload_relative_path(saved_image_path)
 
         ai_status = AI_STATUS_SUCCESS
-        admin_approved_for_survey = 1
+        admin_approved_for_survey = 0
 
         try:
             ai_result = self._consume_cached_preview(
@@ -212,6 +241,10 @@ class ReportService:
                 message="AI tạm thời chưa phân tích được ảnh. Báo cáo đã được chuyển sang kiểm tra thủ công.",
             )
 
+        inferred_province = infer_province_from_coordinates(
+            effective_latitude,
+            effective_longitude,
+        )
         now = datetime.now(timezone.utc).isoformat()
         created_report = self.repository.create_report(
             report_id=report_id,
@@ -227,6 +260,7 @@ class ReportService:
             status=REPORT_STATUS_PENDING_VERIFICATION,
             ai_result=ai_result,
             admin_approved_for_survey=admin_approved_for_survey,
+            province=inferred_province,
             created_at=now,
             updated_at=now,
         )
@@ -505,3 +539,80 @@ class ReportService:
             parsed = parsed.replace(tzinfo=timezone.utc)
 
         return parsed.astimezone(timezone.utc).isoformat()
+
+    def _enforce_reporter_restricted_zone(
+        self,
+        *,
+        current_user_id: str,
+        coordinates: list[tuple[float, float]],
+    ) -> None:
+        from app.config import get_settings
+        from app.modules.gis.repository import (
+            GisRepository,
+            build_restricted_report_block_message,
+            get_restriction_type_label,
+        )
+        from app.modules.notifications.repository import NotificationRepository
+
+        settings = getattr(self, "settings", None) or getattr(self.repository, "settings", None) or get_settings()
+        gis_repo = GisRepository(self.repository.connection, settings)
+
+        seen: set[tuple[float, float]] = set()
+        best_match = None
+        best_coords: tuple[float, float] | None = None
+
+        for lat, lng in coordinates:
+            rounded = (round(float(lat), 7), round(float(lng), 7))
+            if rounded in seen:
+                continue
+            seen.add(rounded)
+            matches = gis_repo.find_active_restrictions_near_point(float(lat), float(lng))
+            if matches:
+                candidate = matches[0]
+                if best_match is None or candidate[1] < best_match[1]:
+                    best_match = candidate
+                    best_coords = (float(lat), float(lng))
+
+        if best_match is None:
+            return
+
+        restriction, dist_m = best_match
+        type_label = get_restriction_type_label(restriction.restriction_type)
+        message = build_restricted_report_block_message(restriction)
+
+        notif_repo = NotificationRepository(self.repository.connection, settings)
+        notification = notif_repo.create_notification(
+            user_id=current_user_id,
+            notification_type="restricted_area_report_blocked",
+            title="Không thể gửi báo cáo tại vùng hạn chế",
+            message=message,
+            metadata={
+                "restriction_id": restriction.id,
+                "road_name": restriction.road_name,
+                "restriction_type": restriction.restriction_type,
+                "restriction_type_label": type_label,
+                "severity": restriction.severity,
+                "reason": restriction.reason,
+                "distance_meters": dist_m,
+                "latitude": best_coords[0] if best_coords else None,
+                "longitude": best_coords[1] if best_coords else None,
+                "source": "submit",
+            },
+            commit=True,
+        )
+
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": "RESTRICTED_AREA_REPORT_BLOCKED",
+                "message": message,
+                "restriction_id": restriction.id,
+                "road_name": restriction.road_name,
+                "restriction_type": restriction.restriction_type,
+                "restriction_type_label": type_label,
+                "severity": restriction.severity,
+                "reason": restriction.reason,
+                "distance_meters": dist_m,
+                "notification_id": notification.id,
+            },
+        )

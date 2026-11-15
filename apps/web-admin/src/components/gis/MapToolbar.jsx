@@ -20,7 +20,13 @@ export default function MapToolbar({
 }) {
   return (
     <div style={styles.mapToolbar}>
-      <div style={{ ...styles.mapToolbarActions, ...(isCompact ? styles.mapToolbarActionsCompact : {}) }}>
+      <div
+        style={{
+          ...styles.mapToolbarActions,
+          flexWrap: isCompact ? 'wrap' : 'nowrap',
+          ...(isCompact ? styles.mapToolbarActionsCompact : {}),
+        }}
+      >
         {hasActiveFilters && onResetAllFilters ? (
           <button
             type="button"
@@ -56,7 +62,7 @@ export default function MapToolbar({
               ...styles.secondaryMapButton,
               ...(isCompact ? styles.compactButton : {}),
               ...(isRestrictionsOverlayOpen
-                ? { backgroundColor: '#fee2e2', color: '#b91c1c', borderColor: '#fca5a5', fontWeight: 700 }
+                ? { backgroundColor: '#fee2e2', color: '#b91c1c', borderColor: '#fca5a5' }
                 : {}),
             }}
             title="Quản lý và thiết lập các đoạn tuyến đường hạn chế lưu thông / thi công"
@@ -85,8 +91,9 @@ export default function MapToolbar({
           style={{
             ...styles.secondaryMapButton,
             ...(isCompact ? styles.compactButton : {}),
+            minWidth: isCompact ? 84 : 92,
             ...(useServerDBSCAN
-              ? { backgroundColor: '#e0f2fe', color: '#0369a1', borderColor: '#7dd3fc', fontWeight: 700 }
+              ? { backgroundColor: '#e0f2fe', color: '#0369a1', borderColor: '#7dd3fc' }
               : {}),
           }}
           title="Bật/Tắt Phân cụm mật độ PostGIS DBSCAN (Tự động rã thành từng vị trí hư hỏng khi zoom gần)"
@@ -126,13 +133,15 @@ const styles = {
   mapToolbar: {
     display: 'flex',
     alignItems: 'center',
-    flexShrink: 0,
+    maxWidth: '100%',
   },
   mapToolbarActions: {
     display: 'flex',
     alignItems: 'center',
+    justifyContent: 'flex-end',
     gap: 6,
-    flexWrap: 'nowrap',
+    flexWrap: 'wrap',
+    maxWidth: '100%',
   },
   mapToolbarActionsCompact: {
     gap: 4,
@@ -142,6 +151,7 @@ const styles = {
     height: 34,
     display: 'inline-flex',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
     padding: '0 10px',
     borderRadius: 10,
@@ -152,38 +162,45 @@ const styles = {
     color: '#dc2626',
     fontSize: 12,
     fontWeight: 700,
+    lineHeight: 1,
+    fontVariantNumeric: 'tabular-nums',
     cursor: 'pointer',
     boxShadow: '0 2px 6px rgba(220, 38, 38, 0.12)',
-    transition: 'all 0.15s ease',
+    transition: 'background-color 0.15s ease, border-color 0.15s ease',
     whiteSpace: 'nowrap',
     flexShrink: 0,
+    boxSizing: 'border-box',
   },
   primaryMapButton: {
     minHeight: 34,
     height: 34,
     display: 'inline-flex',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
     padding: '0 12px',
     borderRadius: 10,
-    border: 'none',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: 'transparent',
     fontSize: 12,
-    fontWeight: 800,
+    fontWeight: 700,
+    lineHeight: 1,
     cursor: 'pointer',
-    transition: 'all 0.15s ease',
+    transition: 'background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease',
     whiteSpace: 'nowrap',
     flexShrink: 0,
+    boxSizing: 'border-box',
   },
   primaryMapButtonActive: {
     background: UI_COLORS.primary,
     color: '#FFFFFF',
+    borderColor: UI_COLORS.primary,
     boxShadow: '0 2px 8px rgba(15, 82, 186, 0.3)',
   },
   primaryMapButtonInactive: {
     background: '#FFFFFF',
     color: UI_COLORS.text,
-    borderWidth: 1,
-    borderStyle: 'solid',
     borderColor: UI_COLORS.border,
     boxShadow: '0 2px 6px rgba(15, 23, 42, 0.08)',
   },
@@ -192,8 +209,9 @@ const styles = {
     height: 34,
     display: 'inline-flex',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
-    padding: '0 10px',
+    padding: '0 9px',
     borderRadius: 10,
     borderWidth: 1,
     borderStyle: 'solid',
@@ -202,11 +220,14 @@ const styles = {
     color: UI_COLORS.text,
     fontSize: 12,
     fontWeight: 700,
+    lineHeight: 1,
+    fontVariantNumeric: 'tabular-nums',
     cursor: 'pointer',
     boxShadow: '0 2px 6px rgba(15, 23, 42, 0.08)',
-    transition: 'all 0.15s ease',
+    transition: 'background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease',
     whiteSpace: 'nowrap',
     flexShrink: 0,
+    boxSizing: 'border-box',
   },
   compactButton: {
     minHeight: 32,

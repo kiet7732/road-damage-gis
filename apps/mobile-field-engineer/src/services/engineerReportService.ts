@@ -7,6 +7,10 @@ import {
 import { normalizeRoadDamagePublicStatus, getRoadDamageType } from '../../../../packages/shared-constants/src/roadDamage';
 import type { DamageTypeCode, ReportStatus } from '../../../../packages/mobile-shared/src/theme';
 import type { Report } from '../../../../packages/mobile-shared/src/roadDamageTypes';
+import type {
+  ProvinceBoundaryGeoJson,
+  RoadRestrictionOverlay,
+} from '../../../../packages/mobile-shared/src/map/RoadDamageMapView.types';
 import { openGoogleMapsNavigation } from '../../../../packages/mobile-shared/src/locationService';
 
 type BackendDamageDetection = {
@@ -179,12 +183,15 @@ const DEFAULT_REGION_DELTA = {
 
 const UNKNOWN_DAMAGE_LABEL = 'Hư hỏng chưa xác định';
 
-const getDamageType = (damageType?: string | null): DamageTypeCode =>
-  DAMAGE_TYPE_MAP[String(damageType || '').trim().toUpperCase()] ?? 'D40';
+const getDamageType = (damageType?: string | null): DamageTypeCode | null => {
+  const normalized = String(damageType || '').trim().toUpperCase();
+  return normalized ? (DAMAGE_TYPE_MAP[normalized] ?? null) : null;
+};
 
 const getDamageTypeDisplayLabel = (damageType?: string | null): string | null => {
   const normalized = String(damageType || '').trim().toUpperCase();
-  return getRoadDamageType(DAMAGE_TYPE_MAP[normalized] ?? 'D40').label ?? null;
+  const code = DAMAGE_TYPE_MAP[normalized];
+  return code ? (getRoadDamageType(code).label ?? null) : null;
 };
 
 const getPublicStatus = (status?: string | null): ReportStatus =>
@@ -498,20 +505,26 @@ async function fetchEngineerScope(scope: EngineerTaskScope, limit = 50): Promise
   };
 }
 
+const isSurveyedHistoryTask = (task: EngineerTask): boolean =>
+  task.historyBucket === 'submitted' ||
+  task.historyBucket === 'completed' ||
+  Boolean(task.surveyCompletedAt);
+
 export async function fetchEngineerHomeScreenData() {
-  const [inProgressList, availableList, assigned, surveyed] = await Promise.all([
+  const [inProgressList, availableList, assigned, historyList] = await Promise.all([
     fetchEngineerScope('in_progress', 10),
     fetchEngineerScope('available', 10),
     fetchEngineerScope('assigned', 1),
-    fetchEngineerHistory(1),
+    fetchEngineerHistory(200),
   ]);
+  const surveyedCount = historyList.items.filter(isSurveyedHistoryTask).length;
 
   return {
     summary: {
       availableTotal: availableList.total,
       assignedTotal: assigned.total,
       inProgressTotal: inProgressList.total,
-      surveyedTotal: surveyed.total,
+      surveyedTotal: surveyedCount,
     },
     activeTask: inProgressList.items[0] ?? null,
     urgentQueue: availableList.items.slice(0, 4),
@@ -519,28 +532,29 @@ export async function fetchEngineerHomeScreenData() {
 }
 
 export async function fetchEngineerTaskBuckets() {
-  const [available, assigned, inProgress, surveyed] = await Promise.all([
+  const [available, assigned, inProgress, historyList] = await Promise.all([
     fetchEngineerScope('available', 1),
     fetchEngineerScope('assigned', 1),
     fetchEngineerScope('in_progress', 1),
-    fetchEngineerHistory(1),
+    fetchEngineerHistory(200),
   ]);
 
   return {
     availableTotal: available.total,
     assignedTotal: assigned.total,
     inProgressTotal: inProgress.total,
-    surveyedTotal: surveyed.total,
+    surveyedTotal: historyList.items.filter(isSurveyedHistoryTask).length,
   };
 }
 
 export async function fetchEngineerTasksByScope(scope: EngineerTaskScope, limit = 50): Promise<EngineerTaskListResult> {
   try {
     if (scope === 'surveyed') {
-      const items = await fetchEngineerHistoryTasks(limit);
+      const historyItems = await fetchEngineerHistoryTasks(Math.max(limit, 200));
+      const surveyedItems = historyItems.filter(isSurveyedHistoryTask).slice(0, limit);
       return {
-        items,
-        total: items.length,
+        items: surveyedItems,
+        total: surveyedItems.length,
       };
     }
 
@@ -566,6 +580,70 @@ export async function fetchEngineerMapTasks(): Promise<EngineerTask[]> {
     return Array.from(merged.values());
   } catch (error) {
     throw new Error(getListErrorMessage(error));
+  }
+}
+
+export async function fetchEngineerAssignedProvinceBoundary(
+  province?: string | null,
+): Promise<ProvinceBoundaryGeoJson | null> {
+  try {
+    const response = await api.get<ProvinceBoundaryGeoJson>('/gis/boundaries/province', {
+      params: province?.trim() ? { province: province.trim() } : undefined,
+      suppressGlobalError: true,
+    });
+    if (response && Array.isArray(response.features) && response.features.length > 0) {
+      return response;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+type BackendRoadRestriction = {
+  id: string;
+  road_name?: string | null;
+  restriction_type?: string | null;
+  severity?: string | null;
+  reason?: string | null;
+  line_geojson?: { coordinates?: Array<[number, number]> } | null;
+  coordinates?: Array<[number, number]> | null;
+};
+
+export async function fetchEngineerRoadRestrictions(
+  province?: string | null,
+): Promise<RoadRestrictionOverlay[]> {
+  try {
+    const response = await api.get<{ items?: BackendRoadRestriction[] }>('/gis/road-restrictions', {
+      params: {
+        is_active: true,
+        ...(province?.trim() ? { province: province.trim() } : {}),
+      },
+      suppressGlobalError: true,
+    });
+    const items = Array.isArray(response?.items) ? response.items : [];
+    return items
+      .map((item) => {
+        const coordinates = Array.isArray(item.line_geojson?.coordinates)
+          ? item.line_geojson.coordinates
+          : Array.isArray(item.coordinates)
+            ? item.coordinates
+            : [];
+        if (coordinates.length < 2) {
+          return null;
+        }
+        return {
+          id: item.id,
+          road_name: item.road_name || 'Tuyến đường hạn chế',
+          restriction_type: item.restriction_type || 'restricted',
+          severity: item.severity || 'warning',
+          reason: item.reason || undefined,
+          coordinates,
+        } as RoadRestrictionOverlay;
+      })
+      .filter((item): item is RoadRestrictionOverlay => item !== null);
+  } catch {
+    return [];
   }
 }
 

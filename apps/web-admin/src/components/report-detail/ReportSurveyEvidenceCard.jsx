@@ -17,8 +17,8 @@ export default function ReportSurveyEvidenceCard({ report, onSelectPhoto }) {
 
   return (
     <>
-      <Panel title="Kết quả khảo sát kỹ thuật thực địa & Giám sát Chống gian lận">
-        {/* Anti-Fraud Check-in Status Banner */}
+      <Panel title="Khảo sát thực địa (Kỹ sư)">
+        {/* Check-in Status Banner */}
         <div
           style={{
             ...styles.checkinBanner,
@@ -28,40 +28,40 @@ export default function ReportSurveyEvidenceCard({ report, onSelectPhoto }) {
         >
           <div style={styles.checkinBannerHeader}>
             {report.field_checked_in_at ? (
-              <FiCheckCircle size={20} color="#15803D" />
+              <FiCheckCircle size={18} color="#15803D" />
             ) : (
-              <FiAlertTriangle size={20} color="#B45309" />
+              <FiAlertTriangle size={18} color="#B45309" />
             )}
             <strong
               style={{
                 color: report.field_checked_in_at ? '#15803D' : '#B45309',
-                fontSize: 14,
+                fontSize: 13.5,
                 fontWeight: 900,
               }}
             >
               {report.field_checked_in_at
-                ? '✓ ĐÃ XÁC THỰC CÓ MẶT TẠI HIỆN TRƯỜNG (GEOFENCE CHECK-IN HỢP LỆ)'
-                : 'CHƯA CHECK-IN TẠI HIỆN TRƯỜNG (CHƯA ĐẾN ĐIỂM SỰ CỐ)'}
+                ? '✓ Đã check-in tại hiện trường'
+                : 'Chưa check-in tại hiện trường'}
             </strong>
           </div>
 
           {report.field_checked_in_at ? (
             <div style={styles.checkinGrid}>
               <DetailItem
-                label="Kỹ sư xác thực"
+                label="Kỹ sư thực hiện"
                 value={report.claimed_by_engineer_name || report.claimed_by_engineer_id || 'Kỹ sư hiện trường'}
               />
               <DetailItem
-                label="Cự ly tới điểm hư hỏng"
+                label="Cự ly tới điểm sự cố"
                 value={
                   report.field_checked_in_distance_meters != null
-                    ? `${Number(report.field_checked_in_distance_meters).toFixed(2)}m (Đạt chuẩn ≤ 30m)`
+                    ? `${Number(report.field_checked_in_distance_meters).toFixed(2)}m`
                     : '≤ 30m'
                 }
               />
               <DetailItem
                 label="Độ chính xác GPS"
-                value={report.field_checked_in_accuracy ? `±${Math.round(report.field_checked_in_accuracy)}m` : 'Chuẩn'}
+                value={report.field_checked_in_accuracy ? `±${Math.round(report.field_checked_in_accuracy)}m` : '—'}
               />
               <DetailItem
                 label="Thời điểm check-in"
@@ -70,26 +70,26 @@ export default function ReportSurveyEvidenceCard({ report, onSelectPhoto }) {
             </div>
           ) : (
             <div style={styles.checkinMutedText}>
-              Kỹ sư chưa kích hoạt radar quét bán kính 30m để xác nhận có mặt tại hiện trường. Hệ thống sẽ ghi nhận lịch sử kiểm toán ngay khi kỹ sư thực hiện.
+              Kỹ sư chưa xác nhận có mặt tại điểm sự cố.
             </div>
           )}
         </div>
 
         {/* Technical Survey Results */}
         {report.field_verified_damage_type || report.field_status === 'survey_completed' ? (
-          <div style={{ marginTop: 18, display: 'grid', gap: 14 }}>
+          <div style={{ marginTop: 14, display: 'grid', gap: 12 }}>
             <div style={styles.infoGrid}>
               <DetailItem
                 label="Loại hư hỏng xác minh"
                 value={
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={styles.verifiedTag}>
                       {report.field_verified_damage_type} - {DAMAGE_TYPES[report.field_verified_damage_type]?.label || 'Chưa xác định'}
                     </span>
                     <span style={styles.comparisonMeta}>
                       {report.field_verified_damage_type === getAiPredictedDamageType(report)
-                        ? '(Khớp AI ban đầu)'
-                        : `(Đã đính chính từ AI: ${getAiPredictedDamageType(report)})`}
+                        ? '(Khớp AI)'
+                        : `(Sửa từ AI: ${getAiPredictedDamageType(report)})`}
                     </span>
                   </div>
                 }
@@ -114,7 +114,7 @@ export default function ReportSurveyEvidenceCard({ report, onSelectPhoto }) {
                 }
               />
               <DetailItem
-                label="Mức độ ưu tiên xử lý (Thực địa)"
+                label="Ưu tiên xử lý"
                 value={
                   report.field_priority ? (
                     (() => {
@@ -138,27 +138,27 @@ export default function ReportSurveyEvidenceCard({ report, onSelectPhoto }) {
                 }
               />
               <DetailItem
-                label="Thời điểm hoàn thành khảo sát"
+                label="Thời điểm khảo sát"
                 value={formatDateTime(report.survey_completed_at || report.updated_at)}
               />
             </div>
 
             <div style={styles.noteBox}>
-              <strong style={styles.noteTitle}>Ghi chú kỹ thuật & Phương án xử lý của Kỹ sư</strong>
+              <strong style={styles.noteTitle}>Ghi chú kỹ thuật</strong>
               <div style={styles.noteContent}>
-                {report.field_note || 'Kỹ sư không để lại ghi chú kỹ thuật bổ sung.'}
+                {report.field_note || 'Không có ghi chú kỹ thuật.'}
               </div>
             </div>
           </div>
         ) : (
           <div style={styles.surveyEmptyBox}>
-            <FiInfo size={18} color={UI_COLORS.textMuted} />
-            <span>Chưa có kết quả khảo sát kỹ thuật thực địa. Kỹ sư sẽ gửi phiếu sau khi hoàn tất kiểm tra mặt đường.</span>
+            <FiInfo size={16} color={UI_COLORS.textMuted} />
+            <span>Chưa có phiếu khảo sát từ kỹ sư.</span>
           </div>
         )}
       </Panel>
 
-      <Panel title="Hồ sơ ảnh thực địa do Kỹ sư cung cấp (Camera Enforced)">
+      <Panel title="Ảnh khảo sát hiện trường">
         {Array.isArray(report.attachments) && report.attachments.length > 0 ? (
           <div style={styles.attachmentsGrid}>
             {report.attachments.map((att, idx) => (
@@ -166,7 +166,7 @@ export default function ReportSurveyEvidenceCard({ report, onSelectPhoto }) {
                 key={att.id || idx}
                 style={styles.attachmentCard}
                 onClick={() => onSelectPhoto(att)}
-                title="Bấm để xem ảnh phóng to & Watermark tọa độ"
+                title="Bấm để xem ảnh phóng to"
               >
                 <div style={styles.attachmentImageWrap}>
                   <img
@@ -176,7 +176,7 @@ export default function ReportSurveyEvidenceCard({ report, onSelectPhoto }) {
                   />
                   <div style={styles.attachmentHoverOverlay}>
                     <FiMaximize2 size={20} color="#FFFFFF" />
-                    <span style={styles.attachmentHoverText}>Phóng to ảnh</span>
+                    <span style={styles.attachmentHoverText}>Phóng to</span>
                   </div>
                 </div>
                 <div style={styles.attachmentMeta}>
@@ -189,8 +189,8 @@ export default function ReportSurveyEvidenceCard({ report, onSelectPhoto }) {
           </div>
         ) : (
           <div style={styles.surveyEmptyBox}>
-            <FiCamera size={20} color={UI_COLORS.textMuted} />
-            <span>Chưa có ảnh khảo sát bổ sung từ hiện trường. Các ảnh Kỹ sư chụp trực tiếp sẽ hiển thị tại đây.</span>
+            <FiCamera size={18} color={UI_COLORS.textMuted} />
+            <span>Chưa có ảnh khảo sát hiện trường.</span>
           </div>
         )}
       </Panel>

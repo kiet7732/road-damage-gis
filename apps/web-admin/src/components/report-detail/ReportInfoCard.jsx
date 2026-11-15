@@ -17,44 +17,38 @@ export function DetailItem({ label, value }) {
 export default function ReportInfoCard({ report }) {
   if (!report) return null;
 
+  const addressValue =
+    report.formatted_address ||
+    [report.road_name, report.ward, report.district].filter(Boolean).join(', ') ||
+    'Chưa cập nhật địa chỉ';
+
+  const coordParts = [formatCoordinate(report.latitude, report.longitude)];
+  if (report.gps_accuracy) {
+    coordParts.push(`±${Math.round(report.gps_accuracy)}m`);
+  }
+  if (report.location_source) {
+    coordParts.push(getLocationSourceLabel(report.location_source));
+  }
+
   return (
-    <Panel title="Thông tin báo cáo">
+    <Panel title="Thông tin phản ánh">
       <div style={styles.infoGrid}>
         <DetailItem label="Mã phản ánh" value={report.id} />
-        <DetailItem label="Người gửi" value={report.user_id || 'Ẩn danh / chưa định danh'} />
-        <DetailItem label="Thời điểm ghi nhận" value={formatDateTime(report.created_at)} />
-        <DetailItem label="Trạng thái hiện tại" value={<StatusBadge status={report.status} size="sm" />} />
-        <DetailItem label="Trạng thái nhận dạng" value={report.ai_status || 'N/A'} />
-        <DetailItem label="Số hư hỏng phát hiện" value={String(report?.ai_result?.detections_count ?? 0)} />
+        <DetailItem label="Trạng thái" value={<StatusBadge status={report.status} size="sm" />} />
         <DetailItem
-          label="Loại hư hỏng sử dụng"
+          label="Loại hư hỏng"
           value={`${getEffectiveDamageType(report)} - ${getEffectiveDamageTypeLabel(report)}`}
         />
-        <DetailItem
-          label="Địa chỉ ghi nhận"
-          value={report.formatted_address || [report.road_name, report.ward, report.district].filter(Boolean).join(', ') || 'Đang cập nhật địa chỉ...'}
-        />
-        <DetailItem
-          label="Tọa độ vị trí"
-          value={formatCoordinate(report.latitude, report.longitude)}
-        />
-        <DetailItem
-          label="Độ chính xác vị trí"
-          value={report.gps_accuracy ? `±${Math.round(report.gps_accuracy)}m` : 'N/A'}
-        />
-        <DetailItem
-          label="Nguồn vị trí"
-          value={getLocationSourceLabel(report.location_source)}
-        />
-        <DetailItem
-          label="Thời điểm ghi nhận vị trí"
-          value={report.location_recorded_at ? formatDateTime(report.location_recorded_at) : 'N/A'}
-        />
+        <DetailItem label="Người gửi" value={report.user_id || 'Ẩn danh'} />
+        <DetailItem label="Thời điểm ghi nhận" value={formatDateTime(report.created_at)} />
+        <DetailItem label="Tỉnh / Thành phố" value={report.province || 'Chưa xác định'} />
+        <DetailItem label="Địa chỉ" value={addressValue} />
+        <DetailItem label="Tọa độ GPS" value={coordParts.join(' · ')} />
       </div>
 
       <div style={styles.noteBox}>
-        <strong style={styles.noteTitle}>Ghi chú thực địa</strong>
-        <div style={styles.noteContent}>{report.note || 'Người gửi không để lại ghi chú.'}</div>
+        <strong style={styles.noteTitle}>Ghi chú người gửi</strong>
+        <div style={styles.noteContent}>{report.note || 'Không có ghi chú.'}</div>
       </div>
     </Panel>
   );
@@ -63,14 +57,14 @@ export default function ReportInfoCard({ report }) {
 const styles = {
   infoGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-    gap: 12,
+    gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+    gap: 10,
   },
   detailCard: {
     display: 'grid',
-    gap: 6,
-    padding: 14,
-    borderRadius: 14,
+    gap: 4,
+    padding: '10px 12px',
+    borderRadius: 12,
     background: UI_COLORS.surfaceMuted,
     border: `1px solid ${UI_COLORS.border}`,
   },

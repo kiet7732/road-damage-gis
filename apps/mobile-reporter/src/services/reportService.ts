@@ -193,10 +193,12 @@ export const getLocationSourceLabel = (source?: string | null): string => {
 const getReportStatus = (status: string): ReportStatus =>
   STATUS_MAP[status] ?? 'new';
 
-const getDamageType = (damageType?: string): DamageTypeCode =>
-  DAMAGE_TYPE_MAP[damageType ?? ''] ?? 'D40';
+const getDamageType = (damageType?: string | null): DamageTypeCode | null => {
+  const normalized = damageType?.trim().toUpperCase();
+  return normalized ? (DAMAGE_TYPE_MAP[normalized] ?? null) : null;
+};
 
-export const getDamageTypeDisplayLabel = (damageType?: string): string | null => {
+export const getDamageTypeDisplayLabel = (damageType?: string | null): string | null => {
   const normalizedDamageType = damageType?.trim().toUpperCase();
 
   if (!normalizedDamageType) {
@@ -367,7 +369,7 @@ const mapGeoJsonFeatureToBackendReport = (feature: GeoJsonFeature): BackendRepor
   }
 
   const [longitude, latitude] = coordinates;
-  const damageType = properties.corrected_damage_type || properties.damage_type || 'D40';
+  const damageType = properties.corrected_damage_type || properties.damage_type || '';
   const damageLabel = properties.damage_label || damageType;
   const confidence = Number(properties.confidence);
 
@@ -483,15 +485,32 @@ export const getReportDetailErrorMessage = (error: unknown): string => {
   if (error instanceof ApiClientError && error.status === 404) {
     return 'Phản ánh không tồn tại hoặc đã bị xóa.';
   }
+  if (error instanceof ApiClientError && error.status === 403) {
+    return error.message || 'Bạn không có quyền xem hồ sơ phản ánh riêng tư này.';
+  }
 
   return getCommonReportErrorMessage(error, 'Không tải được chi tiết phản ánh.');
 };
 
-export const getSubmitReportErrorMessage = (error: unknown): string =>
-  getCommonReportErrorMessage(error, 'Không gửi được phản ánh. Vui lòng thử lại.');
+export const isRestrictedAreaSubmitError = (error: unknown): boolean =>
+  error instanceof ApiClientError &&
+  (error.code === 'RESTRICTED_AREA_REPORT_BLOCKED' || error.status === 403);
+
+export const getSubmitReportErrorMessage = (error: unknown): string => {
+  if (isRestrictedAreaSubmitError(error) && error instanceof ApiClientError) {
+    return (
+      error.message ||
+      'Không thể gửi báo cáo vì ảnh/vị trí phản ánh nằm trong vùng hạn chế.'
+    );
+  }
+  return getCommonReportErrorMessage(error, 'Không gửi được phản ánh. Vui lòng thử lại.');
+};
 
 export const getNearbyReportErrorMessage = (error: unknown): string =>
   getCommonReportErrorMessage(error, 'Không tải được các điểm hư hỏng gần bạn.');
+
+export const hasMeaningfulProcessingUpdate = (report: Report): boolean =>
+  report.status === 'processing' || report.status === 'repaired' || report.status === 'rejected';
 
 export const sanitizeReportNote = (value: string): string =>
   value
@@ -601,8 +620,17 @@ export const fetchNearbyUnrepairedReports = async (
     });
 };
 
-export const fetchReportDetail = async (reportId: string): Promise<ReportDetail> => {
-  const response = await api.get<BackendReport>(`/reports/${encodeURIComponent(reportId)}`);
+export type ReportDetailAccessScope = 'own' | 'community';
+
+export const fetchReportDetail = async (
+  reportId: string,
+  accessScope: ReportDetailAccessScope = 'own',
+): Promise<ReportDetail> => {
+  const endpoint =
+    accessScope === 'community'
+      ? `/gis/reports/${encodeURIComponent(reportId)}`
+      : `/reports/${encodeURIComponent(reportId)}`;
+  const response = await api.get<BackendReport>(endpoint);
   return mapBackendReportToMobileReportDetail(response);
 };
 
@@ -693,4 +721,125 @@ export const previewRoadDamageDetection = async (
   );
 
   return mapBackendAiResult(response);
+};
+
+export type RestrictedZoneMatch = {
+  id: string;
+  road_name: string;
+  province: string;
+  district?: string | null;
+  restriction_type: string;
+  restriction_type_label: string;
+  severity: string;
+  reason: string;
+  distance_meters: number;
+  start_date: string;
+  end_date?: string | null;
+};
+
+export type RestrictedZoneCheckResult = {
+  is_restricted: boolean;
+  radius_meters: number;
+  message?: string | null;
+  matched_restriction?: RestrictedZoneMatch | null;
+  notification_id?: number | null;
+};
+
+export type RoadRestrictionMapItem = {
+  id: string;
+  road_name: string;
+  province: string;
+  district?: string | null;
+  start_latitude: number;
+  start_longitude: number;
+  end_latitude: number;
+  end_longitude: number;
+  coordinates: Array<[number, number]>;
+  route_distance_meters?: number | null;
+  restriction_type: string;
+  severity: string;
+  reason: string;
+  start_date: string;
+  end_date?: string | null;
+  is_active: boolean;
+};
+
+export type UserNotificationItem = {
+  id: number;
+  user_id: string;
+  notification_type: string;
+  title: string;
+  message: string;
+  metadata: Record<string, unknown>;
+  is_read: boolean;
+  created_at: string;
+  read_at?: string | null;
+};
+
+export type UserNotificationListResult = {
+  items: UserNotificationItem[];
+  total_count: number;
+  unread_count: number;
+};
+
+export const checkRestrictedZone = async ({
+  latitude,
+  longitude,
+  notifyIfRestricted = false,
+}: {
+  latitude: number;
+  longitude: number;
+  notifyIfRestricted?: boolean;
+}): Promise<RestrictedZoneCheckResult> => {
+  return api.get<RestrictedZoneCheckResult>('/gis/road-restrictions/check', {
+    params: {
+      latitude,
+      longitude,
+      notify_if_restricted: notifyIfRestricted,
+    },
+    suppressGlobalError: true,
+  });
+};
+
+export const fetchActiveRoadRestrictions = async (): Promise<RoadRestrictionMapItem[]> => {
+  const response = await api.get<{ total: number; items: RoadRestrictionMapItem[] }>(
+    '/gis/road-restrictions',
+    {
+      params: { is_active: true },
+      suppressGlobalError: true,
+    },
+  );
+  return Array.isArray(response?.items) ? response.items : [];
+};
+
+export const fetchUserNotifications = async (
+  limit = 50,
+): Promise<UserNotificationListResult> => {
+  const response = await api.get<UserNotificationListResult>('/notifications', {
+    params: { limit },
+    suppressGlobalError: true,
+  });
+  return {
+    items: Array.isArray(response?.items) ? response.items : [],
+    total_count: Number(response?.total_count ?? 0),
+    unread_count: Number(response?.unread_count ?? 0),
+  };
+};
+
+export const markNotificationAsRead = async (
+  notificationId: number,
+): Promise<UserNotificationItem> => {
+  return api.patch<UserNotificationItem, undefined>(
+    `/notifications/${encodeURIComponent(String(notificationId))}/read`,
+    undefined,
+    { suppressGlobalError: true },
+  );
+};
+
+export const markAllNotificationsAsRead = async (): Promise<{ updated_count: number }> => {
+  return api.post<{ updated_count: number }, undefined>(
+    '/notifications/read-all',
+    undefined,
+    { suppressGlobalError: true },
+  );
 };

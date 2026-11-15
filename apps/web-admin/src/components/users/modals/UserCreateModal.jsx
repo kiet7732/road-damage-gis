@@ -9,27 +9,31 @@ import {
   FiMapPin,
 } from 'react-icons/fi';
 import { UI_COLORS } from '../../../constants/statusColors';
-import { DISTRICT_OPTIONS, PROVINCE_OPTIONS } from '../../../constants/userConstants';
+import {
+  DISTRICT_OPTIONS,
+  PROVINCE_OPTIONS,
+  getProvinceMergerSummary,
+  getProvinceOptionLabel,
+} from '../../../constants/userConstants';
 
 const ROLE_MODAL_CONFIG = {
   field_engineer: {
     title: 'Tạo tài khoản Kỹ sư hiện trường',
-    subtitle: 'Cấp tài khoản mới để đăng nhập ứng dụng Mobile Engineer tác nghiệp',
+    subtitle: 'Cấp tài khoản và phân vùng Tỉnh/TP phụ trách trên ứng dụng Mobile Engineer',
     bannerIcon: FiTool,
     bannerColor: '#1D4ED8',
     bannerBg: '#EFF6FF',
     bannerBorder: '#BFDBFE',
     bannerText: (
       <span>
-        <strong>Lưu ý:</strong> Tài khoản Kỹ sư hiện trường do Ban Quản trị cấp để tác nghiệp
-        trực tiếp trên ứng dụng di động <em>Road Damage GIS</em>. Kỹ sư không thể tự đăng ký tài
-        khoản bên ngoài.
+        <strong>Lưu ý:</strong> Kỹ sư hiện trường chỉ xem bản đồ trong phạm vi <strong>Tỉnh/TP được phân công</strong>,
+        tự kiểm tra các điểm AI không phát hiện hư hỏng và tiếp nhận các điểm hư hỏng do Quản lý giao.
       </span>
     ),
     emailPlaceholder: 'engineer@roadgis.local',
     namePlaceholder: 'Ví dụ: Nguyễn Văn Hoàng',
     submitText: 'Tạo tài khoản Kỹ sư',
-    hasProvince: false,
+    hasProvince: true,
     hasDistrict: true,
   },
   reporter: {
@@ -84,7 +88,7 @@ const ROLE_MODAL_CONFIG = {
         thao tác trong vùng Tỉnh/TP được cấp</strong> và chỉ sử dụng trên Web Admin.
       </span>
     ),
-    emailPlaceholder: 'province.binhduong@roadgis.local',
+    emailPlaceholder: 'province.tphcm@roadgis.local',
     namePlaceholder: 'Ví dụ: Phạm Quốc Tuấn (Sở Xây dựng / GTVT)',
     submitText: 'Tạo Quản trị viên cấp tỉnh',
     hasProvince: true,
@@ -119,6 +123,8 @@ export default function UserCreateModal({
   onSubmit,
   actionLoading,
   actionError,
+  isProvinceOfficer = false,
+  lockedProvince = '',
 }) {
   if (!isOpen) return null;
 
@@ -126,7 +132,8 @@ export default function UserCreateModal({
   const cfg = ROLE_MODAL_CONFIG[currentRole] || ROLE_MODAL_CONFIG.field_engineer;
   const BannerIcon = cfg.bannerIcon;
   const isNoScopeRole = currentRole === 'reporter' || currentRole === 'admin' || currentRole === 'system_admin';
-  const isProvinceRole = currentRole === 'province_officer';
+  const isProvinceRole = currentRole === 'province_officer' || currentRole === 'field_engineer';
+  const effectiveProvince = isProvinceOfficer ? (lockedProvince || createForm.managedProvince || '') : (createForm.managedProvince || '');
 
   const handleRoleChange = (e) => {
     const newRole = e.target.value;
@@ -136,10 +143,31 @@ export default function UserCreateModal({
       ...(newRole === 'reporter' || newRole === 'admin' || newRole === 'system_admin'
         ? { managedProvince: '', managedDistrict: '', managedWard: '' }
         : newRole === 'province_officer'
-        ? { managedProvince: createForm.managedProvince || 'Bình Dương', managedDistrict: '', managedWard: '' }
+        ? { managedProvince: createForm.managedProvince || 'TP. Hồ Chí Minh', managedDistrict: '', managedWard: '' }
+        : newRole === 'field_engineer'
+        ? {
+            managedProvince: isProvinceOfficer
+              ? (lockedProvince || createForm.managedProvince || 'TP. Hồ Chí Minh')
+              : (createForm.managedProvince || 'TP. Hồ Chí Minh'),
+            managedWard: '',
+          }
         : {}),
     });
   };
+
+  const renderRoleOptions = () => (
+    <>
+      {!isProvinceOfficer ? (
+        <>
+          <option value="province_officer">Quản trị viên cấp tỉnh (Web Admin)</option>
+          <option value="admin">Quản trị viên hệ thống (Toàn quyền)</option>
+        </>
+      ) : null}
+      <option value="field_engineer">Kỹ sư hiện trường (Mobile App)</option>
+      <option value="district_officer">Cán bộ địa bàn (Web Admin)</option>
+      <option value="reporter">Người phản ánh (Citizen - Mobile App)</option>
+    </>
+  );
 
   return (
     <div style={styles.modalOverlay} onClick={() => !actionLoading && onClose()}>
@@ -198,54 +226,76 @@ export default function UserCreateModal({
                 style={styles.input}
                 required
               >
-                <option value="province_officer">Quản trị viên cấp tỉnh (Web Admin - Theo vùng Tỉnh/TP)</option>
-                <option value="admin">Quản trị viên hệ thống (Toàn quyền hệ thống)</option>
-                <option value="district_officer">Cán bộ địa bàn (Web Admin - Theo Quận/Huyện/TP)</option>
-                <option value="field_engineer">Kỹ sư hiện trường (Mobile App)</option>
-                <option value="reporter">Người phản ánh (Citizen - Mobile App)</option>
+                {renderRoleOptions()}
               </select>
             </div>
           ) : isProvinceRole ? (
-            <div style={styles.formRow}>
-              <div style={styles.formCol}>
-                <label style={styles.label}>
-                  Vai trò <span style={styles.req}>*</span>
-                </label>
-                <select
-                  id="new-user-role"
-                  value={createForm.role}
-                  onChange={handleRoleChange}
-                  style={styles.input}
-                  required
-                >
-                  <option value="province_officer">Quản trị viên cấp tỉnh (Web Admin)</option>
-                  <option value="admin">Quản trị viên hệ thống (Toàn quyền)</option>
-                  <option value="district_officer">Cán bộ địa bàn (Web Admin)</option>
-                  <option value="field_engineer">Kỹ sư hiện trường (Mobile App)</option>
-                  <option value="reporter">Người phản ánh (Citizen)</option>
-                </select>
+            <>
+              <div style={styles.formRow}>
+                <div style={styles.formCol}>
+                  <label style={styles.label}>
+                    Vai trò <span style={styles.req}>*</span>
+                  </label>
+                  <select
+                    id="new-user-role"
+                    value={createForm.role}
+                    onChange={handleRoleChange}
+                    style={styles.input}
+                    required
+                  >
+                    {renderRoleOptions()}
+                  </select>
+                </div>
+
+                <div style={styles.formCol}>
+                  <label style={styles.label}>
+                    Vùng phụ trách (34 Tỉnh/TP sau sáp nhập) <span style={styles.req}>*</span>
+                  </label>
+                  <select
+                    id="new-user-province"
+                    value={effectiveProvince}
+                    onChange={(e) => setCreateForm({ ...createForm, managedProvince: e.target.value })}
+                    style={{
+                      ...styles.input,
+                      ...(isProvinceOfficer ? { background: '#F8FAFC', color: '#475569' } : null),
+                    }}
+                    disabled={isProvinceOfficer}
+                    required
+                  >
+                    <option value="">-- Chọn Tỉnh / Thành phố --</option>
+                    {PROVINCE_OPTIONS.map((p) => (
+                      <option key={p} value={p}>
+                        {getProvinceOptionLabel(p)}
+                      </option>
+                    ))}
+                  </select>
+                  {effectiveProvince ? (
+                    <span style={{ fontSize: 11.5, color: '#0369A1', fontWeight: 600 }}>
+                      Phạm vi NQ 202/2025: {getProvinceMergerSummary(effectiveProvince)}
+                    </span>
+                  ) : null}
+                </div>
               </div>
 
-              <div style={styles.formCol}>
-                <label style={styles.label}>
-                  Vùng quản lý (Tỉnh / Thành phố) <span style={styles.req}>*</span>
-                </label>
-                <select
-                  id="new-user-province"
-                  value={createForm.managedProvince || ''}
-                  onChange={(e) => setCreateForm({ ...createForm, managedProvince: e.target.value })}
-                  style={styles.input}
-                  required
-                >
-                  <option value="">-- Chọn Tỉnh / Thành phố --</option>
-                  {PROVINCE_OPTIONS.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+              {currentRole === 'field_engineer' ? (
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>Địa bàn ưu tiên (Quận / Huyện - tùy chọn)</label>
+                  <select
+                    id="new-user-district"
+                    value={createForm.managedDistrict}
+                    onChange={(e) => setCreateForm({ ...createForm, managedDistrict: e.target.value })}
+                    style={styles.input}
+                  >
+                    <option value="">Toàn vùng Tỉnh/TP phụ trách</option>
+                    {DISTRICT_OPTIONS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+            </>
           ) : (
             <div style={styles.formRow}>
               <div style={styles.formCol}>
@@ -259,11 +309,7 @@ export default function UserCreateModal({
                   style={styles.input}
                   required
                 >
-                  <option value="province_officer">Quản trị viên cấp tỉnh (Web Admin)</option>
-                  <option value="admin">Quản trị viên hệ thống (Toàn quyền)</option>
-                  <option value="district_officer">Cán bộ địa bàn (Web Admin)</option>
-                  <option value="field_engineer">Kỹ sư hiện trường (Mobile App)</option>
-                  <option value="reporter">Người phản ánh (Citizen)</option>
+                  {renderRoleOptions()}
                 </select>
               </div>
 

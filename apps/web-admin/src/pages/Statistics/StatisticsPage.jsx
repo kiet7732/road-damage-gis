@@ -159,6 +159,12 @@ export default function StatisticsPage() {
     }
   };
 
+  const regionScopeLabel = managedProvince
+    ? managedDistrict
+      ? `${managedDistrict}, ${managedProvince}`
+      : managedProvince
+    : 'Toàn quốc (34 Tỉnh/TP)';
+
   return (
     <section style={styles.page}>
       {/* 1. Tiêu đề trang */}
@@ -170,9 +176,15 @@ export default function StatisticsPage() {
         }
         subtitle={
           viewMode === 'no-damage-reports'
-            ? 'Danh sách các phản ánh người dân gửi nhưng AI không nhận diện được điểm hư hại. Báo cáo chỉ hiển thị với Quản trị viên (Admin). Bấm "Cho kiểm tra" để xác nhận chuyển cho Kỹ sư giám sát.'
+            ? `Danh sách phản ánh AI không nhận diện được điểm hư hại${managedProvince ? ` trong vùng ${regionScopeLabel}` : ''}. Kỹ sư cùng vùng có thể tự kiểm tra trực tiếp hoặc Quản lý phân công từ trang chi tiết.`
             : 'Tổng hợp số liệu hư hỏng mặt đường, phân tích cơ cấu hư hại và xuất báo cáo quản lý theo chu kỳ.'
         }
+        action={(
+          <div style={managedProvince ? styles.scopeBadgeProvince : styles.scopeBadgeNational}>
+            <span>{managedProvince ? '📍' : '🌐'}</span>
+            <span>Vùng quản lý: <strong>{regionScopeLabel}</strong></span>
+          </div>
+        )}
       />
 
       {/* 2. Thanh tab chuyển chế độ xem */}
@@ -310,30 +322,39 @@ const styles = {
     flexDirection: 'column',
     gap: 20,
     width: '100%',
+    minWidth: 0,
     boxSizing: 'border-box',
   },
   tabNavWrap: {
     display: 'flex',
     alignItems: 'center',
-    gap: 10,
+    flexWrap: 'wrap',
+    gap: 8,
     backgroundColor: '#F1F5F9',
     padding: 6,
     borderRadius: 12,
     width: 'fit-content',
+    maxWidth: '100%',
+    boxSizing: 'border-box',
   },
   tabNavBtn: {
-    display: 'flex',
+    display: 'inline-flex',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
-    padding: '8px 18px',
+    padding: '8px 16px',
     borderRadius: 8,
     border: 'none',
     backgroundColor: 'transparent',
     color: '#64748B',
     fontSize: 13,
     fontWeight: 700,
+    lineHeight: 1.3,
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
+    maxWidth: '100%',
     cursor: 'pointer',
-    transition: 'all 0.15s ease',
+    transition: 'background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease',
   },
   tabNavBtnActive: {
     backgroundColor: '#FFFFFF',
@@ -342,7 +363,7 @@ const styles = {
   },
   analyticsGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))',
     gap: 16,
   },
   analyticsPanel: {
@@ -353,6 +374,7 @@ const styles = {
     display: 'flex',
     flexDirection: 'column',
     gap: 16,
+    minWidth: 0,
   },
   panelHeader: {
     display: 'flex',
@@ -379,5 +401,31 @@ const styles = {
     textAlign: 'center',
     fontSize: 13,
     color: UI_COLORS.textMuted,
+  },
+  scopeBadgeProvince: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 8,
+    padding: '8px 14px',
+    borderRadius: 999,
+    background: UI_COLORS.primarySoft,
+    border: '1px solid #BFDBFE',
+    color: UI_COLORS.primaryDark,
+    fontSize: 13,
+    fontWeight: 700,
+    whiteSpace: 'nowrap',
+  },
+  scopeBadgeNational: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 8,
+    padding: '8px 14px',
+    borderRadius: 999,
+    background: '#ECFDF5',
+    border: '1px solid #A7F3D0',
+    color: '#065F46',
+    fontSize: 13,
+    fontWeight: 700,
+    whiteSpace: 'nowrap',
   },
 };

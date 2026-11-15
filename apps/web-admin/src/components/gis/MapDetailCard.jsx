@@ -1,4 +1,4 @@
-import { FiClock, FiCpu, FiExternalLink, FiMapPin, FiX } from 'react-icons/fi';
+import { FiClock, FiExternalLink, FiMapPin, FiX } from 'react-icons/fi';
 import { getStatusColor, UI_COLORS } from '../../constants/statusColors';
 import { getMapImageUrl } from '../../services/mapAdminService';
 import { formatConfidence, formatCoordinate, formatDateTime } from '../../utils/formatters';
@@ -55,9 +55,8 @@ export default function MapDetailCard({ selectedReport, onCloseDetail, onOpenDet
               background: priorityAssessment.backgroundColor,
               borderColor: priorityAssessment.borderColor,
             }}
-            title={priorityAssessment.formulaText}
           >
-            {priorityAssessment.effectiveLevelLabel} ({priorityAssessment.scorePercent}%)
+            {priorityAssessment.effectiveLevelLabel}
           </span>
           <span
             style={{
@@ -84,10 +83,6 @@ export default function MapDetailCard({ selectedReport, onCloseDetail, onOpenDet
           <span style={styles.detailMetaItem} title="Thời gian ghi nhận">
             <FiClock size={14} />
             {formatDateTime(selectedReport.created_at)}
-          </span>
-          <span style={styles.detailMetaItem} title="Điểm gộp ưu tiên S_priority">
-            <FiCpu size={14} color={priorityAssessment.color} />
-            S_priority: {priorityAssessment.scorePercent}% ({priorityAssessment.score.toFixed(2)})
           </span>
         </div>
         {selectedReport.note?.trim() ? (

@@ -93,7 +93,8 @@ const styles = {
     boxSizing: 'border-box',
   },
   headerCompact: {
-    padding: '0 16px',
+    padding: '0 12px',
+    gap: 10,
   },
   leftArea: {
     flex: 1,
@@ -143,8 +144,9 @@ const styles = {
   },
   notificationButton: {
     position: 'relative',
-    width: 44,
-    height: 44,
+    width: 42,
+    height: 42,
+    flex: '0 0 42px',
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -156,8 +158,8 @@ const styles = {
   },
   notificationDot: {
     position: 'absolute',
-    top: 10,
-    right: 10,
+    top: 9,
+    right: 9,
     width: 9,
     height: 9,
     borderRadius: 999,
@@ -165,7 +167,9 @@ const styles = {
     border: `2px solid ${UI_COLORS.surface}`,
   },
   userButton: {
-    minHeight: 44,
+    minHeight: 42,
+    maxWidth: '100%',
+    minWidth: 0,
     display: 'flex',
     alignItems: 'center',
     gap: 10,
@@ -176,8 +180,9 @@ const styles = {
     cursor: 'pointer',
   },
   avatar: {
-    width: 42,
-    height: 42,
+    width: 40,
+    height: 40,
+    flex: '0 0 40px',
     borderRadius: 14,
     display: 'grid',
     placeItems: 'center',
@@ -187,11 +192,15 @@ const styles = {
   },
   userText: {
     textAlign: 'left',
+    minWidth: 0,
   },
   userName: {
     color: UI_COLORS.text,
     fontSize: 14,
     fontWeight: 800,
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
   },
   userRole: {
     marginTop: 2,
@@ -200,6 +209,7 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     gap: 6,
+    whiteSpace: 'nowrap',
   },
   districtBadge: {
     display: 'inline-flex',
@@ -212,10 +222,13 @@ const styles = {
     fontSize: 11,
     fontWeight: 700,
     lineHeight: '14px',
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
   },
   inlineIcon: {
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
 };

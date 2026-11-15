@@ -5,6 +5,8 @@ import { useToast } from '../../components/ToastProvider';
 import { UI_COLORS } from '../../constants/statusColors';
 import useAsyncData from '../../hooks/useAsyncData';
 import { useAuth } from '../../hooks/useAuth';
+import { getProvinceMergerSummary } from '../../constants/userConstants';
+import { normalizeProvinceName } from '../../utils/formatters';
 import {
   fetchAdminUsers,
   createAdminUser,
@@ -21,11 +23,12 @@ import UserEditModal from '../../components/users/modals/UserEditModal';
 import UserResetPasswordModal from '../../components/users/modals/UserResetPasswordModal';
 
 export default function UsersManagementPage() {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, managedProvince, isProvinceOfficer } = useAuth();
   const { showToast } = useToast();
 
   // Filters state
   const [roleFilter, setRoleFilter] = useState('all');
+  const [provinceFilter, setProvinceFilter] = useState('all');
   const [districtFilter, setDistrictFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [searchKeyword, setSearchKeyword] = useState('');
@@ -46,7 +49,7 @@ export default function UsersManagementPage() {
     password: '',
     phone: '',
     role: 'province_officer',
-    managedProvince: 'Bình Dương',
+    managedProvince: 'TP. Hồ Chí Minh',
     managedDistrict: '',
     managedWard: '',
   });
@@ -78,15 +81,19 @@ export default function UsersManagementPage() {
       page,
       pageSize: 15,
       role: roleFilter,
+      province: isProvinceOfficer ? (managedProvince || '') : provinceFilter,
       district: districtFilter,
       status: statusFilter,
       search: appliedSearch,
     });
-  }, [page, roleFilter, districtFilter, statusFilter, appliedSearch, reloadKey]);
+  }, [page, roleFilter, provinceFilter, districtFilter, statusFilter, appliedSearch, reloadKey, isProvinceOfficer, managedProvince]);
 
   const userItems = data?.items || [];
   const stats = data?.stats || {};
   const total = data?.total || 0;
+  const provinceManagersInView = userItems.filter(
+    (u) => ['province_officer', 'provincial_admin', 'provincial_manager'].includes((u.role || '').toLowerCase()),
+  );
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -111,15 +118,22 @@ export default function UsersManagementPage() {
       return;
     }
 
-    if (createForm.role === 'province_officer' && !createForm.managedProvince?.trim()) {
-      setActionError('Vui lòng chọn vùng Tỉnh / Thành phố quản lý cho Quản trị viên cấp tỉnh.');
+    if (
+      (createForm.role === 'province_officer' || createForm.role === 'field_engineer')
+      && !((isProvinceOfficer ? (managedProvince || createForm.managedProvince) : createForm.managedProvince) || '').trim()
+    ) {
+      setActionError('Vui lòng chọn vùng Tỉnh / Thành phố phụ trách.');
       return;
     }
+
+    const payloadToCreate = isProvinceOfficer
+      ? { ...createForm, managedProvince: managedProvince || createForm.managedProvince }
+      : createForm;
 
     setActionLoading(true);
     setActionError('');
     try {
-      await createAdminUser(createForm);
+      await createAdminUser(payloadToCreate);
       const roleDisplayNames = {
         field_engineer: 'Kỹ sư hiện trường',
         reporter: 'Người phản ánh (Citizen)',
@@ -134,8 +148,8 @@ export default function UsersManagementPage() {
         email: '',
         password: '',
         phone: '',
-        role: 'province_officer',
-        managedProvince: 'Bình Dương',
+        role: isProvinceOfficer ? 'field_engineer' : 'province_officer',
+        managedProvince: isProvinceOfficer ? (managedProvince || 'TP. Hồ Chí Minh') : 'TP. Hồ Chí Minh',
         managedDistrict: '',
         managedWard: '',
       });
@@ -151,10 +165,25 @@ export default function UsersManagementPage() {
     e.preventDefault();
     if (!selectedUser) return;
 
+    const effectiveEditProvince = isProvinceOfficer
+      ? (managedProvince || editForm.managedProvince)
+      : editForm.managedProvince;
+
+    if (
+      (editForm.role === 'province_officer' || editForm.role === 'field_engineer')
+      && !(effectiveEditProvince || '').trim()
+    ) {
+      setActionError('Vui lòng chọn vùng Tỉnh / Thành phố phụ trách.');
+      return;
+    }
+
     setActionLoading(true);
     setActionError('');
     try {
-      await updateAdminUser(selectedUser.id, editForm);
+      await updateAdminUser(selectedUser.id, {
+        ...editForm,
+        ...(isProvinceOfficer ? { managedProvince: effectiveEditProvince } : null),
+      });
       showToast('Đã cập nhật thông tin người dùng thành công!');
       setIsEditModalOpen(false);
       setSelectedUser(null);
@@ -210,12 +239,13 @@ export default function UsersManagementPage() {
   };
 
   const openEditModal = (user) => {
+    const rawProv = user.managedProvince || user.managed_province || '';
     setSelectedUser(user);
     setEditForm({
       fullName: user.fullName || user.full_name || '',
       phone: user.phone || '',
       role: user.role || 'field_engineer',
-      managedProvince: user.managedProvince || user.managed_province || '',
+      managedProvince: normalizeProvinceName(rawProv) || rawProv,
       managedDistrict: user.managedDistrict || user.managed_district || '',
       managedWard: user.managedWard || user.managed_ward || '',
     });
@@ -236,8 +266,8 @@ export default function UsersManagementPage() {
       email: '',
       password: '',
       phone: '',
-      role: 'province_officer',
-      managedProvince: 'Bình Dương',
+      role: isProvinceOfficer ? 'field_engineer' : 'province_officer',
+      managedProvince: isProvinceOfficer ? (managedProvince || 'TP. Hồ Chí Minh') : 'TP. Hồ Chí Minh',
       managedDistrict: '',
       managedWard: '',
     });
@@ -265,18 +295,88 @@ export default function UsersManagementPage() {
       />
 
       {/* Overview Stat Cards */}
-      <UserStatsCards stats={stats} />
+      <UserStatsCards stats={stats} isProvinceOfficer={isProvinceOfficer} />
+
+      {/* Post-merger Province Allocation Bar (NQ 202/2025/QH15) */}
+      {!isProvinceOfficer ? (
+        <div style={styles.provinceScopeCard}>
+          <div style={styles.provinceScopeHeader}>
+            <div>
+              <div style={styles.provinceScopeTitle}>
+                Phân bổ Quản lý cấp tỉnh theo địa giới sáp nhập (NQ 202/2025 · 34 Tỉnh/TP)
+              </div>
+              <div style={styles.provinceScopeSubtitle}>
+                {provinceManagersInView.length > 0
+                  ? `Đang hiển thị ${provinceManagersInView.length} tài khoản quản lý cấp tỉnh. Bấm vào từng tài khoản để đổi vùng phụ trách mới nhất.`
+                  : 'Bấm "Chỉ xem Quản lý cấp tỉnh" để rà soát và phân chia lại vùng phụ trách cho từng tỉnh/TP mới.'}
+              </div>
+            </div>
+            <button
+              type="button"
+              id="btn-filter-province-managers"
+              onClick={() => {
+                setPage(1);
+                setRoleFilter((prev) => (prev === 'province_officer' ? 'all' : 'province_officer'));
+              }}
+              style={{
+                ...styles.scopeToggleBtn,
+                ...(roleFilter === 'province_officer' ? styles.scopeToggleBtnActive : null),
+              }}
+            >
+              {roleFilter === 'province_officer' ? 'Hiện tất cả vai trò' : 'Chỉ xem Quản lý cấp tỉnh'}
+            </button>
+          </div>
+          {provinceManagersInView.length > 0 ? (
+            <div style={styles.provinceChipGrid}>
+              {provinceManagersInView.map((mgr) => {
+                const provName = normalizeProvinceName(mgr.managedProvince || mgr.managed_province) || mgr.managedProvince || 'Chưa gán';
+                const mergerNote = getProvinceMergerSummary(provName);
+                return (
+                  <button
+                    key={mgr.id}
+                    type="button"
+                    onClick={() => openEditModal(mgr)}
+                    style={styles.provinceAllocChip}
+                    title={`Nhấn để phân chia lại vùng quản lý cho ${mgr.email}`}
+                  >
+                    <span style={styles.allocProvinceName}>🗺️ {provName}</span>
+                    <span style={styles.allocManagerEmail}>{mgr.email}</span>
+                    {mergerNote ? <span style={styles.allocMergerNote}>{mergerNote}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Filter & Search Bar */}
       <UserFilterBar
         searchKeyword={searchKeyword}
         setSearchKeyword={setSearchKeyword}
         roleFilter={roleFilter}
-        setRoleFilter={setRoleFilter}
+        setRoleFilter={(val) => {
+          setPage(1);
+          setRoleFilter(val);
+        }}
+        provinceFilter={provinceFilter}
+        setProvinceFilter={(val) => {
+          setPage(1);
+          setProvinceFilter(val);
+        }}
+        isProvinceLocked={isProvinceOfficer}
+        isProvinceOfficer={isProvinceOfficer}
+        lockedProvince={managedProvince || ''}
         districtFilter={districtFilter}
-        setDistrictFilter={setDistrictFilter}
+        setDistrictFilter={(val) => {
+          setPage(1);
+          setDistrictFilter(val);
+        }}
         statusFilter={statusFilter}
-        setStatusFilter={setStatusFilter}
+        setStatusFilter={(val) => {
+          setPage(1);
+          setStatusFilter(val);
+        }}
         onSearchSubmit={handleSearchSubmit}
         onClearSearch={handleClearSearch}
         onRefresh={() => setReloadKey((prev) => prev + 1)}
@@ -307,6 +407,8 @@ export default function UsersManagementPage() {
         onSubmit={handleCreateSubmit}
         actionLoading={actionLoading}
         actionError={actionError}
+        isProvinceOfficer={isProvinceOfficer}
+        lockedProvince={managedProvince || ''}
       />
 
       {/* Modal: Edit User */}
@@ -319,6 +421,8 @@ export default function UsersManagementPage() {
         onSubmit={handleEditSubmit}
         actionLoading={actionLoading}
         actionError={actionError}
+        isProvinceOfficer={isProvinceOfficer}
+        lockedProvince={managedProvince || ''}
       />
 
       {/* Modal: Reset Password */}
@@ -338,17 +442,18 @@ export default function UsersManagementPage() {
 
 const styles = {
   container: {
-    padding: '24px 32px',
     display: 'flex',
     flexDirection: 'column',
     gap: 20,
-    background: '#F8FAFC',
-    minHeight: '100vh',
+    minWidth: 0,
+    width: '100%',
+    boxSizing: 'border-box',
     position: 'relative',
   },
   primaryBtn: {
-    display: 'flex',
+    display: 'inline-flex',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
     background: UI_COLORS.primary,
     color: '#FFFFFF',
@@ -357,8 +462,85 @@ const styles = {
     padding: '10px 18px',
     fontSize: 14,
     fontWeight: 700,
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
     cursor: 'pointer',
     boxShadow: '0 2px 6px rgba(15, 118, 110, 0.25)',
-    transition: 'all 0.2s',
+    transition: 'background-color 0.2s ease, box-shadow 0.2s ease',
+  },
+  provinceScopeCard: {
+    background: '#F0F9FF',
+    border: '1px solid #BAE6FD',
+    borderRadius: 12,
+    padding: '14px 16px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 12,
+  },
+  provinceScopeHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    flexWrap: 'wrap',
+  },
+  provinceScopeTitle: {
+    fontSize: 14,
+    fontWeight: 800,
+    color: '#0C4A6E',
+  },
+  provinceScopeSubtitle: {
+    fontSize: 12.5,
+    color: '#0369A1',
+    marginTop: 2,
+  },
+  scopeToggleBtn: {
+    padding: '7px 13px',
+    borderRadius: 8,
+    border: '1px solid #0284C7',
+    background: '#FFFFFF',
+    color: '#0369A1',
+    fontSize: 12.5,
+    fontWeight: 700,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+  },
+  scopeToggleBtnActive: {
+    background: '#0284C7',
+    color: '#FFFFFF',
+  },
+  provinceChipGrid: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  provinceAllocChip: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 2,
+    padding: '8px 12px',
+    borderRadius: 10,
+    border: '1px solid #7DD3FC',
+    background: '#FFFFFF',
+    cursor: 'pointer',
+    textAlign: 'left',
+    minWidth: 220,
+    boxShadow: '0 1px 2px rgba(2, 132, 199, 0.08)',
+  },
+  allocProvinceName: {
+    fontSize: 13,
+    fontWeight: 800,
+    color: '#0F172A',
+  },
+  allocManagerEmail: {
+    fontSize: 12,
+    color: '#475569',
+    fontWeight: 600,
+  },
+  allocMergerNote: {
+    fontSize: 11,
+    color: '#0284C7',
+    fontWeight: 600,
   },
 };

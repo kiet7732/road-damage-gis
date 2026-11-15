@@ -4,12 +4,14 @@ import type { AuthStackParamList } from '../../types/navigation';
 
 type LoginScreenProps = NativeStackScreenProps<AuthStackParamList, 'Login'> & {
   onLogin: () => void;
+  allowEngineerLogin?: boolean;
 };
 
-export default function LoginScreen({ navigation, onLogin }: LoginScreenProps) {
+export default function LoginScreen({ navigation, onLogin, allowEngineerLogin = false }: LoginScreenProps) {
   return (
     <UnifiedLoginScreen
       onLogin={onLogin}
+      expectedAppRole={allowEngineerLogin ? undefined : 'reporter'}
       onRegisterPress={() => navigation.navigate('Register')}
     />
   );

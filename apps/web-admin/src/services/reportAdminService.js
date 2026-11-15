@@ -46,6 +46,7 @@ export async function fetchAdminReports({
   search = '',
   aiStatus = '',
   hasDamageDetected,
+  adminApprovedForSurvey,
   province = '',
   district = '',
   ward = '',
@@ -85,6 +86,14 @@ export async function fetchAdminReports({
 
   if (typeof hasDamageDetected === 'boolean') {
     params.has_damage_detected = hasDamageDetected;
+  }
+
+  if (typeof adminApprovedForSurvey === 'boolean') {
+    params.admin_approved_for_survey = adminApprovedForSurvey;
+  }
+
+  if (province?.trim()) {
+    params.province = province.trim();
   }
 
   if (district?.trim()) {
@@ -362,10 +371,4 @@ export function getReportImageUrl(imageUrl) {
   const apiOrigin = apiBaseUrl.replace(/\/api\/?$/, '');
 
   return `${apiOrigin}${imageUrl.startsWith('/') ? imageUrl : `/${imageUrl}`}`;
-}
-
-export async function approveReportForSurvey(reportId, note = '') {
-  const payload = note?.trim() ? { admin_note: note.trim() } : {};
-  const response = await api.post(`/admin/reports/${reportId}/approve-for-survey`, payload);
-  return response?.data || response;
 }

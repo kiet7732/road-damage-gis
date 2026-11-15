@@ -2,14 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   FiAlertCircle,
-  FiCheck,
   FiCheckCircle,
   FiClock,
   FiCompass,
   FiEye,
   FiMapPin,
-  FiRefreshCw,
   FiSearch,
+  FiUserCheck,
   FiX,
 } from 'react-icons/fi';
 import AdministrativeFilterBar from '../gis/AdministrativeFilterBar';
@@ -17,13 +16,11 @@ import EmptyState from '../EmptyState';
 import Panel from '../Panel';
 import { TableSkeleton } from '../Skeleton';
 import StatusBadge from '../StatusBadge';
-import { useToast } from '../ToastProvider';
 import WebButton from '../WebButton';
 import { UI_COLORS } from '../../constants/statusColors';
 import useAsyncData from '../../hooks/useAsyncData';
 import { useAuth } from '../../hooks/useAuth';
 import {
-  approveReportForSurvey,
   fetchAdminReports,
   getReportImageUrl,
   getReportListErrorMessage,
@@ -34,12 +31,11 @@ const PAGE_SIZE = 10;
 
 export default function NoDamageReportsView() {
   const navigate = useNavigate();
-  const { managedProvince, managedDistrict } = useAuth();
-  const { showToast } = useToast();
+  const { managedProvince, managedDistrict, canAccessProvince } = useAuth();
 
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
-  const [approvalFilter, setApprovalFilter] = useState(''); // '' | 'unapproved' | 'approved'
+  const [statusFilter, setStatusFilter] = useState('');
   const [adminFilters, setAdminFilters] = useState(() => ({
     province: managedProvince || '',
     district: managedDistrict || '',
@@ -47,12 +43,6 @@ export default function NoDamageReportsView() {
     roadName: '',
   }));
   const [page, setPage] = useState(1);
-  const [reloadKey, setReloadKey] = useState(0);
-
-  // Approval modal state
-  const [approvingReport, setApprovingReport] = useState(null);
-  const [approvalNote, setApprovalNote] = useState('');
-  const [isSubmittingApproval, setIsSubmittingApproval] = useState(false);
 
   // Photo lightbox modal state
   const [lightboxImageUrl, setLightboxImageUrl] = useState(null);
@@ -80,14 +70,14 @@ export default function NoDamageReportsView() {
       page,
       pageSize: PAGE_SIZE,
       search: appliedSearch,
+      status: statusFilter || undefined,
       province: adminFilters.province,
       district: adminFilters.district,
       ward: adminFilters.ward,
       roadName: adminFilters.roadName,
       hasDamageDetected: false,
-      reloadKey,
     }),
-    [appliedSearch, adminFilters, page, reloadKey],
+    [appliedSearch, adminFilters, statusFilter, page],
   );
 
   const {
@@ -106,27 +96,15 @@ export default function NoDamageReportsView() {
     queryState.page,
     queryState.pageSize,
     queryState.search,
+    queryState.status,
     queryState.province,
     queryState.district,
     queryState.ward,
     queryState.roadName,
     queryState.hasDamageDetected,
-    queryState.reloadKey,
   ]);
 
-  const rawItems = Array.isArray(data?.items) ? data.items : [];
-  
-  // Client-side filtering by approval state if selected
-  const items = useMemo(() => {
-    if (!approvalFilter) return rawItems;
-    if (approvalFilter === 'approved') {
-      return rawItems.filter((r) => Boolean(r.admin_approved_for_survey));
-    }
-    if (approvalFilter === 'unapproved') {
-      return rawItems.filter((r) => !r.admin_approved_for_survey);
-    }
-    return rawItems;
-  }, [rawItems, approvalFilter]);
+  const items = Array.isArray(data?.items) ? data.items : [];
 
   const total = Number(data?.total) || 0;
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
@@ -142,29 +120,11 @@ export default function NoDamageReportsView() {
     setPage(1);
   };
 
-  const handleConfirmApproval = async () => {
-    if (!approvingReport) return;
-    try {
-      setIsSubmittingApproval(true);
-      await approveReportForSurvey(approvingReport.id, approvalNote);
-      showToast({
-        title: 'Đã xác nhận cho kiểm tra',
-        message: `Phản ánh #${approvingReport.id.slice(0, 8)} đã được phê duyệt và hiển thị với Kỹ sư giám sát.`,
-        type: 'success',
-      });
-      setApprovingReport(null);
-      setApprovalNote('');
-      setReloadKey((prev) => prev + 1);
-    } catch (err) {
-      showToast({
-        title: 'Lỗi phê duyệt',
-        message: err?.message || 'Không thể phê duyệt phản ánh.',
-        type: 'error',
-      });
-    } finally {
-      setIsSubmittingApproval(false);
-    }
-  };
+  const activeScopeLabel = managedProvince
+    ? managedDistrict
+      ? `${managedDistrict}, ${managedProvince}`
+      : managedProvince
+    : 'Toàn quốc (34 Tỉnh/TP)';
 
   return (
     <div style={styles.container}>
@@ -175,11 +135,11 @@ export default function NoDamageReportsView() {
         </div>
         <div style={styles.noticeContent}>
           <div style={styles.noticeTitle}>
-            Báo cáo AI không phát hiện hư hỏng nhưng Người dân vẫn gửi
+            Theo dõi & Điều phối báo cáo AI không phát hiện hư hỏng ({activeScopeLabel})
           </div>
           <div style={styles.noticeDesc}>
-            Các phản ánh này <strong>chỉ hiển thị đối với Quản lý (Admin)</strong> và tạm thời bị ẩn khỏi Kỹ sư giám sát.
-            Quản lý cần xem xét hình ảnh hiện trường, tọa độ GPS EXIF. Khi bấm nút <strong>"Cho kiểm tra"</strong>, báo cáo sẽ chính thức hiển thị với Kỹ sư giám sát để nhận nhiệm vụ khảo sát thực địa.
+            Báo cáo người dân được chuyển thẳng tới Quản lý thuộc{' '}
+            <strong>{activeScopeLabel}</strong>. Kỹ sư giám sát cùng vùng có thể tự nhận kiểm tra trực tiếp trên Mobile App, hoặc Quản lý có thể đánh dấu ưu tiên / phân công kỹ sư tại trang chi tiết.
           </div>
         </div>
       </div>
@@ -195,7 +155,7 @@ export default function NoDamageReportsView() {
       <Panel>
         <div style={styles.tableHeader}>
           <div style={styles.headerTitles}>
-            <h3 style={styles.tableTitle}>Báo cáo chờ duyệt khảo sát (AI không nhận diện được)</h3>
+            <h3 style={styles.tableTitle}>Báo cáo AI không phát hiện hư hỏng</h3>
             <span style={styles.tableSubtitle}>
               Tổng cộng {total} phản ánh không có hư hỏng AI nhận dạng
             </span>
@@ -218,13 +178,18 @@ export default function NoDamageReportsView() {
             </form>
 
             <select
-              value={approvalFilter}
-              onChange={(e) => setApprovalFilter(e.target.value)}
+              value={statusFilter}
+              onChange={(e) => {
+                setPage(1);
+                setStatusFilter(e.target.value);
+              }}
               style={styles.select}
             >
-              <option value="">Tất cả trạng thái duyệt</option>
-              <option value="unapproved">Chưa duyệt (Đang ẩn với Kỹ sư)</option>
-              <option value="approved">Đã duyệt cho kiểm tra</option>
+              <option value="">Tất cả trạng thái xử lý</option>
+              <option value="pending">Chờ xử lý</option>
+              <option value="processing">Đang xử lý</option>
+              <option value="repaired">Đã sửa chữa</option>
+              <option value="rejected">Từ chối</option>
             </select>
           </div>
         </div>
@@ -245,7 +210,7 @@ export default function NoDamageReportsView() {
           />
         ) : (
           <>
-            <div style={styles.tableScroll}>
+            <div className="road-admin-table-wrap" style={styles.tableScroll}>
               <table style={styles.table}>
                 <thead>
                   <tr style={styles.trHead}>
@@ -253,13 +218,15 @@ export default function NoDamageReportsView() {
                     <th style={styles.th}>Mã & Thời gian</th>
                     <th style={styles.th}>Vị trí & GPS EXIF</th>
                     <th style={styles.th}>Kết quả AI</th>
-                    <th style={styles.th}>Quyền Kỹ sư</th>
+                    <th style={styles.th}>Trạng thái & Điều phối</th>
                     <th style={{ ...styles.th, textAlign: 'right' }}>Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
                   {items.map((report) => {
-                    const isApproved = Boolean(report.admin_approved_for_survey);
+                    const normalizedStatus = String(report.status || '').toLowerCase();
+                    const isTerminal = normalizedStatus === 'repaired' || normalizedStatus === 'rejected';
+                    const canManageReport = canAccessProvince(report.province);
                     const coords = formatCoordinate(report.latitude, report.longitude);
                     const accuracy = formatAccuracy(report.gps_accuracy);
                     const imageUrl = getReportImageUrl(report.image_url);
@@ -301,6 +268,25 @@ export default function NoDamageReportsView() {
                         </td>
 
                         <td style={styles.td}>
+                          {report.province ? (
+                            <div style={{ marginBottom: 4 }}>
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  padding: '2px 8px',
+                                  borderRadius: 999,
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  color: '#1D4ED8',
+                                  background: '#EFF6FF',
+                                  border: '1px solid #BFDBFE',
+                                }}
+                              >
+                                {report.province}
+                              </span>
+                            </div>
+                          ) : null}
                           <div style={styles.addressLine}>
                             <FiMapPin size={14} color="#0284C7" style={{ flexShrink: 0, marginTop: 2 }} />
                             <span>
@@ -330,32 +316,37 @@ export default function NoDamageReportsView() {
                         </td>
 
                         <td style={styles.td}>
-                          {isApproved ? (
-                            <span style={styles.approvedTag}>
-                              <FiCheckCircle size={13} style={{ marginRight: 4 }} />
-                              Đã cho kiểm tra
-                            </span>
-                          ) : (
-                            <span style={styles.unapprovedTag}>
-                              <FiAlertCircle size={13} style={{ marginRight: 4 }} />
-                              Ẩn với Kỹ sư
-                            </span>
-                          )}
+                          <div style={{ display: 'grid', gap: 6, justifyItems: 'start' }}>
+                            <StatusBadge status={report.status ?? 'new'} size="sm" />
+                            {report.field_status === 'survey_completed' ? (
+                              <span style={styles.approvedTag}>
+                                <FiCheckCircle size={13} style={{ marginRight: 4 }} />
+                                Đã khảo sát hiện trường
+                              </span>
+                            ) : report.assigned_engineer_name ? (
+                              <span style={styles.assignedTag}>
+                                <FiUserCheck size={13} style={{ marginRight: 4 }} />
+                                Phân công: {report.assigned_engineer_name}
+                              </span>
+                            ) : !isTerminal ? (
+                              <span style={styles.selfCheckTag}>
+                                <FiAlertCircle size={13} style={{ marginRight: 4 }} />
+                                KS tự kiểm tra / Chờ xử lý
+                              </span>
+                            ) : null}
+                          </div>
                         </td>
 
                         <td style={{ ...styles.td, textAlign: 'right' }}>
                           <div style={styles.actionsWrap}>
-                            {!isApproved ? (
+                            {!report.assigned_engineer_id && !isTerminal && canManageReport ? (
                               <WebButton
                                 size="sm"
                                 style={styles.approveBtn}
-                                onClick={() => {
-                                  setApprovingReport(report);
-                                  setApprovalNote('');
-                                }}
+                                onClick={() => navigate(`/reports/${report.id}`)}
                               >
-                                <FiCheck size={14} style={{ marginRight: 4 }} />
-                                Cho kiểm tra
+                                <FiUserCheck size={14} style={{ marginRight: 4 }} />
+                                Phân công KS
                               </WebButton>
                             ) : null}
 
@@ -402,65 +393,6 @@ export default function NoDamageReportsView() {
         )}
       </Panel>
 
-      {/* Modal xác nhận phê duyệt cho kiểm tra */}
-      {approvingReport ? (
-        <div style={styles.modalOverlay}>
-          <div style={styles.modalContent}>
-            <div style={styles.modalHeader}>
-              <h3 style={styles.modalTitle}>Xác nhận cho Kỹ sư kiểm tra</h3>
-              <button
-                type="button"
-                style={styles.modalCloseBtn}
-                onClick={() => setApprovingReport(null)}
-              >
-                <FiX size={20} />
-              </button>
-            </div>
-
-            <div style={styles.modalBody}>
-              <p style={{ margin: '0 0 12px', fontSize: 14, color: '#334155' }}>
-                Bạn đang cho phép khảo sát đối với phản ánh <strong>#{approvingReport.id.slice(0, 8)}</strong> tại{' '}
-                <strong>
-                  {approvingReport.road_name || approvingReport.formatted_address || 'Vị trí đã chọn'}
-                </strong>.
-              </p>
-              <div style={styles.modalWarningBox}>
-                Báo cáo này ban đầu AI không nhận diện được điểm hư hại. Sau khi xác nhận, báo cáo sẽ{' '}
-                <strong>ngay lập tức hiển thị trên ứng dụng của Kỹ sư giám sát</strong> để tiếp nhận khảo sát.
-              </div>
-
-              <label style={styles.modalLabel}>
-                <span>Ghi chú của Quản trị viên (tùy chọn):</span>
-                <textarea
-                  value={approvalNote}
-                  onChange={(e) => setApprovalNote(e.target.value)}
-                  placeholder="Ví dụ: Người dân phản ánh có ổ gà ngập nước, giao kỹ sư kiểm tra thực tế..."
-                  rows={3}
-                  style={styles.modalTextarea}
-                />
-              </label>
-            </div>
-
-            <div style={styles.modalFooter}>
-              <WebButton
-                variant="secondary"
-                onClick={() => setApprovingReport(null)}
-                disabled={isSubmittingApproval}
-              >
-                Hủy bỏ
-              </WebButton>
-              <WebButton
-                onClick={handleConfirmApproval}
-                disabled={isSubmittingApproval}
-                style={styles.confirmApproveBtn}
-              >
-                {isSubmittingApproval ? 'Đang duyệt...' : 'Xác nhận cho kiểm tra'}
-              </WebButton>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
       {/* Lightbox phóng to ảnh */}
       {lightboxImageUrl ? (
         <div style={styles.modalOverlay} onClick={() => setLightboxImageUrl(null)}>
@@ -489,6 +421,9 @@ const styles = {
     display: 'flex',
     flexDirection: 'column',
     gap: 18,
+    minWidth: 0,
+    width: '100%',
+    boxSizing: 'border-box',
   },
   noticeBanner: {
     display: 'flex',
@@ -546,10 +481,14 @@ const styles = {
     alignItems: 'center',
     gap: 12,
     flexWrap: 'wrap',
+    maxWidth: '100%',
   },
   searchForm: {
     display: 'flex',
     gap: 8,
+    flex: '1 1 260px',
+    minWidth: 0,
+    maxWidth: '100%',
   },
   searchBox: {
     display: 'flex',
@@ -559,7 +498,8 @@ const styles = {
     borderRadius: 8,
     padding: '0 10px',
     backgroundColor: '#FFF',
-    minWidth: 240,
+    flex: '1 1 180px',
+    minWidth: 0,
     height: 38,
   },
   searchInput: {
@@ -567,17 +507,23 @@ const styles = {
     outline: 'none',
     fontSize: 13,
     width: '100%',
+    minWidth: 0,
   },
   searchBtn: {
     height: 38,
+    minHeight: 38,
     padding: '0 14px',
   },
   select: {
-    height: 38,
+    minHeight: 38,
+    height: 'auto',
+    lineHeight: '20px',
+    maxWidth: '100%',
     borderRadius: 8,
     border: '1px solid #E2E8F0',
     backgroundColor: '#FFF',
-    padding: '0 10px',
+    padding: '8px 10px',
+    boxSizing: 'border-box',
     fontSize: 13,
     color: UI_COLORS.text,
     outline: 'none',
@@ -585,9 +531,11 @@ const styles = {
   tableScroll: {
     overflowX: 'auto',
     width: '100%',
+    maxWidth: '100%',
   },
   table: {
     width: '100%',
+    minWidth: 840,
     borderCollapse: 'collapse',
     textAlign: 'left',
   },
@@ -596,12 +544,13 @@ const styles = {
     backgroundColor: '#F8FAFC',
   },
   th: {
-    padding: '12px 14px',
+    padding: '12px 12px',
     fontSize: 12,
     fontWeight: 700,
     color: '#64748B',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+    whiteSpace: 'nowrap',
   },
   trBody: {
     borderBottom: '1px solid #F1F5F9',
@@ -706,6 +655,29 @@ const styles = {
     fontSize: 12,
     padding: '4px 10px',
     borderRadius: 12,
+    whiteSpace: 'nowrap',
+  },
+  assignedTag: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    backgroundColor: '#EFF6FF',
+    color: '#1D4ED8',
+    fontWeight: 700,
+    fontSize: 12,
+    padding: '4px 10px',
+    borderRadius: 12,
+    whiteSpace: 'nowrap',
+  },
+  selfCheckTag: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    backgroundColor: '#F1F5F9',
+    color: '#475569',
+    fontWeight: 700,
+    fontSize: 12,
+    padding: '4px 10px',
+    borderRadius: 12,
+    whiteSpace: 'nowrap',
   },
   unapprovedTag: {
     display: 'inline-flex',
@@ -716,17 +688,21 @@ const styles = {
     fontSize: 12,
     padding: '4px 10px',
     borderRadius: 12,
+    whiteSpace: 'nowrap',
   },
   actionsWrap: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: 8,
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
   },
   approveBtn: {
-    backgroundColor: '#059669',
+    backgroundColor: '#1D4ED8',
     color: '#FFF',
     border: 'none',
+    whiteSpace: 'nowrap',
   },
   pagination: {
     display: 'flex',
@@ -846,8 +822,8 @@ const styles = {
   },
   lightboxCloseBtn: {
     position: 'absolute',
-    top: -16,
-    right: -16,
+    top: 8,
+    right: 8,
     background: '#1E293B',
     border: '2px solid #FFF',
     borderRadius: '50%',

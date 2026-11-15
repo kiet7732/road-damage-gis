@@ -170,6 +170,7 @@ const styles = {
   tabGroup: {
     display: 'flex',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
   },
   tabBtn: {
@@ -180,8 +181,9 @@ const styles = {
     color: '#64748B',
     fontSize: 13,
     fontWeight: 700,
+    whiteSpace: 'nowrap',
     cursor: 'pointer',
-    transition: 'all 0.15s ease',
+    transition: 'background-color 0.15s ease, color 0.15s ease',
   },
   tabBtnActive: {
     backgroundColor: '#EFF6FF',
@@ -189,6 +191,8 @@ const styles = {
   },
   tableWrap: {
     overflowX: 'auto',
+    width: '100%',
+    maxWidth: '100%',
   },
   table: {
     width: '100%',
@@ -204,6 +208,7 @@ const styles = {
     fontWeight: 700,
     fontSize: 12,
     textAlign: 'left',
+    whiteSpace: 'nowrap',
   },
   tableBodyRow: {
     borderBottom: '1px solid #F1F5F9',

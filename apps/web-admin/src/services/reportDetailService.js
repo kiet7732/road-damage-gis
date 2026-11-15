@@ -14,6 +14,10 @@ export function getReportDetailErrorMessage(error) {
       return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
     }
 
+    if (error.status === 403) {
+      return error.message || 'Tài khoản không có quyền truy cập hoặc duyệt phản ánh ngoài vùng quản lý.';
+    }
+
     if (error.status === 404) {
       return 'Không tìm thấy phản ánh tương ứng.';
     }
@@ -44,7 +48,30 @@ export async function fetchEngineerTimeline(reportId) {
   return api.get(`/admin/reports/${reportId}/engineer-timeline`, { suppressGlobalError: true });
 }
 
-export async function approveReportForSurvey(reportId, note = '') {
-  const payload = note?.trim() ? { admin_note: note.trim() } : {};
-  return api.post(`/admin/reports/${reportId}/approve-for-survey`, payload);
+export async function fetchProvinceEngineers(province) {
+  const params = {
+    role: 'field_engineer',
+    status: 'active',
+    page_size: 100,
+  };
+  if (province && province.trim()) {
+    params.province = province.trim();
+  }
+  return api.get('/admin/users', { params, suppressGlobalError: true });
+}
+
+export async function assignReportEngineer(reportId, engineerId) {
+  return api.patch(`/admin/reports/${reportId}/assign-engineer`, {
+    engineer_id: engineerId,
+  });
+}
+
+export async function reassignReportEngineer(reportId, engineerId) {
+  return api.patch(`/admin/reports/${reportId}/reassign-engineer`, {
+    engineer_id: engineerId,
+  });
+}
+
+export async function revokeReportEngineer(reportId) {
+  return api.patch(`/admin/reports/${reportId}/revoke-engineer`, {});
 }

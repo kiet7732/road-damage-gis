@@ -7,7 +7,7 @@ export default function PageHeader({ title, subtitle, action }) {
         <h2 style={styles.title}>{title}</h2>
         {subtitle ? <p style={styles.subtitle}>{subtitle}</p> : null}
       </div>
-      {action}
+      {action ? <div style={styles.actionWrap}>{action}</div> : null}
     </div>
   );
 }
@@ -17,10 +17,20 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 18,
+    flexWrap: 'wrap',
+    gap: '12px 18px',
+    width: '100%',
+    minWidth: 0,
   },
   copy: {
+    flex: '1 1 260px',
     minWidth: 0,
+  },
+  actionWrap: {
+    flexShrink: 0,
+    maxWidth: '100%',
+    display: 'flex',
+    alignItems: 'center',
   },
   title: {
     margin: 0,

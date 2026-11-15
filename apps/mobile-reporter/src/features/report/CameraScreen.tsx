@@ -5,13 +5,14 @@ import * as Location from 'expo-location';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppButton from '../../components/AppButton';
 import AppIcon from '../../components/AppIcon';
 import BlockingOverlay from '../../components/BlockingOverlay';
 import { colors, iconSize, radius, spacing } from '../../constants/theme';
 import {
+  checkRestrictedZone,
   getSubmitReportErrorMessage,
   MAX_GPS_ACCURACY_METERS,
   MAX_REPORT_IMAGE_DIMENSION,
@@ -34,6 +35,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
   const [isCapturing, setIsCapturing] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [isCheckingPhoto, setIsCheckingPhoto] = useState(false);
+  const [restrictedWarning, setRestrictedWarning] = useState('');
 
   useEffect(() => {
     requestGpsLocation();
@@ -42,6 +44,40 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
       isMountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!gps) {
+      setRestrictedWarning('');
+      return;
+    }
+
+    let cancelled = false;
+    checkRestrictedZone({
+      latitude: gps.latitude,
+      longitude: gps.longitude,
+      notifyIfRestricted: true,
+    })
+      .then((result) => {
+        if (cancelled || !isMountedRef.current) {
+          return;
+        }
+        if (result.is_restricted) {
+          setRestrictedWarning(
+            result.message ||
+              'Không thể gửi báo cáo vì vị trí hiện tại nằm trong vùng hạn chế.',
+          );
+        } else {
+          setRestrictedWarning('');
+        }
+      })
+      .catch(() => {
+        // Offline / precheck failure falls back to backend POST /reports validation.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [gps?.latitude, gps?.longitude]);
 
   async function requestGpsLocation() {
     setIsGettingGps(true);
@@ -76,6 +112,12 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
       });
 
       if (!isMountedRef.current) {
+        return;
+      }
+
+      if (location.mocked) {
+        setGps(null);
+        setGpsError('Phát hiện thiết bị đang bật định vị giả lập (Mock Location). Vui lòng tắt để tiếp tục phản ánh.');
         return;
       }
 
@@ -143,6 +185,31 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
       return;
     }
 
+    if (restrictedWarning) {
+      Alert.alert('Không thể gửi báo cáo', restrictedWarning);
+      return;
+    }
+
+    try {
+      const checkResult = await checkRestrictedZone({
+        latitude: gps.latitude,
+        longitude: gps.longitude,
+        notifyIfRestricted: true,
+      });
+      if (checkResult.is_restricted) {
+        const msg =
+          checkResult.message ||
+          'Không thể gửi báo cáo vì vị trí hiện tại nằm trong vùng hạn chế.';
+        if (isMountedRef.current) {
+          setRestrictedWarning(msg);
+        }
+        Alert.alert('Không thể gửi báo cáo', msg);
+        return;
+      }
+    } catch {
+      // Fall back to authoritative check on ConfirmReportScreen / POST /reports.
+    }
+
     try {
       setIsCapturing(true);
 
@@ -167,25 +234,36 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
           accuracy: Location.Accuracy.High,
         });
 
+        if (freshLocation.mocked) {
+          throw new Error('Phát hiện thiết bị đang bật định vị giả lập (Mock Location). Vui lòng tắt để tiếp tục phản ánh.');
+        }
+
         const freshLat = freshLocation.coords.latitude;
         const freshLon = freshLocation.coords.longitude;
+        const freshAccuracy = Math.round(freshLocation.coords.accuracy ?? gps.accuracy);
         if (
           Number.isFinite(freshLat) &&
           Number.isFinite(freshLon) &&
-          !(freshLat === 0 && freshLon === 0)
+          !(freshLat === 0 && freshLon === 0) &&
+          Number.isFinite(freshAccuracy) &&
+          freshAccuracy > 0 &&
+          freshAccuracy <= MAX_GPS_ACCURACY_METERS
         ) {
           snapshotGps = {
             latitude: freshLat,
             longitude: freshLon,
-            accuracy: Math.round(freshLocation.coords.accuracy ?? gps.accuracy),
+            accuracy: freshAccuracy,
             altitude: freshLocation.coords.altitude ?? gps.altitude ?? null,
             heading: freshLocation.coords.heading ?? gps.heading ?? null,
             capturedAt: new Date(freshLocation.timestamp || Date.now()).toISOString(),
             source: 'camera_gps',
           };
         }
-      } catch {
-        // Giữ nguyên snapshotGps nếu việc refresh vị trí nền gặp lỗi
+      } catch (freshErr) {
+        if (freshErr instanceof Error && freshErr.message.includes('Mock Location')) {
+          throw freshErr;
+        }
+        // Giữ nguyên snapshotGps đã kiểm tra hợp lệ nếu việc refresh vị trí nền timeout/lỗi tạm thời
       }
 
       const photoWidth = Number.isFinite(photo.width) ? photo.width : undefined;
@@ -269,7 +347,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
         return;
       }
       if (error instanceof Error && error.message) {
-        setCameraError(getSubmitReportErrorMessage(error.message));
+        setCameraError(error.message);
         return;
       }
       setCameraError('Không xử lý được ảnh chụp. Vui lòng thử lại.');
@@ -362,6 +440,17 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
             <View style={styles.cameraErrorCard}>
               <Text selectable style={styles.gpsErrorText}>
                 {cameraError}
+              </Text>
+            </View>
+          ) : null}
+
+          {restrictedWarning ? (
+            <View style={styles.restrictedCard}>
+              <Text selectable style={styles.restrictedTitle}>
+                Khu vực hạn chế phản ánh
+              </Text>
+              <Text selectable style={styles.gpsErrorText}>
+                {restrictedWarning}
               </Text>
             </View>
           ) : null}
@@ -524,6 +613,23 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
     backgroundColor: 'rgba(239, 68, 68, 0.85)',
     marginTop: 4,
+  },
+  restrictedCard: {
+    alignSelf: 'stretch',
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    backgroundColor: 'rgba(185, 28, 28, 0.94)',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    marginTop: 6,
+    gap: 4,
+  },
+  restrictedTitle: {
+    color: '#FEF2F2',
+    fontSize: 13,
+    fontWeight: '700',
+    textAlign: 'center',
   },
   viewfinder: {
     flex: 1,

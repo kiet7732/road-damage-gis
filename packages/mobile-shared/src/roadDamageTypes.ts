@@ -38,7 +38,7 @@ export type Report = {
   title: string;
   address: string;
   status: ReportStatus;
-  type: DamageTypeCode;
+  type: DamageTypeCode | null;
   createdAt: string;
   createdAtRaw?: string;
   updatedAt?: string;

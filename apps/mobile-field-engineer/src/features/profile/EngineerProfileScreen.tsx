@@ -2,7 +2,7 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -45,7 +45,34 @@ export default function EngineerProfileScreen({ navigation, onLogout }: Props) {
   const [isSubmittingPwd, setIsSubmittingPwd] = useState(false);
   const [pwdError, setPwdError] = useState('');
   const [pwdSuccess, setPwdSuccess] = useState('');
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const hasLoadedRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    if (isLoggingOut) {
+      return;
+    }
+
+    setIsLoggingOut(true);
+    try {
+      await logoutEngineer();
+      if (isMountedRef.current) {
+        onLogout();
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsLoggingOut(false);
+      }
+    }
+  }, [isLoggingOut, onLogout]);
 
   const loadProfile = useCallback(async (isRefresh = false) => {
     if (isRefresh) {
@@ -223,14 +250,24 @@ export default function EngineerProfileScreen({ navigation, onLogout }: Props) {
 
         {/* Logout Button */}
         <Pressable
-          onPress={async () => {
-            await logoutEngineer();
-            onLogout();
-          }}
-          style={({ pressed }) => [styles.logoutButton, pressed && styles.logoutButtonPressed]}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: isLoggingOut }}
+          disabled={isLoggingOut}
+          onPress={handleLogout}
+          style={({ pressed }) => [
+            styles.logoutButton,
+            isLoggingOut && styles.logoutButtonDisabled,
+            pressed && !isLoggingOut && styles.logoutButtonPressed,
+          ]}
         >
-          <AppIcon name="log-out-outline" size={18} color="#DC2626" containerSize={20} />
-          <Text style={styles.logoutButtonText}>Đăng xuất tài khoản</Text>
+          {isLoggingOut ? (
+            <ActivityIndicator color="#DC2626" size="small" />
+          ) : (
+            <AppIcon name="log-out-outline" size={18} color="#DC2626" containerSize={20} />
+          )}
+          <Text style={styles.logoutButtonText}>
+            {isLoggingOut ? 'Đang đăng xuất...' : 'Đăng xuất tài khoản'}
+          </Text>
         </Pressable>
       </ScrollView>
 
@@ -363,8 +400,7 @@ export default function EngineerProfileScreen({ navigation, onLogout }: Props) {
         onClose={() => setShowForgotPwdModal(false)}
         onSuccess={async () => {
           setShowForgotPwdModal(false);
-          await logoutEngineer();
-          onLogout();
+          await handleLogout();
         }}
       />
     </View>
@@ -548,6 +584,9 @@ const styles = StyleSheet.create({
   },
   logoutButtonPressed: {
     opacity: 0.85,
+  },
+  logoutButtonDisabled: {
+    opacity: 0.6,
   },
   modalBackdrop: {
     flex: 1,

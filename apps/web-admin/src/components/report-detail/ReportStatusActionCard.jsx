@@ -16,14 +16,51 @@ export default function ReportStatusActionCard({
   setDamageTypeDraft,
   isUpdatingDamageType,
   onUpdateDamageType,
-  isApprovingForSurvey,
-  onApproveForSurvey,
 }) {
   if (!report) return null;
 
   return (
     <>
-      <Panel title="Cập nhật trạng thái xử lý">
+      <Panel title="Chỉnh sửa loại hư hỏng sau xác minh">
+        <div style={styles.formStack}>
+          <div style={styles.aiInfoBox}>
+            <div style={styles.aiInfoTitle}>AI nhận dạng ban đầu</div>
+            <div style={styles.aiInfoValue}>
+              {getAiPredictedDamageType(report)} - {getAiPredictedDamageTypeLabel(report)}
+            </div>
+            {report.is_ai_overridden ? (
+              <div style={styles.aiInfoMeta}>Đã hiệu chỉnh thủ công</div>
+            ) : null}
+          </div>
+
+          <label style={styles.formLabel}>
+            <span style={styles.formLabelText}>Loại hư hỏng xác minh</span>
+            <select
+              value={damageTypeDraft}
+              onChange={(event) => setDamageTypeDraft(event.target.value)}
+              disabled={isUpdatingDamageType}
+              style={styles.select}
+            >
+              {Object.entries(DAMAGE_TYPES).map(([key, value]) => (
+                <option key={key} value={key}>
+                  {key} - {value.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <WebButton variant="secondary" onClick={onUpdateDamageType} disabled={isUpdatingDamageType}>
+            {isUpdatingDamageType ? 'Đang lưu...' : 'Lưu loại hư hỏng'}
+          </WebButton>
+        </div>
+      </Panel>
+
+      <Panel style={styles.highlightedStatusPanel}>
+        <div style={styles.highlightedHeader}>
+          <h3 style={styles.highlightedTitle}>Cập nhật trạng thái xử lý</h3>
+          <span style={styles.highlightedBadge}>Thao tác chính</span>
+        </div>
+
         <div style={styles.formStack}>
           <label style={styles.formLabel}>
             <span style={styles.formLabelText}>Trạng thái mới</span>
@@ -31,7 +68,7 @@ export default function ReportStatusActionCard({
               value={statusDraft}
               onChange={(event) => setStatusDraft(event.target.value)}
               disabled={isUpdatingStatus}
-              style={styles.select}
+              style={styles.highlightedSelect}
             >
               {STATUS_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -53,74 +90,13 @@ export default function ReportStatusActionCard({
             />
           </label>
 
-          <WebButton onClick={onUpdateStatus} disabled={isUpdatingStatus}>
-            {isUpdatingStatus ? 'Đang cập nhật...' : 'Lưu trạng thái'}
+          <WebButton
+            onClick={onUpdateStatus}
+            disabled={isUpdatingStatus}
+            style={styles.highlightedSaveBtn}
+          >
+            {isUpdatingStatus ? 'Đang cập nhật...' : 'Lưu trạng thái xử lý'}
           </WebButton>
-        </div>
-      </Panel>
-
-      <Panel title="Chỉnh sửa loại hư hỏng sau xác minh">
-        <div style={styles.formStack}>
-          <div style={styles.aiInfoBox}>
-            <div style={styles.aiInfoTitle}>Kết quả nhận dạng ban đầu</div>
-            <div style={styles.aiInfoValue}>
-              {getAiPredictedDamageType(report)} - {getAiPredictedDamageTypeLabel(report)}
-            </div>
-            <div style={styles.aiInfoMeta}>
-              {report.is_ai_overridden
-                ? 'Đã được cán bộ hiệu chỉnh.'
-                : 'Chưa có hiệu chỉnh thủ công.'}
-            </div>
-          </div>
-
-          <label style={styles.formLabel}>
-            <span style={styles.formLabelText}>Loại hư hỏng xác minh</span>
-            <select
-              value={damageTypeDraft}
-              onChange={(event) => setDamageTypeDraft(event.target.value)}
-              disabled={isUpdatingDamageType}
-              style={styles.select}
-            >
-              {Object.entries(DAMAGE_TYPES).map(([key, value]) => (
-                <option key={key} value={key}>
-                  {key} - {value.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <WebButton onClick={onUpdateDamageType} disabled={isUpdatingDamageType}>
-            {isUpdatingDamageType ? 'Đang lưu...' : 'Lưu loại hư hỏng'}
-          </WebButton>
-        </div>
-      </Panel>
-
-      <Panel title="Khảo sát thực địa (Kỹ sư giám sát)">
-        <div style={styles.formStack}>
-          {report.admin_approved_for_survey ? (
-            <div style={styles.approvedBanner}>
-              <div style={styles.bannerTitle}>✓ Đã phê duyệt cho kiểm tra</div>
-              <div style={styles.bannerDesc}>
-                Báo cáo này đã được Admin cho phép kiểm tra. Kỹ sư giám sát có thể tiếp nhận và khảo sát ngoài thực địa.
-              </div>
-            </div>
-          ) : (
-            <div style={styles.unapprovedBanner}>
-              <div style={styles.bannerTitle}>⚠️ Đang ẩn với Kỹ sư giám sát</div>
-              <div style={styles.bannerDesc}>
-                {report.ai_status === 'no_damage_detected' || (report.ai_result?.detections_count === 0)
-                  ? 'Do AI không nhận diện được điểm hư hỏng trong ảnh, báo cáo này chỉ hiển thị với Quản lý.'
-                  : 'Báo cáo chưa được kích hoạt khảo sát cho kỹ sư.'}
-              </div>
-              <WebButton
-                onClick={onApproveForSurvey}
-                disabled={isApprovingForSurvey}
-                style={styles.approveSurveyBtn}
-              >
-                {isApprovingForSurvey ? 'Đang duyệt...' : 'Xác nhận cho kiểm tra'}
-              </WebButton>
-            </div>
-          )}
         </div>
       </Panel>
     </>
@@ -131,6 +107,56 @@ const styles = {
   formStack: {
     display: 'grid',
     gap: 14,
+    marginTop: 14,
+  },
+  highlightedStatusPanel: {
+    border: '1.5px solid #2563EB',
+    background: 'linear-gradient(180deg, #F8FAFF 0%, #FFFFFF 36%)',
+    boxShadow: '0 8px 22px rgba(37, 99, 235, 0.10)',
+  },
+  highlightedHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    flexWrap: 'wrap',
+  },
+  highlightedTitle: {
+    margin: 0,
+    color: '#1E3A8A',
+    fontSize: 18,
+    fontWeight: 900,
+  },
+  highlightedBadge: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    padding: '4px 10px',
+    borderRadius: 999,
+    background: '#DBEAFE',
+    color: '#1D4ED8',
+    fontSize: 11,
+    fontWeight: 800,
+    whiteSpace: 'nowrap',
+  },
+  highlightedSelect: {
+    minHeight: 44,
+    height: 'auto',
+    lineHeight: '20px',
+    padding: '10px 14px',
+    boxSizing: 'border-box',
+    borderRadius: 12,
+    border: '1.5px solid #93C5FD',
+    background: UI_COLORS.surface,
+    color: UI_COLORS.text,
+    fontSize: 14,
+    fontWeight: 700,
+    outline: 'none',
+  },
+  highlightedSaveBtn: {
+    minHeight: 46,
+    fontSize: 14,
+    fontWeight: 800,
+    boxShadow: '0 6px 16px rgba(37, 99, 235, 0.22)',
   },
   formLabel: {
     display: 'grid',
@@ -143,7 +169,10 @@ const styles = {
   },
   select: {
     minHeight: 44,
-    padding: '0 14px',
+    height: 'auto',
+    lineHeight: '20px',
+    padding: '10px 14px',
+    boxSizing: 'border-box',
     borderRadius: 12,
     border: `1px solid ${UI_COLORS.border}`,
     background: UI_COLORS.surface,
@@ -189,36 +218,5 @@ const styles = {
     color: UI_COLORS.textMuted,
     fontSize: 13,
     lineHeight: 1.5,
-  },
-  approvedBanner: {
-    padding: 14,
-    borderRadius: 12,
-    backgroundColor: '#DCFCE7',
-    border: '1px solid #BBF7D0',
-    display: 'grid',
-    gap: 4,
-  },
-  unapprovedBanner: {
-    padding: 14,
-    borderRadius: 12,
-    backgroundColor: '#FEF3C7',
-    border: '1px solid #FDE68A',
-    display: 'grid',
-    gap: 10,
-  },
-  bannerTitle: {
-    fontSize: 13,
-    fontWeight: 800,
-    color: '#1E293B',
-  },
-  bannerDesc: {
-    fontSize: 12,
-    color: '#475569',
-    lineHeight: 1.5,
-  },
-  approveSurveyBtn: {
-    backgroundColor: '#059669',
-    color: '#FFF',
-    border: 'none',
   },
 };

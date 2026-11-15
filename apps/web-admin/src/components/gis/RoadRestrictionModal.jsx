@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { FiAlertTriangle, FiCheck, FiLock, FiMapPin, FiX } from 'react-icons/fi';
-import { UI_COLORS } from '../../constants/statusColors';
+import { FiAlertTriangle, FiCheck, FiLock, FiNavigation, FiX } from 'react-icons/fi';
+import { PROVINCE_OPTIONS } from '../../constants/userConstants';
+import { formatDistanceMeters } from './RoadRestrictionsLayer';
 
 const RESTRICTION_TYPES = [
   { value: 'under_maintenance', label: '🚧 Đang thi công sửa chữa', desc: 'Mặt đường đang được cào bóc, thảm nhựa hoặc gia cố' },
@@ -16,49 +17,112 @@ const SEVERITY_OPTIONS = [
   { value: 'info', label: 'Thông tin phân luồng', color: '#2563EB', bg: '#DBEAFE' },
 ];
 
+function toDatetimeLocalValue(isoString, fallbackDaysOffset = 0) {
+  const d = isoString ? new Date(isoString) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  if (!isoString && fallbackDaysOffset) {
+    d.setDate(d.getDate() + fallbackDaysOffset);
+  }
+  const copy = new Date(d.getTime());
+  copy.setMinutes(copy.getMinutes() - copy.getTimezoneOffset());
+  return copy.toISOString().slice(0, 16);
+}
+
 export default function RoadRestrictionModal({
   isOpen,
   onClose,
   startPoint,
   endPoint,
+  routePreview = null,
+  editingRestriction = null,
   defaultProvince = '',
   isProvinceOfficer = false,
   onSave,
 }) {
+  const isEditing = Boolean(editingRestriction?.id);
   const [roadName, setRoadName] = useState('');
-  const [province, setProvince] = useState(defaultProvince || 'Bình Dương');
+  const [province, setProvince] = useState(defaultProvince || 'TP. Hồ Chí Minh');
   const [district, setDistrict] = useState('');
   const [ward, setWard] = useState('');
   const [restrictionType, setRestrictionType] = useState('under_maintenance');
   const [severity, setSeverity] = useState('warning');
   const [reason, setReason] = useState('');
-  const [startDate, setStartDate] = useState(() => {
-    const d = new Date();
-    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-    return d.toISOString().slice(0, 16);
-  });
-  const [endDate, setEndDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 7);
-    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-    return d.toISOString().slice(0, 16);
-  });
+  const [startDate, setStartDate] = useState(() => toDatetimeLocalValue(null, 0));
+  const [endDate, setEndDate] = useState(() => toDatetimeLocalValue(null, 7));
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
   useEffect(() => {
-    if (defaultProvince) {
-      setProvince(defaultProvince);
-    }
-  }, [defaultProvince]);
+    if (!isOpen) return;
+    setErrorMessage('');
 
-  useEffect(() => {
-    if (isOpen) {
-      setErrorMessage('');
+    if (editingRestriction) {
+      setRoadName(editingRestriction.road_name || routePreview?.road_name || '');
+      setProvince(
+        isProvinceOfficer && defaultProvince
+          ? defaultProvince
+          : editingRestriction.province || routePreview?.province || 'TP. Hồ Chí Minh'
+      );
+      setDistrict(editingRestriction.district || routePreview?.district || '');
+      setWard(editingRestriction.ward || routePreview?.ward || '');
+      setRestrictionType(editingRestriction.restriction_type || 'under_maintenance');
+      setSeverity(editingRestriction.severity || 'warning');
+      setReason(editingRestriction.reason || '');
+      setStartDate(toDatetimeLocalValue(editingRestriction.start_date, 0));
+      setEndDate(editingRestriction.end_date ? toDatetimeLocalValue(editingRestriction.end_date, 0) : '');
+    } else {
+      setRoadName(routePreview?.road_name || '');
+      setProvince(
+        isProvinceOfficer && defaultProvince
+          ? defaultProvince
+          : routePreview?.province || defaultProvince || 'TP. Hồ Chí Minh'
+      );
+      setDistrict(routePreview?.district || '');
+      setWard(routePreview?.ward || '');
+      setRestrictionType('under_maintenance');
+      setSeverity('warning');
+      setReason('');
+      setStartDate(toDatetimeLocalValue(null, 0));
+      setEndDate(toDatetimeLocalValue(null, 7));
     }
-  }, [isOpen]);
+  }, [isOpen, editingRestriction, routePreview, defaultProvince, isProvinceOfficer]);
 
   if (!isOpen) return null;
+
+  const effStartLat = Number(
+    routePreview?.start_latitude ??
+      startPoint?.latitude ??
+      startPoint?.lat ??
+      editingRestriction?.start_latitude
+  );
+  const effStartLng = Number(
+    routePreview?.start_longitude ??
+      startPoint?.longitude ??
+      startPoint?.lng ??
+      editingRestriction?.start_longitude
+  );
+  const effEndLat = Number(
+    routePreview?.end_latitude ??
+      endPoint?.latitude ??
+      endPoint?.lat ??
+      editingRestriction?.end_latitude
+  );
+  const effEndLng = Number(
+    routePreview?.end_longitude ??
+      endPoint?.longitude ??
+      endPoint?.lng ??
+      editingRestriction?.end_longitude
+  );
+
+  const effectiveCoords =
+    Array.isArray(routePreview?.coordinates) && routePreview.coordinates.length >= 2
+      ? routePreview.coordinates
+      : Array.isArray(editingRestriction?.coordinates) && editingRestriction.coordinates.length >= 2
+      ? editingRestriction.coordinates
+      : null;
+
+  const effectiveDistance =
+    routePreview?.distance_meters ?? editingRestriction?.route_distance_meters ?? null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -70,7 +134,7 @@ export default function RoadRestrictionModal({
       setErrorMessage('Vui lòng nhập lý do hạn chế');
       return;
     }
-    if (!startPoint || !endPoint) {
+    if (!Number.isFinite(effStartLat) || !Number.isFinite(effEndLat)) {
       setErrorMessage('Thiếu tọa độ Điểm đầu hoặc Điểm cuối');
       return;
     }
@@ -79,24 +143,27 @@ export default function RoadRestrictionModal({
       setSubmitting(true);
       setErrorMessage('');
       await onSave({
+        id: editingRestriction?.id || undefined,
         road_name: roadName.trim(),
         province: isProvinceOfficer ? defaultProvince : province.trim(),
         district: district.trim() || null,
         ward: ward.trim() || null,
-        start_latitude: Number(startPoint.latitude.toFixed(6)),
-        start_longitude: Number(startPoint.longitude.toFixed(6)),
-        end_latitude: Number(endPoint.latitude.toFixed(6)),
-        end_longitude: Number(endPoint.longitude.toFixed(6)),
+        start_latitude: Number(effStartLat.toFixed(6)),
+        start_longitude: Number(effStartLng.toFixed(6)),
+        end_latitude: Number(effEndLat.toFixed(6)),
+        end_longitude: Number(effEndLng.toFixed(6)),
+        ...(effectiveCoords ? { coordinates: effectiveCoords } : {}),
+        ...(effectiveDistance !== null ? { route_distance_meters: Number(effectiveDistance) } : {}),
         restriction_type: restrictionType,
         severity,
         reason: reason.trim(),
         start_date: startDate ? new Date(startDate).toISOString() : new Date().toISOString(),
         end_date: endDate ? new Date(endDate).toISOString() : null,
-        is_active: true,
+        is_active: editingRestriction ? editingRestriction.is_active : true,
       });
       onClose();
     } catch (err) {
-      setErrorMessage(err.message || 'Không thể thiết lập hạn chế đoạn đường. Vui lòng thử lại.');
+      setErrorMessage(err.message || 'Không thể lưu đoạn đường hạn chế. Vui lòng thử lại.');
     } finally {
       setSubmitting(false);
     }
@@ -112,8 +179,14 @@ export default function RoadRestrictionModal({
               <FiAlertTriangle size={22} color="#DC2626" />
             </div>
             <div>
-              <h3 style={styles.title}>Thiết Lập Đoạn Đường Hạn Chế Lưu Thông</h3>
-              <p style={styles.subtitle}>Ghi nhận đoạn tuyến thi công hoặc cấm đường giữa 2 điểm đã chọn</p>
+              <h3 style={styles.title}>
+                {isEditing ? 'Chỉnh Sửa Đoạn Đường Hạn Chế' : 'Thiết Lập Đoạn Đường Hạn Chế Lưu Thông'}
+              </h3>
+              <p style={styles.subtitle}>
+                {isEditing
+                  ? 'Cập nhật thông tin hoặc lộ trình đã chọn cho đoạn tuyến hạn chế'
+                  : 'Tự động khít điểm A - B vào tim đường và lưu hình học đoạn tuyến phù hợp nhất'}
+              </p>
             </div>
           </div>
           <button type="button" onClick={onClose} style={styles.closeBtn} title="Đóng">
@@ -121,7 +194,7 @@ export default function RoadRestrictionModal({
           </button>
         </div>
 
-        {/* Coords summary card */}
+        {/* Coords & snapped corridor summary */}
         <div style={styles.coordsCard}>
           <div style={styles.coordCol}>
             <div style={styles.coordLabel}>
@@ -129,7 +202,9 @@ export default function RoadRestrictionModal({
               <strong>Điểm đầu (A):</strong>
             </div>
             <div style={styles.coordVal}>
-              {startPoint ? `${startPoint.latitude.toFixed(5)}, ${startPoint.longitude.toFixed(5)}` : 'Chưa chọn'}
+              {Number.isFinite(effStartLat)
+                ? `${effStartLat.toFixed(5)}, ${effStartLng.toFixed(5)}`
+                : 'Chưa chọn'}
             </div>
           </div>
           <div style={styles.coordArrow}>➔</div>
@@ -139,10 +214,25 @@ export default function RoadRestrictionModal({
               <strong>Điểm cuối (B):</strong>
             </div>
             <div style={styles.coordVal}>
-              {endPoint ? `${endPoint.latitude.toFixed(5)}, ${endPoint.longitude.toFixed(5)}` : 'Chưa chọn'}
+              {Number.isFinite(effEndLat)
+                ? `${effEndLat.toFixed(5)}, ${effEndLng.toFixed(5)}`
+                : 'Chưa chọn'}
             </div>
           </div>
         </div>
+
+        {(effectiveCoords || effectiveDistance) && (
+          <div style={styles.snapBanner}>
+            <FiNavigation size={14} color="#1D4ED8" />
+            <span>
+              {routePreview?.snapped === false
+                ? 'Đang dùng đoạn nối trực tiếp (OSRM ngoại tuyến)'
+                : 'Đã tự khít đoạn đường theo mạng lưới giao thông'}
+              {effectiveDistance ? ` • Chiều dài: ${formatDistanceMeters(effectiveDistance)}` : ''}
+              {effectiveCoords ? ` • ${effectiveCoords.length} nút tọa độ` : ''}
+            </span>
+          </div>
+        )}
 
         {errorMessage ? (
           <div style={styles.errorAlert}>
@@ -172,7 +262,7 @@ export default function RoadRestrictionModal({
               {isProvinceOfficer ? (
                 <div style={styles.lockedProvinceBox} title="Cố định theo phạm vi tỉnh quản lý">
                   <FiLock size={14} color="#1D4ED8" />
-                  <span style={styles.lockedProvinceText}>{defaultProvince || 'Bình Dương'}</span>
+                  <span style={styles.lockedProvinceText}>{defaultProvince || 'TP. Hồ Chí Minh'}</span>
                   <span style={styles.lockedBadge}>Cấp tỉnh</span>
                 </div>
               ) : (
@@ -181,13 +271,11 @@ export default function RoadRestrictionModal({
                   onChange={(e) => setProvince(e.target.value)}
                   style={styles.select}
                 >
-                  <option value="Bình Dương">Bình Dương</option>
-                  <option value="TP. Hồ Chí Minh">TP. Hồ Chí Minh</option>
-                  <option value="Đồng Nai">Đồng Nai</option>
-                  <option value="Bà Rịa - Vũng Tàu">Bà Rịa - Vũng Tàu</option>
-                  <option value="Hà Nội">Hà Nội</option>
-                  <option value="Đà Nẵng">Đà Nẵng</option>
-                  <option value="Cần Thơ">Cần Thơ</option>
+                  {PROVINCE_OPTIONS.map((prov) => (
+                    <option key={prov} value={prov}>
+                      {prov}
+                    </option>
+                  ))}
                 </select>
               )}
             </div>
@@ -198,7 +286,7 @@ export default function RoadRestrictionModal({
               <label style={styles.label}>Quận / Huyện / Thành phố trực thuộc</label>
               <input
                 type="text"
-                placeholder="VD: Thành phố Thủ Dầu Một, Thuận An..."
+                placeholder="VD: Thành phố Thủ Dầu Một, Quận 1..."
                 value={district}
                 onChange={(e) => setDistrict(e.target.value)}
                 style={styles.input}
@@ -288,7 +376,13 @@ export default function RoadRestrictionModal({
             </button>
             <button type="submit" style={styles.submitBtn} disabled={submitting}>
               <FiCheck size={16} />
-              <span>{submitting ? 'Đang lưu...' : 'Lưu đoạn đường hạn chế'}</span>
+              <span>
+                {submitting
+                  ? 'Đang lưu...'
+                  : isEditing
+                  ? 'Cập nhật đoạn đường hạn chế'
+                  : 'Lưu đoạn đường hạn chế'}
+              </span>
             </button>
           </div>
         </form>
@@ -406,6 +500,19 @@ const styles = {
     color: '#94A3B8',
     fontSize: 16,
     fontWeight: 800,
+  },
+  snapBanner: {
+    margin: '10px 24px 0',
+    padding: '8px 12px',
+    borderRadius: 10,
+    backgroundColor: '#EFF6FF',
+    border: '1px solid #BFDBFE',
+    color: '#1E40AF',
+    fontSize: 12,
+    fontWeight: 600,
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
   },
   errorAlert: {
     margin: '12px 24px 0',

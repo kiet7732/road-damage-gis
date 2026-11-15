@@ -33,6 +33,8 @@ export default defineConfig({
       'react-icons/fi',
       'leaflet',
       'react-leaflet',
+      '@turf/mask',
+      '@turf/bbox',
       'recharts',
       'axios',
     ],

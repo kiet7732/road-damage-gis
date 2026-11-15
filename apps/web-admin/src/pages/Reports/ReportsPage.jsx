@@ -3,9 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import PageHeader from '../../components/PageHeader';
 import ReportTable from '../../components/ReportTable';
 import AdministrativeFilterBar from '../../components/gis/AdministrativeFilterBar';
+import { UI_COLORS } from '../../constants/statusColors';
 import useAsyncData from '../../hooks/useAsyncData';
 import { useAuth } from '../../hooks/useAuth';
-import { fetchAdminReports, getReportListErrorMessage } from '../../services/reportAdminService';
+import {
+  fetchAdminReports,
+  getReportListErrorMessage,
+} from '../../services/reportAdminService';
 
 const DEFAULT_FILTERS = {
   search: '',
@@ -19,7 +23,7 @@ const PAGE_SIZE = 10;
 export default function ReportsPage({ mode = 'all' }) {
   const navigate = useNavigate();
   const isManualReviewMode = mode === 'manual-review';
-  const { managedProvince, managedDistrict } = useAuth();
+  const { managedProvince, managedDistrict, canAccessProvince } = useAuth();
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState(DEFAULT_FILTERS);
   const [adminFilters, setAdminFilters] = useState(() => ({
@@ -145,15 +149,27 @@ export default function ReportsPage({ mode = 'all' }) {
     void reload('refresh');
   };
 
+  const regionScopeLabel = managedProvince
+    ? managedDistrict
+      ? `${managedDistrict}, ${managedProvince}`
+      : managedProvince
+    : 'Toàn quốc (34 Tỉnh/TP)';
+
   return (
     <section style={styles.page}>
       <PageHeader
         title={isManualReviewMode ? 'AI phát hiện hư hỏng' : 'Tất cả phản ánh'}
         subtitle={
           isManualReviewMode
-            ? 'Theo dõi các phản ánh mà AI đã phân tích và phát hiện được hư hỏng (ổ gà, vết nứt...) từ ảnh chụp.'
-            : 'Xem, tìm kiếm và lọc toàn bộ phản ánh hư hỏng mặt đường đã được tiếp nhận.'
+            ? 'Danh sách phản ánh AI đã phát hiện hư hỏng mặt đường.'
+            : 'Danh sách phản ánh hư hỏng mặt đường đã tiếp nhận.'
         }
+        action={(
+          <div style={managedProvince ? styles.scopeBadgeProvince : styles.scopeBadgeNational}>
+            <span>{managedProvince ? '📍' : '🌐'}</span>
+            <span>Vùng quản lý: <strong>{regionScopeLabel}</strong></span>
+          </div>
+        )}
       />
 
       <AdministrativeFilterBar
@@ -189,6 +205,7 @@ export default function ReportsPage({ mode = 'all' }) {
 
           navigate(`/reports/${reportId}`);
         }}
+        canApproveReport={(report) => canAccessProvince(report?.province)}
         manualReviewMode={isManualReviewMode}
       />
     </section>
@@ -200,5 +217,31 @@ const styles = {
     display: 'flex',
     flexDirection: 'column',
     gap: 24,
+  },
+  scopeBadgeProvince: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 8,
+    padding: '8px 14px',
+    borderRadius: 999,
+    background: UI_COLORS.primarySoft,
+    border: `1px solid #BFDBFE`,
+    color: UI_COLORS.primaryDark,
+    fontSize: 13,
+    fontWeight: 700,
+    whiteSpace: 'nowrap',
+  },
+  scopeBadgeNational: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 8,
+    padding: '8px 14px',
+    borderRadius: 999,
+    background: '#ECFDF5',
+    border: '1px solid #A7F3D0',
+    color: '#065F46',
+    fontSize: 13,
+    fontWeight: 700,
+    whiteSpace: 'nowrap',
   },
 };

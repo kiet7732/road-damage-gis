@@ -20,14 +20,14 @@ const navigationTheme = {
   },
 };
 
-export default function App() {
+export default function App({ allowEngineerLogin = false }: { allowEngineerLogin?: boolean } = {}) {
   return (
     <AppErrorBoundary>
       <SafeAreaProvider>
         <ApiErrorNotifier />
         <StatusBar style="dark" backgroundColor={colors.background} />
         <NavigationContainer theme={navigationTheme}>
-          <Navigation />
+          <Navigation allowEngineerLogin={allowEngineerLogin} />
         </NavigationContainer>
       </SafeAreaProvider>
     </AppErrorBoundary>

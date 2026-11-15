@@ -3,6 +3,7 @@ import sqlite3
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from app.provinces_data import build_province_sql_clause
 from app.modules.reports.repository_constants import (
     AUTO_RELEASE_WINDOW,
     CHECKIN_MAX_ACCURACY_METERS,
@@ -30,36 +31,113 @@ from app.modules.reports.schemas import (
 class ReportEngineerMixin:
     """Field engineer assignment, claims, check-in, survey, and timeline operations."""
 
-    def _sql_survey_eligible_clause(self, table_prefix: str = "reports.") -> str:
+    @staticmethod
+    def _sql_non_terminal_report_clause(table_prefix: str = "reports.") -> str:
+        return (
+            f"LOWER(TRIM(COALESCE({table_prefix}status, ''))) "
+            "NOT IN ('rejected', 'repaired', 'resolved', 'done')"
+        )
+
+    def _sql_no_ai_damage_clause(self, table_prefix: str = "reports.") -> str:
         if getattr(self, "settings", None) and self.settings.gis_backend == "postgis":
-            detections_count_expr = f"COALESCE(({table_prefix}detections_json->>'detections_count')::int, 1) > 0"
+            detections_count_expr = f"COALESCE(({table_prefix}detections_json->>'detections_count')::int, 0) = 0"
         else:
-            detections_count_expr = f"COALESCE(CAST(json_extract({table_prefix}detections_json, '$.detections_count') AS INTEGER), 1) > 0"
+            detections_count_expr = (
+                f"COALESCE(CAST(json_extract({table_prefix}detections_json, '$.detections_count') AS INTEGER), 0) = 0"
+            )
 
         return f"""(
-            COALESCE({table_prefix}admin_approved_for_survey, 0) = 1
-            OR (
-                COALESCE({table_prefix}ai_status, '') != 'no_damage_detected'
-                AND {detections_count_expr}
+            LOWER(TRIM(COALESCE({table_prefix}ai_status, ''))) = 'no_damage_detected'
+            OR {detections_count_expr}
+        )"""
+
+    def _sql_survey_eligible_clause(self, table_prefix: str = "reports.") -> str:
+        return f"({self._sql_non_terminal_report_clause(table_prefix)} AND {self._sql_no_ai_damage_clause(table_prefix)})"
+
+    def _sql_engineer_report_access_clause(
+        self,
+        *,
+        engineer_id: str,
+        engineer_province: str | None = None,
+        table_alias: str = "reports",
+        allow_terminal_for_history: bool = False,
+    ) -> tuple[str, list[object]]:
+        prefix = f"{table_alias}." if table_alias else ""
+        clauses: list[str] = []
+        params: list[object] = []
+
+        if engineer_province and engineer_province.strip():
+            prov_clause, prov_params = build_province_sql_clause(
+                engineer_province,
+                table_alias=table_alias,
+            )
+            if prov_clause:
+                clauses.append(prov_clause)
+                params.extend(prov_params)
+
+        non_terminal = self._sql_non_terminal_report_clause(prefix)
+        no_ai_damage = self._sql_no_ai_damage_clause(prefix)
+
+        history_action_clause = f"""(
+            {prefix}claimed_by_engineer_id = ?
+            OR EXISTS (
+                SELECT 1
+                FROM report_engineer_actions rea
+                WHERE rea.report_id = {prefix}id
+                  AND (
+                    (rea.engineer_id = ? AND rea.action_type IN ('claim', 'check_in', 'save_survey_draft', 'submit_survey', 'release_claim'))
+                    OR (rea.action_type = 'admin_revoke' AND CAST(rea.action_payload_json AS TEXT) LIKE ?)
+                  )
             )
         )"""
+        revoked_payload_pattern = f'%"{engineer_id}"%'
+
+        if allow_terminal_for_history:
+            clauses.append(
+                f"""(
+                    {history_action_clause}
+                    OR ({non_terminal} AND ({prefix}assigned_engineer_id = ? OR ({prefix}assigned_engineer_id IS NULL AND {no_ai_damage})))
+                )"""
+            )
+            params.extend([engineer_id, engineer_id, revoked_payload_pattern, engineer_id])
+        else:
+            clauses.append(non_terminal)
+            clauses.append(
+                f"""(
+                    {prefix}assigned_engineer_id = ?
+                    OR ({prefix}assigned_engineer_id IS NULL AND {no_ai_damage})
+                )"""
+            )
+            params.append(engineer_id)
+
+        return " AND ".join(clauses), params
 
     def list_engineer_reports(
         self,
         *,
         scope: str,
         engineer_id: str,
+        engineer_province: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[EngineerReportResponse], int]:
         self.expire_stale_claims(updated_at=datetime.now(timezone.utc).isoformat())
-        where_clauses = [
-            self._sql_survey_eligible_clause("reports.")
-        ]
+        where_clauses: list[str] = []
         params: list[object] = []
         normalized_scope = scope.strip().lower()
 
+        if engineer_province and engineer_province.strip():
+            prov_clause, prov_params = build_province_sql_clause(
+                engineer_province,
+                table_alias="reports",
+            )
+            if prov_clause:
+                where_clauses.append(prov_clause)
+                params.extend(prov_params)
+
         if normalized_scope == "available":
+            where_clauses.append(self._sql_non_terminal_report_clause("reports."))
+            where_clauses.append(self._sql_no_ai_damage_clause("reports."))
             where_clauses.append(
                 """
                 COALESCE(reports.field_status, '') IN ('', 'available', ?) AND
@@ -76,6 +154,7 @@ class ReportEngineerMixin:
             )
             params.extend([FIELD_STATUS_AVAILABLE, CLAIM_STATUS_ACTIVE, engineer_id])
         elif normalized_scope == "assigned":
+            where_clauses.append(self._sql_non_terminal_report_clause("reports."))
             where_clauses.append("reports.assigned_engineer_id = ?")
             params.append(engineer_id)
             where_clauses.append(
@@ -83,6 +162,7 @@ class ReportEngineerMixin:
             )
             params.extend([FIELD_STATUS_AVAILABLE, FIELD_STATUS_IN_PROGRESS, FIELD_STATUS_SURVEY_COMPLETED])
         elif normalized_scope in {"in-progress", "in_progress"}:
+            where_clauses.append(self._sql_non_terminal_report_clause("reports."))
             where_clauses.append("reports.claimed_by_engineer_id = ?")
             params.append(engineer_id)
             where_clauses.append(
@@ -92,13 +172,26 @@ class ReportEngineerMixin:
         elif normalized_scope == "history":
             where_clauses.append(
                 """
-                reports.claimed_by_engineer_id = ? AND (
-                    reports.survey_completed_at IS NOT NULL OR
-                    LOWER(TRIM(COALESCE(reports.claim_status, ''))) IN (?, ?)
+                (
+                    (
+                        reports.claimed_by_engineer_id = ? AND (
+                            reports.survey_completed_at IS NOT NULL OR
+                            LOWER(TRIM(COALESCE(reports.claim_status, ''))) IN (?, ?)
+                        )
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                        FROM report_engineer_actions rea
+                        WHERE rea.report_id = reports.id
+                          AND (
+                            (rea.engineer_id = ? AND rea.action_type IN ('claim', 'check_in', 'save_survey_draft', 'submit_survey', 'release_claim'))
+                            OR (rea.action_type = 'admin_revoke' AND CAST(rea.action_payload_json AS TEXT) LIKE ?)
+                          )
+                    )
                 )
                 """.strip()
             )
-            params.extend([engineer_id, CLAIM_STATUS_REVOKED, CLAIM_STATUS_RELEASED])
+            params.extend([engineer_id, CLAIM_STATUS_REVOKED, CLAIM_STATUS_RELEASED, engineer_id, f'%"{engineer_id}"%'])
         else:
             raise ValueError(f"Unsupported engineer scope: {scope}")
 
@@ -118,16 +211,30 @@ class ReportEngineerMixin:
         ).fetchall()
         return [self._row_to_engineer_report(row, engineer_id=engineer_id, scope=normalized_scope) for row in rows], int(total_row["total"] if total_row else 0)
 
-    def get_engineer_report(self, report_id: str, *, engineer_id: str) -> EngineerReportResponse | None:
-        self.expire_stale_claims(updated_at=datetime.now(timezone.utc).isoformat())
+    def get_engineer_report(
+        self,
+        report_id: str,
+        *,
+        engineer_id: str,
+        engineer_province: str | None = None,
+        expire_claims: bool = True,
+    ) -> EngineerReportResponse | None:
+        if expire_claims:
+            self.expire_stale_claims(updated_at=datetime.now(timezone.utc).isoformat())
+        access_clause, access_params = self._sql_engineer_report_access_clause(
+            engineer_id=engineer_id,
+            engineer_province=engineer_province,
+            table_alias="reports",
+            allow_terminal_for_history=True,
+        )
         row = self.connection.execute(
             f"""
             {self._engineer_report_select_sql()}
             WHERE reports.id = ?
-              AND {self._sql_survey_eligible_clause("reports.")}
+              AND {access_clause}
             LIMIT 1
             """,
-            (report_id,),
+            (report_id, *access_params),
         ).fetchone()
         if row is None:
             return None
@@ -141,19 +248,83 @@ class ReportEngineerMixin:
         actor_id: str,
         updated_at: str,
     ) -> EngineerReportResponse | None:
-        self.connection.execute(
-            """
-            UPDATE reports
-            SET assigned_engineer_id = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (engineer_id, updated_at, report_id),
+        existing = self.connection.execute(
+            "SELECT claimed_by_engineer_id, assigned_engineer_id, status FROM reports WHERE id = ?",
+            (report_id,),
+        ).fetchone()
+        if existing is None:
+            return None
+        existing_status = (existing["status"] or "").strip().lower()
+        if existing_status in {"rejected", "repaired", "resolved", "done"}:
+            return None
+
+        previous_claimer = existing["claimed_by_engineer_id"]
+        previous_assignee = existing["assigned_engineer_id"]
+        had_other_engineer = bool(
+            (previous_claimer and previous_claimer != engineer_id)
+            or (previous_assignee and previous_assignee != engineer_id)
         )
+        reset_flag = 1 if had_other_engineer else 0
+        coord_reset_sql = (
+            "field_checked_in_geom = CASE WHEN ? = 1 THEN NULL ELSE field_checked_in_geom END,"
+            if getattr(self, "settings", None) and self.settings.gis_backend == "postgis"
+            else (
+                "field_checked_in_latitude = CASE WHEN ? = 1 THEN NULL ELSE field_checked_in_latitude END,\n"
+                "                field_checked_in_longitude = CASE WHEN ? = 1 THEN NULL ELSE field_checked_in_longitude END,"
+            )
+        )
+        coord_reset_params: tuple[int, ...] = (reset_flag,) if getattr(self, "settings", None) and self.settings.gis_backend == "postgis" else (reset_flag, reset_flag)
+
+        cursor = self.connection.execute(
+            f"""
+            UPDATE reports
+            SET assigned_engineer_id = ?,
+                admin_approved_for_survey = 1,
+                claim_source = 'admin_assignment',
+                claimed_by_engineer_id = CASE WHEN ? = 1 THEN NULL ELSE claimed_by_engineer_id END,
+                claimed_at = CASE WHEN ? = 1 THEN NULL ELSE claimed_at END,
+                claim_expires_at = CASE WHEN ? = 1 THEN NULL ELSE claim_expires_at END,
+                claim_status = CASE WHEN ? = 1 THEN NULL ELSE claim_status END,
+                field_status = CASE WHEN ? = 1 THEN ? ELSE field_status END,
+                {coord_reset_sql}
+                field_checked_in_accuracy = CASE WHEN ? = 1 THEN NULL ELSE field_checked_in_accuracy END,
+                field_checked_in_distance_meters = CASE WHEN ? = 1 THEN NULL ELSE field_checked_in_distance_meters END,
+                field_checked_in_at = CASE WHEN ? = 1 THEN NULL ELSE field_checked_in_at END,
+                survey_started_at = CASE WHEN ? = 1 THEN NULL ELSE survey_started_at END,
+                survey_completed_at = CASE WHEN ? = 1 THEN NULL ELSE survey_completed_at END,
+                updated_at = ?
+            WHERE id = ?
+              AND {self._sql_non_terminal_report_clause("")}
+            """,
+            (
+                engineer_id,
+                reset_flag,
+                reset_flag,
+                reset_flag,
+                reset_flag,
+                reset_flag,
+                FIELD_STATUS_AVAILABLE,
+                *coord_reset_params,
+                reset_flag,
+                reset_flag,
+                reset_flag,
+                reset_flag,
+                reset_flag,
+                updated_at,
+                report_id,
+            ),
+        )
+        if cursor.rowcount <= 0:
+            return None
         self._insert_engineer_action(
             report_id=report_id,
             engineer_id=actor_id,
             action_type="admin_assign",
-            payload={"assigned_engineer_id": engineer_id},
+            payload={
+                "assigned_engineer_id": engineer_id,
+                "cleared_previous_claimer_id": previous_claimer if had_other_engineer else None,
+                "previous_assigned_engineer_id": previous_assignee if had_other_engineer else None,
+            },
             created_at=updated_at,
         )
         self.connection.commit()
@@ -161,11 +332,19 @@ class ReportEngineerMixin:
 
     def revoke_engineer(self, report_id: str, *, actor_id: str, updated_at: str) -> None:
         report = self.connection.execute(
-            "SELECT claimed_by_engineer_id FROM reports WHERE id = ?",
+            "SELECT claimed_by_engineer_id, assigned_engineer_id FROM reports WHERE id = ?",
             (report_id,),
         ).fetchone()
+        coord_reset_sql = (
+            "field_checked_in_geom = NULL,"
+            if getattr(self, "settings", None) and self.settings.gis_backend == "postgis"
+            else (
+                "field_checked_in_latitude = NULL,\n"
+                "                field_checked_in_longitude = NULL,"
+            )
+        )
         self.connection.execute(
-            """
+            f"""
             UPDATE reports
             SET assigned_engineer_id = NULL,
                 claimed_by_engineer_id = NULL,
@@ -173,6 +352,12 @@ class ReportEngineerMixin:
                 claim_expires_at = NULL,
                 claim_status = ?,
                 field_status = ?,
+                {coord_reset_sql}
+                field_checked_in_accuracy = NULL,
+                field_checked_in_distance_meters = NULL,
+                field_checked_in_at = NULL,
+                survey_started_at = NULL,
+                survey_completed_at = NULL,
                 updated_at = ?
             WHERE id = ?
             """,
@@ -182,7 +367,10 @@ class ReportEngineerMixin:
             report_id=report_id,
             engineer_id=actor_id,
             action_type="admin_revoke",
-            payload={"previous_engineer_id": report["claimed_by_engineer_id"] if report else None},
+            payload={
+                "previous_engineer_id": report["claimed_by_engineer_id"] if report else None,
+                "previous_assigned_engineer_id": report["assigned_engineer_id"] if report else None,
+            },
             created_at=updated_at,
         )
         self.connection.commit()
@@ -192,10 +380,36 @@ class ReportEngineerMixin:
         report_id: str,
         *,
         engineer_id: str,
+        engineer_province: str | None = None,
         updated_at: str,
     ) -> EngineerReportResponse | None:
         self.expire_stale_claims(updated_at=updated_at)
         claim_expires_at = (datetime.fromisoformat(updated_at.replace("Z", "+00:00")) + AUTO_RELEASE_WINDOW).isoformat()
+        access_clause, access_params = self._sql_engineer_report_access_clause(
+            engineer_id=engineer_id,
+            engineer_province=engineer_province,
+            table_alias="",
+            allow_terminal_for_history=False,
+        )
+        is_postgis = getattr(self, "settings", None) and self.settings.gis_backend == "postgis"
+        # Clear any leftover check-in / survey state from a revoked or previous claim so the new claim starts cleanly.
+        stale_reset_condition = "claimed_by_engineer_id IS NULL OR claimed_by_engineer_id != ? OR LOWER(TRIM(COALESCE(claim_status, ''))) IN (?, ?, ?)"
+        stale_coord_sql = (
+            f"field_checked_in_geom = CASE WHEN ({stale_reset_condition}) THEN NULL ELSE field_checked_in_geom END,"
+            if is_postgis
+            else (
+                f"field_checked_in_latitude = CASE WHEN ({stale_reset_condition}) THEN NULL ELSE field_checked_in_latitude END,\n"
+                f"                field_checked_in_longitude = CASE WHEN ({stale_reset_condition}) THEN NULL ELSE field_checked_in_longitude END,"
+            )
+        )
+        stale_reset_params_single = (
+            engineer_id,
+            CLAIM_STATUS_REVOKED,
+            CLAIM_STATUS_RELEASED,
+            CLAIM_STATUS_EXPIRED,
+        )
+        coord_params = stale_reset_params_single if is_postgis else (*stale_reset_params_single, *stale_reset_params_single)
+
         cursor = self.connection.execute(
             f"""
             UPDATE reports
@@ -203,8 +417,17 @@ class ReportEngineerMixin:
                 claimed_at = ?,
                 claim_expires_at = ?,
                 claim_status = ?,
-                claim_source = 'self_claim',
+                claim_source = CASE
+                    WHEN assigned_engineer_id = ? THEN 'admin_assignment'
+                    ELSE 'self_claim'
+                END,
                 field_status = ?,
+                {stale_coord_sql}
+                field_checked_in_accuracy = CASE WHEN ({stale_reset_condition}) THEN NULL ELSE field_checked_in_accuracy END,
+                field_checked_in_distance_meters = CASE WHEN ({stale_reset_condition}) THEN NULL ELSE field_checked_in_distance_meters END,
+                field_checked_in_at = CASE WHEN ({stale_reset_condition}) THEN NULL ELSE field_checked_in_at END,
+                survey_started_at = CASE WHEN ({stale_reset_condition}) THEN NULL ELSE survey_started_at END,
+                survey_completed_at = CASE WHEN ({stale_reset_condition}) THEN NULL ELSE survey_completed_at END,
                 updated_at = ?
             WHERE id = ?
               AND (
@@ -212,23 +435,26 @@ class ReportEngineerMixin:
                   claimed_by_engineer_id = ? OR
                   LOWER(TRIM(COALESCE(claim_status, ''))) != ?
               )
-              AND (
-                  assigned_engineer_id IS NULL OR
-                  assigned_engineer_id = ?
-              )
-              AND {self._sql_survey_eligible_clause("")}
+              AND {access_clause}
             """,
             (
                 engineer_id,
                 updated_at,
                 claim_expires_at,
                 CLAIM_STATUS_ACTIVE,
+                engineer_id,
                 FIELD_STATUS_CLAIMED,
+                *coord_params,
+                *stale_reset_params_single,
+                *stale_reset_params_single,
+                *stale_reset_params_single,
+                *stale_reset_params_single,
+                *stale_reset_params_single,
                 updated_at,
                 report_id,
                 engineer_id,
                 CLAIM_STATUS_ACTIVE,
-                engineer_id,
+                *access_params,
             ),
         )
         if cursor.rowcount <= 0:
@@ -241,17 +467,32 @@ class ReportEngineerMixin:
             created_at=updated_at,
         )
         self.connection.commit()
-        return self.get_engineer_report(report_id, engineer_id=engineer_id)
+        return self.get_engineer_report(
+            report_id,
+            engineer_id=engineer_id,
+            engineer_province=engineer_province,
+        )
 
     def release_engineer_claim(
         self,
         report_id: str,
         *,
         engineer_id: str,
+        engineer_province: str | None = None,
         updated_at: str,
     ) -> EngineerReportResponse | None:
+        prov_where = ""
+        prov_params: list[object] = []
+        if engineer_province and engineer_province.strip():
+            prov_clause, prov_params = build_province_sql_clause(
+                engineer_province,
+                table_alias="",
+            )
+            if prov_clause:
+                prov_where = f" AND {prov_clause}"
+
         cursor = self.connection.execute(
-            """
+            f"""
             UPDATE reports
             SET claimed_by_engineer_id = NULL,
                 claimed_at = NULL,
@@ -264,8 +505,10 @@ class ReportEngineerMixin:
               AND field_checked_in_at IS NULL
               AND survey_started_at IS NULL
               AND survey_completed_at IS NULL
+              AND {self._sql_non_terminal_report_clause("")}
+              {prov_where}
             """,
-            (CLAIM_STATUS_RELEASED, FIELD_STATUS_AVAILABLE, updated_at, report_id, engineer_id),
+            (CLAIM_STATUS_RELEASED, FIELD_STATUS_AVAILABLE, updated_at, report_id, engineer_id, *prov_params),
         )
         if cursor.rowcount <= 0:
             return None
@@ -277,7 +520,11 @@ class ReportEngineerMixin:
             created_at=updated_at,
         )
         self.connection.commit()
-        return self.get_engineer_report(report_id, engineer_id=engineer_id)
+        return self.get_engineer_report(
+            report_id,
+            engineer_id=engineer_id,
+            engineer_province=engineer_province,
+        )
 
     def log_rejected_check_in(
         self,
@@ -305,6 +552,7 @@ class ReportEngineerMixin:
         report_id: str,
         *,
         engineer_id: str,
+        engineer_province: str | None = None,
         latitude: float,
         longitude: float,
         gps_accuracy: float,
@@ -313,16 +561,23 @@ class ReportEngineerMixin:
         client_distance_meters: float | None = None,
         updated_at: str,
     ) -> EngineerReportResponse | None:
+        access_clause, access_params = self._sql_engineer_report_access_clause(
+            engineer_id=engineer_id,
+            engineer_province=engineer_province,
+            table_alias="",
+            allow_terminal_for_history=False,
+        )
         report = self.connection.execute(
-            """
+            f"""
             SELECT latitude,
                    longitude,
                    claimed_by_engineer_id,
                    assigned_engineer_id
             FROM reports
             WHERE id = ?
+              AND {access_clause}
             """,
-            (report_id,),
+            (report_id, *access_params),
         ).fetchone()
         if report is None:
             return None
@@ -337,9 +592,11 @@ class ReportEngineerMixin:
         if distance is None:
             distance = self._distance_meters(latitude, longitude, float(report["latitude"]), float(report["longitude"]))
 
+        fallback_claim_source = "admin_assignment" if assigned_engineer_id == engineer_id else "self_claim"
+
         if self.settings.gis_backend == "postgis":
             cursor = self.connection.execute(
-                """
+                f"""
                 UPDATE reports
                 SET claimed_by_engineer_id = COALESCE(claimed_by_engineer_id, ?),
                     claimed_at = COALESCE(claimed_at, ?),
@@ -353,6 +610,7 @@ class ReportEngineerMixin:
                     survey_started_at = COALESCE(survey_started_at, ?),
                     updated_at = ?
                 WHERE id = ?
+                  AND {access_clause}
                   AND (
                         claimed_by_engineer_id = ? OR
                         (claimed_by_engineer_id IS NULL AND (assigned_engineer_id IS NULL OR assigned_engineer_id = ?))
@@ -362,7 +620,7 @@ class ReportEngineerMixin:
                     engineer_id,
                     updated_at,
                     CLAIM_STATUS_ACTIVE,
-                    "admin_assignment",
+                    fallback_claim_source,
                     longitude,
                     latitude,
                     gps_accuracy,
@@ -372,13 +630,14 @@ class ReportEngineerMixin:
                     updated_at,
                     updated_at,
                     report_id,
+                    *access_params,
                     engineer_id,
                     engineer_id,
                 ),
             )
         else:
             cursor = self.connection.execute(
-                """
+                f"""
                 UPDATE reports
                 SET claimed_by_engineer_id = COALESCE(claimed_by_engineer_id, ?),
                     claimed_at = COALESCE(claimed_at, ?),
@@ -393,6 +652,7 @@ class ReportEngineerMixin:
                     survey_started_at = COALESCE(survey_started_at, ?),
                     updated_at = ?
                 WHERE id = ?
+                  AND {access_clause}
                   AND (
                         claimed_by_engineer_id = ? OR
                         (claimed_by_engineer_id IS NULL AND (assigned_engineer_id IS NULL OR assigned_engineer_id = ?))
@@ -402,7 +662,7 @@ class ReportEngineerMixin:
                     engineer_id,
                     updated_at,
                     CLAIM_STATUS_ACTIVE,
-                    "admin_assignment",
+                    fallback_claim_source,
                     latitude,
                     longitude,
                     gps_accuracy,
@@ -412,6 +672,7 @@ class ReportEngineerMixin:
                     updated_at,
                     updated_at,
                     report_id,
+                    *access_params,
                     engineer_id,
                     engineer_id,
                 ),
@@ -436,13 +697,18 @@ class ReportEngineerMixin:
             created_at=updated_at,
         )
         self.connection.commit()
-        return self.get_engineer_report(report_id, engineer_id=engineer_id)
+        return self.get_engineer_report(
+            report_id,
+            engineer_id=engineer_id,
+            engineer_province=engineer_province,
+        )
 
     def update_engineer_survey(
         self,
         report_id: str,
         *,
         engineer_id: str,
+        engineer_province: str | None = None,
         verified_damage_type: str | None,
         severity: str | None,
         priority: str | None,
@@ -451,8 +717,18 @@ class ReportEngineerMixin:
         updated_at: str,
     ) -> EngineerReportResponse | None:
         next_status = FIELD_STATUS_SURVEY_COMPLETED if submit else FIELD_STATUS_IN_PROGRESS
+        prov_where = ""
+        prov_params: list[object] = []
+        if engineer_province and engineer_province.strip():
+            prov_clause, prov_params = build_province_sql_clause(
+                engineer_province,
+                table_alias="",
+            )
+            if prov_clause:
+                prov_where = f" AND {prov_clause}"
+
         cursor = self.connection.execute(
-            """
+            f"""
             UPDATE reports
             SET field_verified_damage_type = COALESCE(?, field_verified_damage_type),
                 field_severity = COALESCE(?, field_severity),
@@ -464,6 +740,8 @@ class ReportEngineerMixin:
                 updated_at = ?
             WHERE id = ?
               AND claimed_by_engineer_id = ?
+              AND {self._sql_non_terminal_report_clause("")}
+              {prov_where}
             """,
             (
                 verified_damage_type,
@@ -477,6 +755,7 @@ class ReportEngineerMixin:
                 updated_at,
                 report_id,
                 engineer_id,
+                *prov_params,
             ),
         )
         if cursor.rowcount <= 0:
@@ -494,7 +773,11 @@ class ReportEngineerMixin:
             created_at=updated_at,
         )
         self.connection.commit()
-        return self.get_engineer_report(report_id, engineer_id=engineer_id)
+        return self.get_engineer_report(
+            report_id,
+            engineer_id=engineer_id,
+            engineer_province=engineer_province,
+        )
 
     def add_engineer_attachment(
         self,
@@ -602,18 +885,25 @@ class ReportEngineerMixin:
         row_keys = row.keys() if hasattr(row, "keys") else ()
         attachments = self._list_engineer_attachments(row["id"])
         field_status = (row["field_status"] or FIELD_STATUS_AVAILABLE).strip().lower()
+        normalized_status = row["normalized_status"] or self._normalize_status(row["status"])
+        is_terminal = normalized_status in {"repaired", "rejected"}
         claimed_by_me = row["claimed_by_engineer_id"] == engineer_id
         assigned_to_me = row["assigned_engineer_id"] == engineer_id
-        can_claim = (field_status == FIELD_STATUS_AVAILABLE and (row["claimed_by_engineer_id"] is None or claimed_by_me) and (row["assigned_engineer_id"] is None or assigned_to_me))
-        can_release_claim = claimed_by_me and row["field_checked_in_at"] is None and row["survey_started_at"] is None and row["survey_completed_at"] is None
-        can_check_in = claimed_by_me and row["field_checked_in_at"] is None
-        can_submit_survey = claimed_by_me and row["field_checked_in_at"] is not None
+        can_claim = (
+            not is_terminal
+            and field_status == FIELD_STATUS_AVAILABLE
+            and (row["claimed_by_engineer_id"] is None or claimed_by_me)
+            and (row["assigned_engineer_id"] is None or assigned_to_me)
+        )
+        can_release_claim = not is_terminal and claimed_by_me and row["field_checked_in_at"] is None and row["survey_started_at"] is None and row["survey_completed_at"] is None
+        can_check_in = not is_terminal and claimed_by_me and row["field_checked_in_at"] is None
+        can_submit_survey = not is_terminal and claimed_by_me and row["field_checked_in_at"] is not None
         history_bucket = None
         history_at = None
         if row["survey_completed_at"]:
             history_bucket = "submitted"
             history_at = row["survey_completed_at"]
-        elif (row["claim_status"] or "").strip().lower() in {CLAIM_STATUS_REVOKED, CLAIM_STATUS_RELEASED, CLAIM_STATUS_EXPIRED}:
+        elif (row["claim_status"] or "").strip().lower() in {CLAIM_STATUS_REVOKED, CLAIM_STATUS_RELEASED, CLAIM_STATUS_EXPIRED} or (scope or "").strip().lower() == "history":
             history_bucket = "revoked"
             history_at = row["updated_at"]
 

@@ -10,6 +10,8 @@ from app.modules.auth.schemas import AuthUser
 from app.modules.auth.security import ACCESS_TOKEN_TYPE, TokenValidationError, decode_token
 from app.provinces_data import (
     PROVINCE_DISTRICT_HIERARCHY,
+    infer_province_from_address,
+    infer_province_from_coordinates,
     normalize_province_name,
 )
 
@@ -274,6 +276,9 @@ def verify_report_spatial_access(
     report_district: str | None,
     *,
     report_province: str | None = None,
+    report_latitude: float | None = None,
+    report_longitude: float | None = None,
+    report_formatted_address: str | None = None,
     action_description: str = "truy cập",
 ) -> None:
     """
@@ -290,8 +295,11 @@ def verify_report_spatial_access(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Tài khoản Quản trị viên cấp tỉnh chưa được gán vùng quản lý.",
             )
-        effective_report_province = normalize_province_name(report_province) or _infer_province_from_district(
-            report_district
+        effective_report_province = (
+            normalize_province_name(report_province)
+            or _infer_province_from_district(report_district)
+            or infer_province_from_address(report_formatted_address)
+            or infer_province_from_coordinates(report_latitude, report_longitude)
         )
         if not effective_report_province or effective_report_province.lower() != user_province.lower():
             raise HTTPException(

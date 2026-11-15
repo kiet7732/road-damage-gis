@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import AppIcon from '../../../components/AppIcon';
 import StatusBadge from '../../../components/StatusBadge';
-import { colors, damageTypeTheme, iconSize, radius, spacing } from '../../../constants/theme';
+import { colors, damageTypeTheme, iconSize, radius, spacing, UNKNOWN_DAMAGE_THEME } from '../../../constants/theme';
 import { getDamageTypeDisplayLabel } from '../../../services/reportService';
 import type { Report } from '../../../types/roadDamage';
 
@@ -11,7 +11,7 @@ type RecentReportCardProps = {
 };
 
 export default function RecentReportCard({ report, onPress }: RecentReportCardProps) {
-  const damageTheme = damageTypeTheme[report?.type ?? 'D40'] ?? damageTypeTheme.D40;
+  const damageTheme = (report?.type ? damageTypeTheme[report.type] : null) ?? UNKNOWN_DAMAGE_THEME;
 
   return (
     <Pressable
@@ -27,7 +27,7 @@ export default function RecentReportCard({ report, onPress }: RecentReportCardPr
           <View style={styles.crack} />
           <View style={[styles.damagePill, { backgroundColor: damageTheme.color }]}>
             <Text selectable numberOfLines={1} style={styles.damagePillText}>
-              {getDamageTypeDisplayLabel(report?.type) ?? report?.type ?? 'N/A'}
+              {getDamageTypeDisplayLabel(report?.type) ?? report?.type ?? UNKNOWN_DAMAGE_THEME.label}
             </Text>
           </View>
         </View>

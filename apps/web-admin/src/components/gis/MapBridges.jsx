@@ -124,6 +124,47 @@ export function MapViewportBridge({ center, zoom, onViewportChange, onZoomChange
   return null;
 }
 
+export function MapResizeBridge({ triggerKey }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!map) {
+      return undefined;
+    }
+
+    const container = map.getContainer();
+    const invalidate = () => {
+      try {
+        map.invalidateSize({ pan: false, animate: false });
+      } catch {
+        // Ignore if map instance is unmounting
+      }
+    };
+
+    let rafId = window.requestAnimationFrame(invalidate);
+    const timerId = window.setTimeout(invalidate, 240);
+
+    let observer = null;
+    if (typeof ResizeObserver !== 'undefined' && container) {
+      observer = new ResizeObserver(() => {
+        window.cancelAnimationFrame(rafId);
+        rafId = window.requestAnimationFrame(invalidate);
+      });
+      observer.observe(container);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+      if (observer) {
+        observer.disconnect();
+      }
+    };
+  }, [map, triggerKey]);
+
+  return null;
+}
+
 export function MapFocusBridge({ focusTarget, fitBoundsTarget }) {
   const map = useMap();
   const lastFocusedRef = useRef('');
@@ -140,13 +181,15 @@ export function MapFocusBridge({ focusTarget, fitBoundsTarget }) {
       return;
     }
 
+    map.invalidateSize({ pan: false, animate: false });
     map.fitBounds(
       [
         [fitBoundsTarget.bounds.southWest.lat, fitBoundsTarget.bounds.southWest.lng],
         [fitBoundsTarget.bounds.northEast.lat, fitBoundsTarget.bounds.northEast.lng],
       ],
       {
-        padding: [44, 44],
+        paddingTopLeft: [24, 58],
+        paddingBottomRight: [24, 58],
         animate: true,
         duration: 0.45,
       },
@@ -159,6 +202,7 @@ export function MapFocusBridge({ focusTarget, fitBoundsTarget }) {
       return;
     }
 
+    map.invalidateSize({ pan: false, animate: false });
     map.setView([focusTarget.latitude, focusTarget.longitude], focusTarget.zoom ?? Math.max(map.getZoom(), 16), {
       animate: true,
     });

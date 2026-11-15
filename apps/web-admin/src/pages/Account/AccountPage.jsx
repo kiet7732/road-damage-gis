@@ -323,11 +323,12 @@ const styles = {
     flexDirection: 'column',
     gap: 20,
     width: '100%',
+    minWidth: 0,
     boxSizing: 'border-box',
   },
   gridContainer: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))',
     gap: 20,
     alignItems: 'start',
   },
@@ -434,11 +435,14 @@ const styles = {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: '4px 12px',
     fontSize: 13,
   },
   metaLabel: {
     color: UI_COLORS.textMuted,
     fontWeight: 500,
+    whiteSpace: 'nowrap',
   },
   metaValue: {
     color: UI_COLORS.text,

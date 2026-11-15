@@ -8,11 +8,14 @@ import AppIcon from '../../components/AppIcon';
 import BlockingOverlay from '../../components/BlockingOverlay';
 import { colors, iconSize, radius, spacing, touchTarget } from '../../constants/theme';
 import {
+  checkRestrictedZone,
   DEFAULT_NEARBY_REPORT_RADIUS_METERS,
   fetchNearbyUnrepairedReports,
   getSubmitReportErrorMessage,
+  isRestrictedAreaSubmitError,
   MAX_GPS_ACCURACY_METERS,
   previewRoadDamageDetection,
+  type RestrictedZoneCheckResult,
   sanitizeReportNote,
   submitRoadDamageReport,
 } from '../../services/reportService';
@@ -38,7 +41,9 @@ export default function ConfirmReportScreen({ navigation, route }: ConfirmReport
   const [nearbyReports, setNearbyReports] = useState<Report[]>([]);
   const [isCheckingNearbyReports, setIsCheckingNearbyReports] = useState(false);
   const [nearbyReportsError, setNearbyReportsError] = useState('');
+  const [restrictedCheck, setRestrictedCheck] = useState<RestrictedZoneCheckResult | null>(null);
   const [footerHeight, setFooterHeight] = useState(0);
+  const hasShownRestrictedAlertRef = useRef(false);
   const submitLockRef = useRef(false);
   const hasSubmittedRef = useRef(false);
   const hasDeletedTempPhotoRef = useRef(false);
@@ -64,10 +69,52 @@ export default function ConfirmReportScreen({ navigation, route }: ConfirmReport
       return `Vị trí hiện tại chưa đủ chính xác. Sai số cần nhỏ hơn hoặc bằng ±${MAX_GPS_ACCURACY_METERS}m.`;
     }
 
+    if (restrictedCheck?.is_restricted) {
+      return (
+        restrictedCheck.message ||
+        'Không thể gửi báo cáo vì ảnh/vị trí phản ánh nằm trong vùng hạn chế.'
+      );
+    }
+
     return '';
-  }, [gps, photoUri]);
+  }, [gps, photoUri, restrictedCheck]);
 
   const canSubmit = !validationMessage && !isSubmitting;
+
+  useEffect(() => {
+    if (!isValidGps(gps) || !gps) {
+      setRestrictedCheck(null);
+      return;
+    }
+
+    let isMounted = true;
+    checkRestrictedZone({
+      latitude: gps.latitude,
+      longitude: gps.longitude,
+      notifyIfRestricted: true,
+    })
+      .then((result) => {
+        if (!isMounted) {
+          return;
+        }
+        setRestrictedCheck(result);
+        if (result.is_restricted && !hasShownRestrictedAlertRef.current) {
+          hasShownRestrictedAlertRef.current = true;
+          Alert.alert(
+            'Không thể gửi báo cáo',
+            result.message ||
+              'Ảnh hoặc vị trí hiện tại đang nằm trong vùng hạn chế nên không thể gửi báo cáo.',
+          );
+        }
+      })
+      .catch(() => {
+        // Offline / precheck failure falls back to backend POST /reports validation.
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [gps?.latitude, gps?.longitude]);
 
   useEffect(() => {
     function deleteTempPhotoIfNeeded() {
@@ -346,7 +393,17 @@ export default function ConfirmReportScreen({ navigation, route }: ConfirmReport
         },
       ]);
     } catch (error) {
-      Alert.alert('Không gửi được phản ánh', getSubmitReportErrorMessage(error));
+      const msg = getSubmitReportErrorMessage(error);
+      if (isRestrictedAreaSubmitError(error)) {
+        setRestrictedCheck({
+          is_restricted: true,
+          radius_meters: 50,
+          message: msg,
+        });
+        Alert.alert('Không thể gửi báo cáo', msg);
+      } else {
+        Alert.alert('Không gửi được phản ánh', msg);
+      }
     } finally {
       submitLockRef.current = false;
       setIsSubmitting(false);

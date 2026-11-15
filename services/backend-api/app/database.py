@@ -245,6 +245,7 @@ def init_database() -> None:
                     end_latitude REAL NOT NULL,
                     end_longitude REAL NOT NULL,
                     geom geometry(LineString, 4326) NOT NULL,
+                    route_distance_meters REAL,
                     restriction_type VARCHAR(64) NOT NULL DEFAULT 'under_maintenance',
                     severity VARCHAR(32) NOT NULL DEFAULT 'warning',
                     reason TEXT NOT NULL,
@@ -255,9 +256,23 @@ def init_database() -> None:
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 );
+                ALTER TABLE road_restrictions ADD COLUMN IF NOT EXISTS route_distance_meters REAL;
                 CREATE INDEX IF NOT EXISTS idx_road_restrictions_geom_gist ON road_restrictions USING GIST(geom);
                 CREATE INDEX IF NOT EXISTS idx_road_restrictions_province ON road_restrictions(province);
                 CREATE INDEX IF NOT EXISTS idx_road_restrictions_active ON road_restrictions(is_active);
+                CREATE TABLE IF NOT EXISTS user_notifications (
+                    id SERIAL PRIMARY KEY,
+                    user_id VARCHAR(64) NOT NULL,
+                    notification_type VARCHAR(64) NOT NULL,
+                    title TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    metadata_json TEXT,
+                    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+                    created_at TEXT NOT NULL,
+                    read_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_user_notifications_user_created
+                ON user_notifications(user_id, created_at DESC);
                 """
             )
             connection.commit()
@@ -579,6 +594,8 @@ def init_database() -> None:
                 start_longitude REAL NOT NULL,
                 end_latitude REAL NOT NULL,
                 end_longitude REAL NOT NULL,
+                route_coordinates_json TEXT,
+                route_distance_meters REAL,
                 restriction_type TEXT NOT NULL DEFAULT 'under_maintenance',
                 severity TEXT NOT NULL DEFAULT 'warning',
                 reason TEXT NOT NULL,
@@ -591,6 +608,14 @@ def init_database() -> None:
             )
             """
         )
+        restriction_cols = {
+            str(row["name"])
+            for row in connection.execute("PRAGMA table_info(road_restrictions)").fetchall()
+        }
+        if "route_coordinates_json" not in restriction_cols:
+            connection.execute("ALTER TABLE road_restrictions ADD COLUMN route_coordinates_json TEXT")
+        if "route_distance_meters" not in restriction_cols:
+            connection.execute("ALTER TABLE road_restrictions ADD COLUMN route_distance_meters REAL")
         connection.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_road_restrictions_province
@@ -601,6 +626,27 @@ def init_database() -> None:
             """
             CREATE INDEX IF NOT EXISTS idx_road_restrictions_active
             ON road_restrictions(is_active)
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                notification_type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                metadata_json TEXT,
+                is_read INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                read_at TEXT
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_user_notifications_user_created
+            ON user_notifications(user_id, created_at DESC)
             """
         )
         connection.commit()

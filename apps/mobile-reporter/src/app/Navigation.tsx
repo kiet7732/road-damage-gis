@@ -1,6 +1,6 @@
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppButton from '../components/AppButton';
@@ -25,6 +25,7 @@ import {
   fetchCurrentMobileUser,
   getCachedAuthUser,
   logout,
+  subscribeAuthState,
 } from '../services/authService';
 import { preloadUserLocation } from '../services/locationService';
 import type { AuthStackParamList, BottomTabParamList, RootStackParamList } from '../types/navigation';
@@ -33,18 +34,26 @@ const AuthStack = createNativeStackNavigator<AuthStackParamList>();
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 const BottomTab = createBottomTabNavigator<BottomTabParamList>();
 
-export default function Navigation() {
+export default function Navigation({ allowEngineerLogin = false }: { allowEngineerLogin?: boolean }) {
   const initialUser = getCachedAuthUser();
   const [isAuthenticated, setIsAuthenticated] = useState(Boolean(initialUser));
   const [isAuthReady, setIsAuthReady] = useState(Boolean(initialUser));
   const [authBootstrapError, setAuthBootstrapError] = useState('');
   const [authBootstrapAttempt, setAuthBootstrapAttempt] = useState(0);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
-    let isMounted = true;
+    isMountedRef.current = true;
+    const unsubscribeAuth = subscribeAuthState((user) => {
+      if (!user && isMountedRef.current) {
+        setIsAuthenticated(false);
+        setAuthBootstrapError('');
+        setIsAuthReady(true);
+      }
+    });
 
     const runSessionBootstrap = async () => {
-      if (!isMounted) {
+      if (!isMountedRef.current) {
         return;
       }
 
@@ -54,9 +63,11 @@ export default function Navigation() {
       setAuthBootstrapError('');
 
       try {
-        const result = await bootstrapMobileSession();
+        const result = await bootstrapMobileSession(
+          allowEngineerLogin ? {} : { expectedAppRole: 'reporter' },
+        );
 
-        if (!isMounted) {
+        if (!isMountedRef.current) {
           return;
         }
 
@@ -76,7 +87,7 @@ export default function Navigation() {
         setIsAuthenticated(false);
         setAuthBootstrapError('');
       } catch {
-        if (!isMounted) {
+        if (!isMountedRef.current) {
           return;
         }
 
@@ -85,7 +96,7 @@ export default function Navigation() {
           'Không thể khởi tạo phiên đăng nhập. Vui lòng thử lại.',
         );
       } finally {
-        if (!isMounted) {
+        if (!isMountedRef.current) {
           return;
         }
 
@@ -94,7 +105,7 @@ export default function Navigation() {
     };
 
     configureMobileApiClient(() => {
-      if (!isMounted) {
+      if (!isMountedRef.current) {
         return;
       }
 
@@ -106,7 +117,8 @@ export default function Navigation() {
     void runSessionBootstrap();
 
     return () => {
-      isMounted = false;
+      isMountedRef.current = false;
+      unsubscribeAuth();
     };
   }, [authBootstrapAttempt]);
 
@@ -128,9 +140,16 @@ export default function Navigation() {
   }
 
   return isAuthenticated ? (
-    <RootStackNavigator onLogout={() => setIsAuthenticated(false)} />
+    <RootStackNavigator
+      onLogout={() => {
+        if (isMountedRef.current) {
+          setIsAuthenticated(false);
+        }
+      }}
+    />
   ) : (
     <AuthStackNavigator
+      allowEngineerLogin={allowEngineerLogin}
       onLogin={() => {
         setIsAuthenticated(true);
         void preloadUserLocation({ requestPermission: true });
@@ -191,9 +210,11 @@ function AuthBootstrapErrorScreen({
 }
 
 function AuthStackNavigator({
+  allowEngineerLogin = false,
   onLogin,
   onRegisterSuccess,
 }: {
+  allowEngineerLogin?: boolean;
   onLogin: () => void;
   onRegisterSuccess: () => void;
 }) {
@@ -209,7 +230,13 @@ function AuthStackNavigator({
       }}
     >
       <AuthStack.Screen name="Login">
-        {(props) => <LoginScreen {...props} onLogin={onLogin} />}
+        {(props) => (
+          <LoginScreen
+            {...props}
+            allowEngineerLogin={allowEngineerLogin}
+            onLogin={onLogin}
+          />
+        )}
       </AuthStack.Screen>
       <AuthStack.Screen name="Register">
         {(props) => <RegisterScreen {...props} onRegisterSuccess={onRegisterSuccess} />}

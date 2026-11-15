@@ -1,14 +1,41 @@
 import {
   ApiClientError,
   api,
+  setAuthLogoutInProgress,
 } from '../../api-client/src';
 import {
   MOBILE_APP_AUTH_CONTEXT_HEADER,
   MOBILE_APP_AUTH_CONTEXT_VALUE,
   defaultRefreshTokenHandler,
   mobileSecureTokenStorage,
+  setSessionResetHandler,
 } from './configureApiClient';
-import { isAdminRole } from './roleRouting';
+import { isAdminRole, isEngineerRole } from './roleRouting';
+
+export type ExpectedMobileAppRole = 'reporter' | 'engineer';
+
+export type MobileAuthOptions = {
+  expectedAppRole?: ExpectedMobileAppRole;
+};
+
+export const getDisallowedMobileRoleMessage = (
+  role?: string | null,
+  expectedAppRole?: ExpectedMobileAppRole,
+): string | null => {
+  if (isAdminRole(role)) {
+    return 'Tài khoản Quản trị viên chỉ được phép đăng nhập trên Cổng Web Quản lý (Web Admin). Vui lòng sử dụng trình duyệt để truy cập Web Admin.';
+  }
+
+  if (expectedAppRole === 'reporter' && isEngineerRole(role)) {
+    return 'Tài khoản Kỹ sư hiện trường không được phép đăng nhập ứng dụng Người phản ánh. Vui lòng sử dụng ứng dụng Kỹ sư hiện trường.';
+  }
+
+  if (expectedAppRole === 'engineer' && !isEngineerRole(role)) {
+    return 'Tài khoản này không có quyền Kỹ sư hiện trường. Vui lòng đăng nhập bằng tài khoản Kỹ sư hoặc dùng ứng dụng Người phản ánh.';
+  }
+
+  return null;
+};
 
 export type LoginPayload = {
   email: string;
@@ -29,6 +56,12 @@ export type AuthUser = {
   email?: string;
   phone?: string;
   role?: string;
+  managedProvince?: string | null;
+  managed_province?: string | null;
+  managedDistrict?: string | null;
+  managed_district?: string | null;
+  managedWard?: string | null;
+  managed_ward?: string | null;
 };
 
 export type LoginResponse = {
@@ -53,8 +86,26 @@ export type MobileSessionBootstrapResult =
 
 export type AuthStateListener = (user: AuthUser | null) => void;
 const authStateListeners = new Set<AuthStateListener>();
+const sessionCleanupListeners = new Set<() => void>();
 let cachedAuthUser: AuthUser | null = null;
 let lastAuthCheckTime: number = 0;
+
+export const registerSessionCleanupListener = (listener: () => void): (() => void) => {
+  sessionCleanupListeners.add(listener);
+  return () => {
+    sessionCleanupListeners.delete(listener);
+  };
+};
+
+const runSessionCleanupListeners = (): void => {
+  sessionCleanupListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch (e) {
+      console.error('Session cleanup listener error:', e);
+    }
+  });
+};
 
 export const getCachedAuthUser = (): AuthUser | null => cachedAuthUser;
 export const setCachedAuthUser = (user: AuthUser | null): void => {
@@ -88,9 +139,16 @@ const getRefreshTokenFromResponse = (response: LoginResponse): string | null =>
 
 export const clearMobileAuthSession = async (): Promise<void> => {
   setCachedAuthUser(null);
+  runSessionCleanupListeners();
   await mobileSecureTokenStorage.clearTokens();
   notifyAuthStateChanged(null);
 };
+
+setSessionResetHandler(async () => {
+  setCachedAuthUser(null);
+  runSessionCleanupListeners();
+  notifyAuthStateChanged(null);
+});
 
 const persistAuthSession = async (response: LoginResponse): Promise<AuthSession> => {
   const accessToken = getAccessTokenFromResponse(response);
@@ -188,7 +246,10 @@ export const getRegisterErrorMessage = (error: unknown): string => {
   return 'Không thể hoàn tất đăng ký lúc này. Vui lòng thử lại.';
 };
 
-export const login = async (payload: LoginPayload): Promise<AuthSession> => {
+export const login = async (
+  payload: LoginPayload,
+  options?: MobileAuthOptions,
+): Promise<AuthSession> => {
   const response = await api.post<LoginResponse, LoginPayload>(
     '/auth/login',
     {
@@ -204,11 +265,14 @@ export const login = async (payload: LoginPayload): Promise<AuthSession> => {
     },
   );
 
-  if (response.user && isAdminRole(response.user.role)) {
+  const disallowedMessage = response.user
+    ? getDisallowedMobileRoleMessage(response.user.role, options?.expectedAppRole)
+    : null;
+
+  if (disallowedMessage) {
     await clearMobileAuthSession();
     throw new ApiClientError({
-      message:
-        'Tài khoản Quản trị viên chỉ được phép đăng nhập trên Cổng Web Quản lý (Web Admin). Vui lòng sử dụng trình duyệt để truy cập Web Admin.',
+      message: disallowedMessage,
       status: 403,
       code: 'FORBIDDEN',
       details: response.user,
@@ -239,32 +303,58 @@ export const register = async (payload: RegisterPayload): Promise<AuthSession> =
   return persistAuthSession(response);
 };
 
+let logoutInFlightPromise: Promise<void> | null = null;
+
 export const logout = async (): Promise<void> => {
-  try {
-    const refreshToken = await mobileSecureTokenStorage.getRefreshToken();
-    if (refreshToken) {
-      await api.post(
-        '/auth/logout',
-        { refreshToken },
-        {
-          skipAuth: true,
-          suppressGlobalError: true,
-          headers: {
-            [MOBILE_APP_AUTH_CONTEXT_HEADER]: MOBILE_APP_AUTH_CONTEXT_VALUE,
-          },
-        },
-      );
-    }
-  } catch {
-    // Không chặn đăng xuất cục bộ khi backend tạm lỗi hoặc thiết bị mất mạng.
-  } finally {
-    await clearMobileAuthSession();
+  if (logoutInFlightPromise) {
+    return logoutInFlightPromise;
   }
+
+  logoutInFlightPromise = (async () => {
+    setAuthLogoutInProgress(true);
+    try {
+      const [refreshToken, accessToken] = await Promise.all([
+        mobileSecureTokenStorage.getRefreshToken(),
+        mobileSecureTokenStorage.getAccessToken(),
+      ]);
+      if (refreshToken || accessToken) {
+        const headers: Record<string, string> = {
+          [MOBILE_APP_AUTH_CONTEXT_HEADER]: MOBILE_APP_AUTH_CONTEXT_VALUE,
+        };
+        if (accessToken) {
+          headers.Authorization = `Bearer ${accessToken}`;
+        }
+        await api.post(
+          '/auth/logout',
+          refreshToken ? { refreshToken } : {},
+          {
+            skipAuth: true,
+            suppressGlobalError: true,
+            timeout: 4000,
+            headers,
+          },
+        );
+      }
+    } catch {
+      // Không chặn đăng xuất cục bộ khi backend tạm lỗi hoặc thiết bị mất mạng.
+    } finally {
+      await clearMobileAuthSession();
+      setAuthLogoutInProgress(false);
+      logoutInFlightPromise = null;
+    }
+  })();
+
+  return logoutInFlightPromise;
 };
 
-export const bootstrapMobileSession =
-  async (): Promise<MobileSessionBootstrapResult> => {
+export const bootstrapMobileSession = async (
+  options?: MobileAuthOptions,
+): Promise<MobileSessionBootstrapResult> => {
   if (cachedAuthUser && Date.now() - lastAuthCheckTime < 20000) {
+    if (getDisallowedMobileRoleMessage(cachedAuthUser.role, options?.expectedAppRole)) {
+      await clearMobileAuthSession();
+      return { status: 'unauthenticated' };
+    }
     return { status: 'authenticated', user: cachedAuthUser };
   }
 
@@ -299,7 +389,7 @@ export const bootstrapMobileSession =
       },
     });
 
-    if (isAdminRole(user.role)) {
+    if (getDisallowedMobileRoleMessage(user.role, options?.expectedAppRole)) {
       await clearMobileAuthSession();
       return { status: 'unauthenticated' };
     }
@@ -337,7 +427,7 @@ export const bootstrapMobileSession =
               },
             });
 
-            if (!isAdminRole(user.role)) {
+            if (!getDisallowedMobileRoleMessage(user.role, options?.expectedAppRole)) {
               notifyAuthStateChanged(user);
               return { status: 'authenticated', user };
             }
@@ -353,8 +443,21 @@ export const bootstrapMobileSession =
   }
 };
 
-export const fetchCurrentMobileUser = async (forceRefresh = false): Promise<AuthUser> => {
+export const fetchCurrentMobileUser = async (
+  forceRefresh = false,
+  options?: { expectedAppRole?: ExpectedMobileAppRole },
+): Promise<AuthUser> => {
   if (!forceRefresh && cachedAuthUser) {
+    const disallowedCached = getDisallowedMobileRoleMessage(cachedAuthUser.role, options?.expectedAppRole);
+    if (disallowedCached) {
+      await clearMobileAuthSession();
+      throw new ApiClientError({
+        message: disallowedCached,
+        status: 403,
+        code: 'FORBIDDEN',
+        details: cachedAuthUser,
+      });
+    }
     return cachedAuthUser;
   }
 
@@ -363,6 +466,17 @@ export const fetchCurrentMobileUser = async (forceRefresh = false): Promise<Auth
       [MOBILE_APP_AUTH_CONTEXT_HEADER]: MOBILE_APP_AUTH_CONTEXT_VALUE,
     },
   });
+
+  const disallowedMessage = getDisallowedMobileRoleMessage(user.role, options?.expectedAppRole);
+  if (disallowedMessage) {
+    await clearMobileAuthSession();
+    throw new ApiClientError({
+      message: disallowedMessage,
+      status: 403,
+      code: 'FORBIDDEN',
+      details: user,
+    });
+  }
 
   setCachedAuthUser(user);
   return user;

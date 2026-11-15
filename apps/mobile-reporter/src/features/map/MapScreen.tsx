@@ -8,9 +8,11 @@ import { StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, damageTypeTheme, spacing } from '../../constants/theme';
 import {
+  fetchActiveRoadRestrictions,
   fetchUnrepairedReportMapPoints,
   getReportHistoryErrorMessage,
   type ReportMapData,
+  type RoadRestrictionMapItem,
 } from '../../services/reportService';
 import {
   ensureLocationReady,
@@ -59,6 +61,23 @@ export default function MapScreen({ navigation }: MapScreenProps) {
   const latestReportRequestIdRef = useRef(0);
   const mapDataCacheRef = useRef<Map<string, ReportMapData>>(new Map());
   const hasHandledInitialFocusRef = useRef(false);
+  const [activeRestrictions, setActiveRestrictions] = useState<RoadRestrictionMapItem[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchActiveRoadRestrictions()
+      .then((items) => {
+        if (active && isMountedRef.current) {
+          setActiveRestrictions(items);
+        }
+      })
+      .catch(() => {
+        // Non-blocking map overlay fetch.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const userLocationRef = useRef<{ latitude: number; longitude: number } | null>(initialCachedLocation);
   const currentRegionRef = useRef<MapRegion>(initialRegion);
   const [currentRegion, setCurrentRegion] = useState<MapRegion>(initialRegion);
@@ -384,6 +403,7 @@ export default function MapScreen({ navigation }: MapScreenProps) {
         <RoadDamageMapView
           ref={mapRef}
           reports={reports}
+          restrictions={activeRestrictions}
           region={currentRegion}
           selectedReportId={selectedReport?.id ?? null}
           showsUserLocation={!locationError}
@@ -425,7 +445,7 @@ export default function MapScreen({ navigation }: MapScreenProps) {
             selectedReport={selectedReport}
             onClose={() => setSelectedReport(null)}
             onOpenDetail={(reportId) =>
-              navigation.navigate('ReportDetailScreen', { reportId })
+              navigation.navigate('ReportDetailScreen', { reportId, accessScope: 'community' })
             }
             bottomOffset={bottomOverlayOffset}
           />

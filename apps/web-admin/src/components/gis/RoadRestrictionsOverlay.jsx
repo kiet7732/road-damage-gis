@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import {
   FiAlertTriangle,
   FiCheckCircle,
+  FiEdit2,
+  FiExternalLink,
   FiEye,
   FiPlus,
   FiSearch,
@@ -9,17 +11,23 @@ import {
   FiTrash2,
   FiX,
 } from 'react-icons/fi';
+import { Link } from 'react-router-dom';
+import { formatDistanceMeters } from './RoadRestrictionsLayer';
 
 const RESTRICTION_TYPE_LABELS = {
   under_maintenance: '🚧 Đang thi công sửa chữa',
   full_closure: '⛔ Cấm toàn bộ phương tiện',
+  blocked: '⛔ Cấm lưu thông hoàn toàn',
   heavy_vehicle_ban: '🚛 Cấm xe tải / tải trọng lớn',
   lane_closure: '⚠️ Thu hẹp làn chạy',
   speed_limit: '🐌 Hạn chế tốc độ',
+  flooded: '🌊 Ngập lụt / Sạt lở nguy hiểm',
 };
 
 const SEVERITY_COLORS = {
   danger: { bg: '#FEE2E2', text: '#B91C1C', border: '#FCA5A5' },
+  critical: { bg: '#FEE2E2', text: '#B91C1C', border: '#FCA5A5' },
+  high: { bg: '#FFEDD5', text: '#C2410C', border: '#FDBA74' },
   warning: { bg: '#FEF3C7', text: '#B45309', border: '#FCD34D' },
   info: { bg: '#DBEAFE', text: '#1D4ED8', border: '#93C5FD' },
 };
@@ -30,6 +38,7 @@ export default function RoadRestrictionsOverlay({
   restrictions = [],
   loading = false,
   onSelectRestriction,
+  onEditRestriction,
   onToggleStatus,
   onDeleteRestriction,
   onStartCreateRestriction,
@@ -88,6 +97,14 @@ export default function RoadRestrictionsOverlay({
           <FiPlus size={16} />
           <span>Hạn chế đoạn đường mới (Chọn điểm A - B)</span>
         </button>
+        <Link
+          to="/restrictions"
+          onClick={() => onClose?.()}
+          style={styles.managePageLink}
+        >
+          <FiExternalLink size={14} />
+          <span>Mở trang Quản lý DS hạn chế</span>
+        </Link>
       </div>
 
       {/* Tabs & Search */}
@@ -174,6 +191,11 @@ export default function RoadRestrictionsOverlay({
 
                 <div style={styles.typeRow}>
                   <span style={styles.typeBadge}>{typeLabel}</span>
+                  {item.route_distance_meters ? (
+                    <span style={styles.distanceBadge}>
+                      {formatDistanceMeters(item.route_distance_meters)}
+                    </span>
+                  ) : null}
                   <span
                     style={{
                       ...styles.statusBadge,
@@ -202,6 +224,16 @@ export default function RoadRestrictionsOverlay({
                     >
                       <FiEye size={15} color="#2563EB" />
                     </button>
+                    {onEditRestriction ? (
+                      <button
+                        type="button"
+                        onClick={() => onEditRestriction(item)}
+                        style={styles.actionIconBtn}
+                        title="Chỉnh sửa đoạn đường"
+                      >
+                        <FiEdit2 size={15} color="#0F172A" />
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => onToggleStatus?.(item.id, !item.is_active)}
@@ -232,11 +264,12 @@ export default function RoadRestrictionsOverlay({
 const styles = {
   container: {
     position: 'absolute',
-    top: 14,
-    left: 14,
-    width: 380,
-    maxWidth: 'calc(100% - 28px)',
-    maxHeight: 'calc(100% - 28px)',
+    top: 0,
+    left: 0,
+    width: 'min(380px, 100%)',
+    maxWidth: '100%',
+    maxHeight: '100%',
+    pointerEvents: 'auto',
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
     boxShadow: '0 20px 40px rgba(15, 23, 42, 0.18)',
@@ -292,6 +325,25 @@ const styles = {
   },
   actionRow: {
     padding: '10px 16px 4px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 6,
+  },
+  managePageLink: {
+    width: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    padding: '7px 12px',
+    borderRadius: 9,
+    border: '1px solid #CBD5E1',
+    backgroundColor: '#F8FAFC',
+    color: '#334155',
+    fontSize: 12,
+    fontWeight: 700,
+    textDecoration: 'none',
+    boxSizing: 'border-box',
   },
   addBtn: {
     width: '100%',
@@ -437,6 +489,14 @@ const styles = {
     fontSize: 11.5,
     fontWeight: 600,
     color: '#334155',
+  },
+  distanceBadge: {
+    fontSize: 10.5,
+    fontWeight: 700,
+    padding: '1px 7px',
+    borderRadius: 6,
+    backgroundColor: '#EFF6FF',
+    color: '#1D4ED8',
   },
   statusBadge: {
     fontSize: 11,

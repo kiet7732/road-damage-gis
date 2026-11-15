@@ -5,6 +5,15 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getFieldEngineerActionLabel, getFieldEngineerUiLabel, getFieldWorkflowStatus } from '../../../../../packages/shared-constants/src/engineerLabels';
+import { fetchCurrentMobileUser } from '../../../../../packages/mobile-shared/src/authService';
+import type {
+  ProvinceBoundaryGeoJson,
+  RoadRestrictionOverlay,
+} from '../../../../../packages/mobile-shared/src/map/RoadDamageMapView.types';
+import {
+  extractProvinceBounds,
+  isPointWithinBBox,
+} from '../../../../../packages/mobile-shared/src/map/provinceBoundaryMask';
 import type { Report } from '../../../../../packages/mobile-shared/src/roadDamageTypes';
 import type { EngineerBottomTabParamList, EngineerRootStackParamList } from '../../types/navigation';
 import { AppButton, AppIcon, colors, radius, RoadDamageMapView, spacing, type MapRegion, type RoadDamageMapHandle, getCachedUserLocation, getOrLoadUserLocation, setCachedUserLocation } from '../../shared/mobileShared';
@@ -13,7 +22,9 @@ import { engineerColors, engineerSpacing } from '../../styles/engineerTheme';
 import {
   buildEngineerFocusRegion,
   claimEngineerTask,
+  fetchEngineerAssignedProvinceBoundary,
   fetchEngineerMapTasks,
+  fetchEngineerRoadRestrictions,
   getEngineerTaskActionBlockReason,
   type EngineerTask,
 } from '../../services/engineerReportService';
@@ -66,6 +77,16 @@ function calculateTasksBounds(taskList: EngineerTask[]): MapRegion | null {
   };
 }
 
+function bboxToMapRegion(bounds: [number, number, number, number]): MapRegion {
+  const [minLng, minLat, maxLng, maxLat] = bounds;
+  return {
+    latitude: (minLat + maxLat) / 2,
+    longitude: (minLng + maxLng) / 2,
+    latitudeDelta: Math.max((maxLat - minLat) * 1.15, 0.04),
+    longitudeDelta: Math.max((maxLng - minLng) * 1.15, 0.04),
+  };
+}
+
 export default function EngineerMapScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   const cachedLocation = getCachedUserLocation();
@@ -79,6 +100,10 @@ export default function EngineerMapScreen({ navigation }: Props) {
   const mapRef = useRef<RoadDamageMapHandle | null>(null);
   const [region, setRegion] = useState<MapRegion>(initialRegion);
   const [tasks, setTasks] = useState<EngineerTask[]>([]);
+  const [restrictions, setRestrictions] = useState<RoadRestrictionOverlay[]>([]);
+  const [provinceBoundary, setProvinceBoundary] = useState<ProvinceBoundaryGeoJson | null>(null);
+  const [assignedProvince, setAssignedProvince] = useState<string | null>(null);
+  const [regionNotice, setRegionNotice] = useState<string>('');
   const [selectedTask, setSelectedTask] = useState<EngineerTask | null>(null);
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(cachedLocation);
   const [isLoading, setIsLoading] = useState(true);
@@ -87,6 +112,10 @@ export default function EngineerMapScreen({ navigation }: Props) {
   const [error, setError] = useState('');
 
   const reports = useMemo<Report[]>(() => tasks.map((task) => task), [tasks]);
+  const provinceBbox = useMemo(
+    () => extractProvinceBounds(provinceBoundary),
+    [provinceBoundary],
+  );
 
   const hasLoadedRef = useRef(false);
 
@@ -97,9 +126,20 @@ export default function EngineerMapScreen({ navigation }: Props) {
     }
     setError('');
     try {
-      const nextTasks = await fetchEngineerMapTasks();
+      const currentUser = await fetchCurrentMobileUser(true).catch(() => null);
+      const userProvince = currentUser?.managedProvince || currentUser?.managed_province || null;
+      setAssignedProvince(userProvince);
+
+      const [nextTasks, boundaryGeoJson, nextRestrictions] = await Promise.all([
+        fetchEngineerMapTasks(),
+        fetchEngineerAssignedProvinceBoundary(userProvince),
+        fetchEngineerRoadRestrictions(userProvince),
+      ]);
+
       hasLoadedRef.current = true;
       setTasks(nextTasks);
+      setProvinceBoundary(boundaryGeoJson);
+      setRestrictions(nextRestrictions);
       setIsLoading(false);
 
       // Refresh user location in background without blocking map display
@@ -110,13 +150,17 @@ export default function EngineerMapScreen({ navigation }: Props) {
         }
       });
 
-      // Automatically focus on the cluster of tasks so all 53 tasks are visible
+      const boundaryBounds = extractProvinceBounds(boundaryGeoJson);
       if (nextTasks.length > 0) {
         const bounds = calculateTasksBounds(nextTasks);
         if (bounds) {
           setRegion(bounds);
           mapRef.current?.animateToRegion(bounds, 650);
         }
+      } else if (boundaryBounds) {
+        const provRegion = bboxToMapRegion(boundaryBounds);
+        setRegion(provRegion);
+        mapRef.current?.animateToRegion(provRegion, 650);
       }
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : getFieldEngineerUiLabel('mapLoadError'));
@@ -136,6 +180,14 @@ export default function EngineerMapScreen({ navigation }: Props) {
     }
 
     if (loc) {
+      if (provinceBbox && !isPointWithinBBox(loc.latitude, loc.longitude, provinceBbox)) {
+        const provRegion = bboxToMapRegion(provinceBbox);
+        setRegionNotice(`Vị trí GPS hiện tại nằm ngoài vùng phụ trách (${assignedProvince || 'khu vực'}).`);
+        setRegion(provRegion);
+        mapRef.current?.animateToRegion(provRegion, 650);
+        return;
+      }
+      setRegionNotice('');
       const focusRegion: MapRegion = {
         latitude: loc.latitude,
         longitude: loc.longitude,
@@ -144,7 +196,7 @@ export default function EngineerMapScreen({ navigation }: Props) {
       setRegion(focusRegion);
       mapRef.current?.animateToRegion(focusRegion, 650);
     }
-  }, [userLocation]);
+  }, [userLocation, provinceBbox, assignedProvince]);
 
   const handleMapPanDrag = useCallback(() => {
     if (isLegendExpanded) {
@@ -308,6 +360,9 @@ export default function EngineerMapScreen({ navigation }: Props) {
       <RoadDamageMapView
         ref={mapRef}
         reports={reports}
+        restrictions={restrictions}
+        provinceBoundary={provinceBoundary}
+        lockToProvinceBoundary={Boolean(provinceBoundary)}
         region={region}
         selectedReportId={selectedTask?.id ?? null}
         showsUserLocation
@@ -324,21 +379,35 @@ export default function EngineerMapScreen({ navigation }: Props) {
       <View style={[styles.topPanelWrap, { top: Math.max(insets.top, 10) }]}>
         <MapFloatingHeader
           title="Bản đồ tác nghiệp"
-          subtitle={isLoading ? 'Đang tải dữ liệu hiện trường...' : `${tasks.length} điểm hư hỏng cần xử lý`}
+          subtitle={
+            isLoading
+              ? 'Đang tải dữ liệu hiện trường...'
+              : `${assignedProvince ? `Vùng: ${assignedProvince} · ` : ''}${tasks.length} điểm khả dụng`
+          }
           count={tasks.length}
           legendItems={legendItems}
           isLegendExpanded={isLegendExpanded}
           onToggleLegend={() => setIsLegendExpanded((prev) => !prev)}
         />
+        {regionNotice ? (
+          <View style={styles.regionNoticeBanner}>
+            <Text style={styles.regionNoticeText}>{regionNotice}</Text>
+          </View>
+        ) : null}
       </View>
 
-      {/* Floating Fit All Tasks Button */}
-      {tasks.length > 0 && (
+      {/* Floating Fit Region / All Tasks Button */}
+      {(tasks.length > 0 || provinceBbox) && (
         <Pressable
-          accessibilityLabel="Xem tất cả nhiệm vụ"
+          accessibilityLabel={provinceBbox ? 'Xem toàn vùng phụ trách' : 'Xem tất cả nhiệm vụ'}
           accessibilityRole="button"
           onPress={() => {
-            const b = calculateTasksBounds(tasks);
+            setRegionNotice('');
+            const b = tasks.length > 0
+              ? calculateTasksBounds(tasks)
+              : provinceBbox
+                ? bboxToMapRegion(provinceBbox)
+                : null;
             if (b) {
               setRegion(b);
               mapRef.current?.animateToRegion(b, 650);
@@ -493,6 +562,21 @@ const styles = StyleSheet.create({
   overlayError: {
     color: '#EF4444',
     fontSize: 13,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  regionNoticeBanner: {
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: radius.md,
+    backgroundColor: 'rgba(255, 247, 237, 0.96)',
+    borderWidth: 1,
+    borderColor: '#FDBA74',
+  },
+  regionNoticeText: {
+    color: '#9A3412',
+    fontSize: 12,
     fontWeight: '700',
     textAlign: 'center',
   },

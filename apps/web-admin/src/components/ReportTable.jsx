@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { FiDownload, FiEye, FiMapPin, FiRefreshCw, FiSearch } from 'react-icons/fi';
+import { FiDownload, FiEye, FiMapPin, FiRefreshCw, FiSearch, FiUserCheck } from 'react-icons/fi';
 import { DAMAGE_TYPES, DAMAGE_TYPE_COLORS, UI_COLORS } from '../constants/statusColors';
 import { exportReports, getReportImageUrl } from '../services/reportAdminService';
 import { formatAccuracy, formatCoordinate, formatDateTime } from '../utils/formatters';
@@ -50,6 +50,7 @@ export default function ReportTable({
   onPageChange,
   onRetry,
   onViewDetail,
+  canApproveReport,
   manualReviewMode = false,
 }) {
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -120,7 +121,7 @@ export default function ReportTable({
             >
               {PRIORITY_FILTER_OPTIONS.map((option) => (
                 <option key={option.value || 'all-priority'} value={option.value}>
-                  {option.label}
+                  {option.label.replace(/\s*\([^)]*%\)/g, '')}
                 </option>
               ))}
             </select>
@@ -176,7 +177,7 @@ export default function ReportTable({
                   <th style={styles.th}>Mã phản ánh</th>
                   <th style={styles.th}>Ảnh</th>
                   <th style={styles.th}>Loại hư hỏng</th>
-                  <th style={styles.th}>Mức độ ưu tiên (S_priority)</th>
+                  <th style={styles.th}>Mức độ ưu tiên</th>
                   <th style={styles.th}>Vị trí & Địa giới</th>
                   <th style={styles.th}>Trạng thái</th>
                   <th style={styles.th}>Thời điểm ghi nhận</th>
@@ -231,34 +232,23 @@ export default function ReportTable({
                       </td>
 
                       <td style={styles.td}>
-                        <div style={{ display: 'grid', gap: 4 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <span
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                padding: '4px 10px',
-                                borderRadius: 999,
-                                fontSize: 12,
-                                fontWeight: 900,
-                                color: priorityAssessment.color,
-                                background: priorityAssessment.backgroundColor,
-                                border: `1px solid ${priorityAssessment.borderColor}`,
-                              }}
-                            >
-                              {priorityAssessment.effectiveLevelLabel}
-                            </span>
-                          </div>
-                          {priorityAssessment.totalDetectionsCount > 0 ? (
-                            <div style={styles.muted}>
-                              S_priority = <strong>{priorityAssessment.scorePercent}%</strong> ({priorityAssessment.score.toFixed(2)})
-                              {priorityAssessment.topDetections.length === 2
-                                ? ` [${priorityAssessment.topDetections[0].confidencePercent}% + ${priorityAssessment.topDetections[1].confidencePercent}%]`
-                                : ` [1 nhãn: ${priorityAssessment.topDetections[0]?.confidencePercent ?? 0}%]`}
-                            </div>
-                          ) : (
-                            <div style={styles.muted}>Chưa có dữ liệu điểm AI</div>
-                          )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              padding: '4px 10px',
+                              borderRadius: 999,
+                              fontSize: 12,
+                              fontWeight: 800,
+                              whiteSpace: 'nowrap',
+                              color: priorityAssessment.color,
+                              background: priorityAssessment.backgroundColor,
+                              border: `1px solid ${priorityAssessment.borderColor}`,
+                            }}
+                          >
+                            {priorityAssessment.effectiveLevelLabel}
+                          </span>
                         </div>
                       </td>
 
@@ -266,6 +256,25 @@ export default function ReportTable({
                         <div style={styles.coordinateCell}>
                           <FiMapPin size={15} color={UI_COLORS.primary} aria-hidden="true" style={{ marginTop: 2, flexShrink: 0 }} />
                           <div style={{ minWidth: 0, flex: 1 }}>
+                            {report?.province ? (
+                              <div style={{ marginBottom: 4 }}>
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    padding: '2px 8px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: '#1D4ED8',
+                                    background: '#EFF6FF',
+                                    border: '1px solid #BFDBFE',
+                                  }}
+                                >
+                                  {report.province}
+                                </span>
+                              </div>
+                            ) : null}
                             {(() => {
                               const specificAddress =
                                 report?.formatted_address ||
@@ -302,7 +311,74 @@ export default function ReportTable({
                       </td>
 
                       <td style={styles.td}>
-                        <StatusBadge status={report?.status ?? 'new'} size="sm" />
+                        <div style={{ display: 'grid', gap: 6, justifyItems: 'start' }}>
+                          <StatusBadge status={report?.status ?? 'new'} size="sm" />
+                          {(() => {
+                            const normalizedStatus = String(report?.status || '').toLowerCase();
+                            const isTerminal = normalizedStatus === 'repaired' || normalizedStatus === 'rejected';
+                            if (report?.field_status === 'survey_completed') {
+                              return (
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    padding: '2px 8px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: '#047857',
+                                    background: '#ECFDF5',
+                                    border: '1px solid #A7F3D0',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  Đã khảo sát hiện trường
+                                </span>
+                              );
+                            }
+                            if (report?.assigned_engineer_name) {
+                              return (
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    padding: '2px 8px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: '#1D4ED8',
+                                    background: '#EFF6FF',
+                                    border: '1px solid #BFDBFE',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  Phân công KS: {report.assigned_engineer_name}
+                                </span>
+                              );
+                            }
+                            if (!isTerminal) {
+                              return (
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    padding: '2px 8px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: '#475569',
+                                    background: '#F1F5F9',
+                                    border: '1px solid #CBD5E1',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  Chờ xử lý
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                        </div>
                       </td>
 
                       <td style={styles.td}>
@@ -310,14 +386,28 @@ export default function ReportTable({
                       </td>
 
                       <td style={styles.td}>
-                        <WebButton
-                          variant="secondary"
-                          onClick={() => onViewDetail?.(report?.id)}
-                          style={styles.actionButton}
-                        >
-                          <FiEye size={16} aria-hidden="true" />
-                          Xem chi tiết
-                        </WebButton>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          {!report?.assigned_engineer_id &&
+                          !['repaired', 'rejected'].includes(String(report?.status || '').toLowerCase()) &&
+                          (!canApproveReport || canApproveReport(report)) ? (
+                            <WebButton
+                              variant="primary"
+                              onClick={() => onViewDetail?.(report?.id)}
+                              style={{ ...styles.actionButton, background: '#1D4ED8', borderColor: '#1D4ED8' }}
+                            >
+                              <FiUserCheck size={15} aria-hidden="true" />
+                              Phân công KS
+                            </WebButton>
+                          ) : null}
+                          <WebButton
+                            variant="secondary"
+                            onClick={() => onViewDetail?.(report?.id)}
+                            style={styles.actionButton}
+                          >
+                            <FiEye size={16} aria-hidden="true" />
+                            Xem chi tiết
+                          </WebButton>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -410,6 +500,7 @@ const styles = {
   },
   searchBox: {
     minHeight: 40,
+    minWidth: 0,
     display: 'flex',
     alignItems: 'center',
     gap: 10,
@@ -440,8 +531,10 @@ const styles = {
     flex: '1 1 150px',
     minWidth: 140,
     minHeight: 38,
-    height: 38,
-    padding: '0 12px',
+    height: 'auto',
+    lineHeight: '20px',
+    padding: '8px 12px',
+    boxSizing: 'border-box',
     borderRadius: 10,
     border: `1px solid ${UI_COLORS.border}`,
     background: UI_COLORS.surface,
@@ -484,13 +577,13 @@ const styles = {
   },
   table: {
     width: '100%',
-    minWidth: 1080,
+    minWidth: 880,
     borderCollapse: 'collapse',
-    fontSize: 14,
+    fontSize: 13.5,
   },
   th: {
-    height: 46,
-    padding: '0 16px',
+    height: 44,
+    padding: '0 12px',
     background: UI_COLORS.surfaceMuted,
     color: '#334155',
     textAlign: 'left',
@@ -502,35 +595,36 @@ const styles = {
     background: UI_COLORS.surface,
   },
   td: {
-    padding: '14px 16px',
+    padding: '12px',
     color: '#334155',
     borderBottom: `1px solid ${UI_COLORS.border}`,
     verticalAlign: 'middle',
   },
   tdStrong: {
-    padding: '14px 16px',
+    padding: '12px',
     color: UI_COLORS.text,
     borderBottom: `1px solid ${UI_COLORS.border}`,
     verticalAlign: 'middle',
   },
   idCell: {
     fontWeight: 900,
+    whiteSpace: 'nowrap',
   },
   mutedClamp: {
     marginTop: 6,
     color: UI_COLORS.textMuted,
     fontSize: 12,
     lineHeight: 1.45,
-    maxWidth: 220,
+    maxWidth: 165,
     display: '-webkit-box',
     WebkitLineClamp: 2,
     WebkitBoxOrient: 'vertical',
     overflow: 'hidden',
   },
   thumbnailWrap: {
-    width: 84,
-    height: 64,
-    borderRadius: 12,
+    width: 68,
+    height: 52,
+    borderRadius: 10,
     overflow: 'hidden',
     border: `1px solid ${UI_COLORS.border}`,
     background: UI_COLORS.surfaceMuted,
@@ -585,6 +679,8 @@ const styles = {
     minHeight: 36,
     padding: '0 12px',
     borderRadius: 10,
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
   },
   pagination: {
     display: 'flex',
@@ -649,6 +745,6 @@ const styles = {
     whiteSpace: 'nowrap',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
-    maxWidth: 280,
+    maxWidth: 210,
   },
 };

@@ -1,0 +1,983 @@
+{
+  "Hà Nội": {
+    "code": "01",
+    "folder": "01_ha_noi",
+    "province": "Hà Nội",
+    "display_name": "Thành phố Hà Nội",
+    "administrative_level": "Thành phố trực thuộc trung ương",
+    "merged_from": [
+      "Thành phố Hà Nội"
+    ],
+    "area_km2": 3359.84,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Thành phố Hà Nội",
+    "bbox": [
+      105.28695,
+      20.564756,
+      106.018302,
+      21.384203
+    ],
+    "full_bbox": [
+      105.28695,
+      20.564756,
+      106.018302,
+      21.384203
+    ],
+    "center": [
+      20.97448,
+      105.652626
+    ]
+  },
+  "Cao Bằng": {
+    "code": "04",
+    "folder": "04_cao_bang",
+    "province": "Cao Bằng",
+    "display_name": "Tỉnh Cao Bằng",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Cao Bằng"
+    ],
+    "area_km2": 6700.39,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Cao Bằng",
+    "bbox": [
+      105.264845,
+      22.358478,
+      106.834385,
+      23.119536
+    ],
+    "full_bbox": [
+      105.264845,
+      22.358478,
+      106.834385,
+      23.119536
+    ],
+    "center": [
+      22.739007,
+      106.049615
+    ]
+  },
+  "Tuyên Quang": {
+    "code": "08",
+    "folder": "08_tuyen_quang",
+    "province": "Tuyên Quang",
+    "display_name": "Tỉnh Tuyên Quang",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Tuyên Quang",
+      "Tỉnh Hà Giang"
+    ],
+    "area_km2": 13795.5,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Tuyên Quang",
+    "bbox": [
+      104.334341,
+      21.502739,
+      105.59403,
+      23.393308
+    ],
+    "full_bbox": [
+      104.334341,
+      21.502739,
+      105.59403,
+      23.393308
+    ],
+    "center": [
+      22.448023,
+      104.964185
+    ]
+  },
+  "Điện Biên": {
+    "code": "11",
+    "folder": "11_dien_bien",
+    "province": "Điện Biên",
+    "display_name": "Tỉnh Điện Biên",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Điện Biên"
+    ],
+    "area_km2": 9539.93,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Điện Biên",
+    "bbox": [
+      102.141487,
+      20.894821,
+      103.595035,
+      22.54864
+    ],
+    "full_bbox": [
+      102.141487,
+      20.894821,
+      103.595035,
+      22.54864
+    ],
+    "center": [
+      21.72173,
+      102.868261
+    ]
+  },
+  "Lai Châu": {
+    "code": "12",
+    "folder": "12_lai_chau",
+    "province": "Lai Châu",
+    "display_name": "Tỉnh Lai Châu",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Lai Châu"
+    ],
+    "area_km2": 9068.73,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Lai Châu",
+    "bbox": [
+      102.318061,
+      21.687088,
+      103.983318,
+      22.812316
+    ],
+    "full_bbox": [
+      102.318061,
+      21.687088,
+      103.983318,
+      22.812316
+    ],
+    "center": [
+      22.249702,
+      103.150689
+    ]
+  },
+  "Sơn La": {
+    "code": "14",
+    "folder": "14_son_la",
+    "province": "Sơn La",
+    "display_name": "Tỉnh Sơn La",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Sơn La"
+    ],
+    "area_km2": 14108.89,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Sơn La",
+    "bbox": [
+      103.213318,
+      20.574944,
+      105.021812,
+      22.030847
+    ],
+    "full_bbox": [
+      103.213318,
+      20.574944,
+      105.021812,
+      22.030847
+    ],
+    "center": [
+      21.302895,
+      104.117565
+    ]
+  },
+  "Lào Cai": {
+    "code": "15",
+    "folder": "15_lao_cai",
+    "province": "Lào Cai",
+    "display_name": "Tỉnh Lào Cai",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Lào Cai",
+      "Tỉnh Yên Bái"
+    ],
+    "area_km2": 13256.92,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Lào Cai",
+    "bbox": [
+      103.526827,
+      21.328475,
+      105.099254,
+      22.845533
+    ],
+    "full_bbox": [
+      103.526827,
+      21.328475,
+      105.099254,
+      22.845533
+    ],
+    "center": [
+      22.087004,
+      104.31304
+    ]
+  },
+  "Thái Nguyên": {
+    "code": "19",
+    "folder": "19_thai_nguyen",
+    "province": "Thái Nguyên",
+    "display_name": "Tỉnh Thái Nguyên",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Thái Nguyên",
+      "Tỉnh Bắc Kạn"
+    ],
+    "area_km2": 8375.21,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Thái Nguyên",
+    "bbox": [
+      105.429601,
+      21.326626,
+      106.244848,
+      22.741687
+    ],
+    "full_bbox": [
+      105.429601,
+      21.326626,
+      106.244848,
+      22.741687
+    ],
+    "center": [
+      22.034157,
+      105.837225
+    ]
+  },
+  "Lạng Sơn": {
+    "code": "20",
+    "folder": "20_lang_son",
+    "province": "Lạng Sơn",
+    "display_name": "Tỉnh Lạng Sơn",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Lạng Sơn"
+    ],
+    "area_km2": 8310.18,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Lạng Sơn",
+    "bbox": [
+      106.093722,
+      21.324301,
+      107.362807,
+      22.460922
+    ],
+    "full_bbox": [
+      106.093722,
+      21.324301,
+      107.362807,
+      22.460922
+    ],
+    "center": [
+      21.892612,
+      106.728264
+    ]
+  },
+  "Quảng Ninh": {
+    "code": "22",
+    "folder": "22_quang_ninh",
+    "province": "Quảng Ninh",
+    "display_name": "Tỉnh Quảng Ninh",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Quảng Ninh"
+    ],
+    "area_km2": 6207.95,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Quảng Ninh",
+    "bbox": [
+      106.43726,
+      20.717361,
+      108.085835,
+      21.664779
+    ],
+    "full_bbox": [
+      106.43726,
+      20.717361,
+      108.085835,
+      21.664779
+    ],
+    "center": [
+      21.19107,
+      107.261548
+    ]
+  },
+  "Bắc Ninh": {
+    "code": "24",
+    "folder": "24_bac_ninh",
+    "province": "Bắc Ninh",
+    "display_name": "Tỉnh Bắc Ninh",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Bắc Ninh",
+      "Tỉnh Bắc Giang"
+    ],
+    "area_km2": 4718.6,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Bắc Ninh",
+    "bbox": [
+      105.879743,
+      20.970044,
+      107.030336,
+      21.627101
+    ],
+    "full_bbox": [
+      105.879743,
+      20.970044,
+      107.030336,
+      21.627101
+    ],
+    "center": [
+      21.298572,
+      106.455039
+    ]
+  },
+  "Phú Thọ": {
+    "code": "25",
+    "folder": "25_phu_tho",
+    "province": "Phú Thọ",
+    "display_name": "Tỉnh Phú Thọ",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Phú Thọ",
+      "Tỉnh Vĩnh Phúc",
+      "Tỉnh Hòa Bình"
+    ],
+    "area_km2": 9361.38,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Phú Thọ",
+    "bbox": [
+      104.812105,
+      20.306507,
+      105.854744,
+      21.720641
+    ],
+    "full_bbox": [
+      104.812105,
+      20.306507,
+      105.854744,
+      21.720641
+    ],
+    "center": [
+      21.013574,
+      105.333425
+    ]
+  },
+  "Hải Phòng": {
+    "code": "31",
+    "folder": "31_hai_phong",
+    "province": "Hải Phòng",
+    "display_name": "Thành phố Hải Phòng",
+    "administrative_level": "Thành phố trực thuộc trung ương",
+    "merged_from": [
+      "Thành phố Hải Phòng",
+      "Tỉnh Hải Dương"
+    ],
+    "area_km2": 3194.72,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Thành phố Hải Phòng",
+    "bbox": [
+      106.126171,
+      20.598585,
+      107.160111,
+      21.234481
+    ],
+    "full_bbox": [
+      106.126171,
+      20.125148,
+      107.739616,
+      21.234481
+    ],
+    "center": [
+      20.916533,
+      106.643141
+    ]
+  },
+  "Hưng Yên": {
+    "code": "33",
+    "folder": "33_hung_yen",
+    "province": "Hưng Yên",
+    "display_name": "Tỉnh Hưng Yên",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Hưng Yên",
+      "Tỉnh Thái Bình"
+    ],
+    "area_km2": 2514.81,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Hưng Yên",
+    "bbox": [
+      105.893333,
+      20.244262,
+      106.652675,
+      21.007844
+    ],
+    "full_bbox": [
+      105.893333,
+      20.244262,
+      106.652675,
+      21.007844
+    ],
+    "center": [
+      20.626053,
+      106.273004
+    ]
+  },
+  "Ninh Bình": {
+    "code": "37",
+    "folder": "37_ninh_binh",
+    "province": "Ninh Bình",
+    "display_name": "Tỉnh Ninh Bình",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Ninh Bình",
+      "Tỉnh Hà Nam",
+      "Tỉnh Nam Định"
+    ],
+    "area_km2": 3942.62,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Ninh Bình",
+    "bbox": [
+      105.541688,
+      19.922382,
+      106.58711,
+      20.704582
+    ],
+    "full_bbox": [
+      105.541688,
+      19.922382,
+      106.58711,
+      20.704582
+    ],
+    "center": [
+      20.313482,
+      106.064399
+    ]
+  },
+  "Thanh Hóa": {
+    "code": "38",
+    "folder": "38_thanh_hoa",
+    "province": "Thanh Hóa",
+    "display_name": "Tỉnh Thanh Hóa",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Thanh Hóa"
+    ],
+    "area_km2": 11114.71,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Thanh Hóa",
+    "bbox": [
+      104.373788,
+      19.288795,
+      106.073807,
+      20.670899
+    ],
+    "full_bbox": [
+      104.373788,
+      19.288795,
+      106.073807,
+      20.670899
+    ],
+    "center": [
+      19.979847,
+      105.223798
+    ]
+  },
+  "Nghệ An": {
+    "code": "40",
+    "folder": "40_nghe_an",
+    "province": "Nghệ An",
+    "display_name": "Tỉnh Nghệ An",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Nghệ An"
+    ],
+    "area_km2": 16486.5,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Nghệ An",
+    "bbox": [
+      103.872845,
+      18.553563,
+      105.804233,
+      19.997322
+    ],
+    "full_bbox": [
+      103.872845,
+      18.553563,
+      105.804233,
+      19.997322
+    ],
+    "center": [
+      19.275443,
+      104.838539
+    ]
+  },
+  "Hà Tĩnh": {
+    "code": "42",
+    "folder": "42_ha_tinh",
+    "province": "Hà Tĩnh",
+    "display_name": "Tỉnh Hà Tĩnh",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Hà Tĩnh"
+    ],
+    "area_km2": 5994.45,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Hà Tĩnh",
+    "bbox": [
+      105.102024,
+      17.914372,
+      106.508304,
+      18.806728
+    ],
+    "full_bbox": [
+      105.102024,
+      17.914372,
+      106.508304,
+      18.806728
+    ],
+    "center": [
+      18.36055,
+      105.805164
+    ]
+  },
+  "Quảng Trị": {
+    "code": "44",
+    "folder": "44_quang_tri",
+    "province": "Quảng Trị",
+    "display_name": "Tỉnh Quảng Trị",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Quảng Trị",
+      "Tỉnh Quảng Bình"
+    ],
+    "area_km2": 12700,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Quảng Trị",
+    "bbox": [
+      105.606055,
+      16.300464,
+      107.385952,
+      18.090919
+    ],
+    "full_bbox": [
+      105.606055,
+      16.300464,
+      107.385952,
+      18.090919
+    ],
+    "center": [
+      17.195692,
+      106.496004
+    ]
+  },
+  "Huế": {
+    "code": "46",
+    "folder": "46_hue",
+    "province": "Huế",
+    "display_name": "Thành phố Huế",
+    "administrative_level": "Thành phố trực thuộc trung ương",
+    "merged_from": [
+      "Thành phố Huế"
+    ],
+    "area_km2": 4947.11,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Thành phố Huế",
+    "bbox": [
+      107.03254,
+      15.996149,
+      108.192161,
+      16.743931
+    ],
+    "full_bbox": [
+      107.03254,
+      15.996149,
+      108.192161,
+      16.743931
+    ],
+    "center": [
+      16.37004,
+      107.61235
+    ]
+  },
+  "Đà Nẵng": {
+    "code": "48",
+    "folder": "48_da_nang",
+    "province": "Đà Nẵng",
+    "display_name": "Thành phố Đà Nẵng",
+    "administrative_level": "Thành phố trực thuộc trung ương",
+    "merged_from": [
+      "Thành phố Đà Nẵng",
+      "Tỉnh Quảng Nam"
+    ],
+    "area_km2": 11859.59,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Thành phố Đà Nẵng",
+    "bbox": [
+      107.208588,
+      14.953287,
+      108.736995,
+      16.22671
+    ],
+    "full_bbox": [
+      107.208588,
+      14.953287,
+      112.736122,
+      17.120279
+    ],
+    "center": [
+      15.589999,
+      107.972791
+    ]
+  },
+  "Quảng Ngãi": {
+    "code": "51",
+    "folder": "51_quang_ngai",
+    "province": "Quảng Ngãi",
+    "display_name": "Tỉnh Quảng Ngãi",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Quảng Ngãi",
+      "Tỉnh Kon Tum"
+    ],
+    "area_km2": 14832.55,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Quảng Ngãi",
+    "bbox": [
+      107.331266,
+      13.923521,
+      109.142641,
+      15.433333
+    ],
+    "full_bbox": [
+      107.331266,
+      13.923521,
+      109.142641,
+      15.433333
+    ],
+    "center": [
+      14.678427,
+      108.236953
+    ]
+  },
+  "Gia Lai": {
+    "code": "52",
+    "folder": "52_gia_lai",
+    "province": "Gia Lai",
+    "display_name": "Tỉnh Gia Lai",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Gia Lai",
+      "Tỉnh Bình Định"
+    ],
+    "area_km2": 21576.53,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Gia Lai",
+    "bbox": [
+      107.448344,
+      12.997231,
+      109.29687,
+      14.703668
+    ],
+    "full_bbox": [
+      107.448344,
+      12.997231,
+      109.29687,
+      14.703668
+    ],
+    "center": [
+      13.850449,
+      108.372607
+    ]
+  },
+  "Khánh Hòa": {
+    "code": "56",
+    "folder": "56_khanh_hoa",
+    "province": "Khánh Hòa",
+    "display_name": "Tỉnh Khánh Hòa",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Khánh Hòa",
+      "Tỉnh Ninh Thuận"
+    ],
+    "area_km2": 8555.86,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Khánh Hòa",
+    "bbox": [
+      108.549378,
+      11.307812,
+      109.459488,
+      12.869092
+    ],
+    "full_bbox": [
+      108.549378,
+      7.183812,
+      117.827998,
+      12.869092
+    ],
+    "center": [
+      12.088452,
+      109.004433
+    ]
+  },
+  "Đắk Lắk": {
+    "code": "66",
+    "folder": "66_dak_lak",
+    "province": "Đắk Lắk",
+    "display_name": "Tỉnh Đắk Lắk",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Đắk Lắk",
+      "Tỉnh Phú Yên"
+    ],
+    "area_km2": 18096.4,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Đắk Lắk",
+    "bbox": [
+      107.482394,
+      12.161823,
+      109.457014,
+      13.695583
+    ],
+    "full_bbox": [
+      107.482394,
+      12.161823,
+      109.457014,
+      13.695583
+    ],
+    "center": [
+      12.928703,
+      108.469704
+    ]
+  },
+  "Lâm Đồng": {
+    "code": "68",
+    "folder": "68_lam_dong",
+    "province": "Lâm Đồng",
+    "display_name": "Tỉnh Lâm Đồng",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Lâm Đồng",
+      "Tỉnh Đắk Nông",
+      "Tỉnh Bình Thuận"
+    ],
+    "area_km2": 24233.07,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Lâm Đồng",
+    "bbox": [
+      107.203486,
+      10.486296,
+      108.96677,
+      12.813424
+    ],
+    "full_bbox": [
+      107.203486,
+      10.486296,
+      108.96677,
+      12.813424
+    ],
+    "center": [
+      11.64986,
+      108.085128
+    ]
+  },
+  "Đồng Nai": {
+    "code": "75",
+    "folder": "75_dong_nai",
+    "province": "Đồng Nai",
+    "display_name": "Tỉnh Đồng Nai",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Đồng Nai",
+      "Tỉnh Bình Phước"
+    ],
+    "area_km2": 12737.18,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Đồng Nai",
+    "bbox": [
+      106.411796,
+      10.579703,
+      107.575787,
+      12.300009
+    ],
+    "full_bbox": [
+      106.411796,
+      10.579703,
+      107.575787,
+      12.300009
+    ],
+    "center": [
+      11.439856,
+      106.993792
+    ]
+  },
+  "TP. Hồ Chí Minh": {
+    "code": "79",
+    "folder": "79_ho_chi_minh",
+    "province": "TP. Hồ Chí Minh",
+    "display_name": "Thành phố Hồ Chí Minh",
+    "administrative_level": "Thành phố trực thuộc trung ương",
+    "merged_from": [
+      "Thành phố Hồ Chí Minh",
+      "Tỉnh Bình Dương",
+      "Tỉnh Bà Rịa - Vũng Tàu"
+    ],
+    "area_km2": 6772.59,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Thành phố Hồ Chí Minh",
+    "bbox": [
+      106.327727,
+      10.321274,
+      107.56973,
+      11.502677
+    ],
+    "full_bbox": [
+      106.327727,
+      8.631498,
+      107.56973,
+      11.502677
+    ],
+    "center": [
+      10.911976,
+      106.948729
+    ]
+  },
+  "Tây Ninh": {
+    "code": "80",
+    "folder": "80_tay_ninh",
+    "province": "Tây Ninh",
+    "display_name": "Tỉnh Tây Ninh",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Tây Ninh",
+      "Tỉnh Long An"
+    ],
+    "area_km2": 8536.44,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Tây Ninh",
+    "bbox": [
+      105.499718,
+      10.395975,
+      106.745673,
+      11.783892
+    ],
+    "full_bbox": [
+      105.499718,
+      10.395975,
+      106.745673,
+      11.783892
+    ],
+    "center": [
+      11.089934,
+      106.122695
+    ]
+  },
+  "Đồng Tháp": {
+    "code": "82",
+    "folder": "82_dong_thap",
+    "province": "Đồng Tháp",
+    "display_name": "Tỉnh Đồng Tháp",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Đồng Tháp",
+      "Tỉnh Tiền Giang"
+    ],
+    "area_km2": 5938.64,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Đồng Tháp",
+    "bbox": [
+      105.186424,
+      10.135172,
+      106.812184,
+      10.974078
+    ],
+    "full_bbox": [
+      105.186424,
+      10.135172,
+      106.812184,
+      10.974078
+    ],
+    "center": [
+      10.554625,
+      105.999304
+    ]
+  },
+  "Vĩnh Long": {
+    "code": "86",
+    "folder": "86_vinh_long",
+    "province": "Vĩnh Long",
+    "display_name": "Tỉnh Vĩnh Long",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Vĩnh Long",
+      "Tỉnh Bến Tre",
+      "Tỉnh Trà Vinh"
+    ],
+    "area_km2": 6296.2,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Vĩnh Long",
+    "bbox": [
+      105.68095,
+      9.528662,
+      106.848014,
+      10.341755
+    ],
+    "full_bbox": [
+      105.68095,
+      9.528662,
+      106.848014,
+      10.341755
+    ],
+    "center": [
+      9.935208,
+      106.264482
+    ]
+  },
+  "An Giang": {
+    "code": "91",
+    "folder": "91_an_giang",
+    "province": "An Giang",
+    "display_name": "Tỉnh An Giang",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh An Giang",
+      "Tỉnh Kiên Giang"
+    ],
+    "area_km2": 9888.91,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh An Giang",
+    "bbox": [
+      103.830742,
+      9.384253,
+      105.573884,
+      10.963408
+    ],
+    "full_bbox": [
+      102.877703,
+      9.286736,
+      105.573884,
+      10.963408
+    ],
+    "center": [
+      10.17383,
+      104.702313
+    ]
+  },
+  "Cần Thơ": {
+    "code": "92",
+    "folder": "92_can_tho",
+    "province": "Cần Thơ",
+    "display_name": "Thành phố Cần Thơ",
+    "administrative_level": "Thành phố trực thuộc trung ương",
+    "merged_from": [
+      "Thành phố Cần Thơ",
+      "Tỉnh Sóc Trăng",
+      "Tỉnh Hậu Giang"
+    ],
+    "area_km2": 6360.83,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Thành phố Cần Thơ",
+    "bbox": [
+      105.223977,
+      9.246475,
+      106.301682,
+      10.326026
+    ],
+    "full_bbox": [
+      105.223977,
+      9.246475,
+      106.301682,
+      10.326026
+    ],
+    "center": [
+      9.786251,
+      105.76283
+    ]
+  },
+  "Cà Mau": {
+    "code": "96",
+    "folder": "96_ca_mau",
+    "province": "Cà Mau",
+    "display_name": "Tỉnh Cà Mau",
+    "administrative_level": "Tỉnh",
+    "merged_from": [
+      "Tỉnh Cà Mau",
+      "Tỉnh Bạc Liêu"
+    ],
+    "area_km2": 7942.39,
+    "road_management_authority": "Sở Xây dựng / Sở GTVT Tỉnh Cà Mau",
+    "bbox": [
+      104.520498,
+      8.413653,
+      105.858648,
+      9.637633
+    ],
+    "full_bbox": [
+      104.520498,
+      8.413653,
+      105.858648,
+      9.637633
+    ],
+    "center": [
+      9.025643,
+      105.189573
+    ]
+  }
+}

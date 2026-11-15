@@ -3,6 +3,7 @@ import { FiRotateCcw, FiCompass, FiSearch, FiX, FiLoader } from 'react-icons/fi'
 import { fetchAdministrativeHierarchy } from '../../services/mapAdminService';
 import { UI_COLORS } from '../../constants/statusColors';
 import { useAuth } from '../../hooks/useAuth';
+import { normalizeProvinceName } from '../../utils/formatters';
 
 export type AdministrativeFilterValues = {
   province?: string;
@@ -35,6 +36,8 @@ type Props = {
   totalResults?: number;
   isLoadingResults?: boolean;
   onReset?: () => void;
+  compactToolbar?: boolean;
+  hideResetButton?: boolean;
 };
 
 export default function AdministrativeFilterBar({
@@ -49,6 +52,8 @@ export default function AdministrativeFilterBar({
   totalResults,
   isLoadingResults = false,
   onReset,
+  compactToolbar = false,
+  hideResetButton = false,
 }: Props) {
   const {
     managedProvince: authManagedProvince,
@@ -146,7 +151,14 @@ export default function AdministrativeFilterBar({
     if (!activeValues.province) {
       return null;
     }
-    return provinces.find((p) => p.name === activeValues.province) || null;
+    const targetNorm = normalizeProvinceName(activeValues.province) || activeValues.province;
+    return (
+      provinces.find(
+        (p) =>
+          p.name === activeValues.province ||
+          normalizeProvinceName(p.name) === targetNorm,
+      ) || null
+    );
   }, [provinces, activeValues.province]);
 
   // Available districts: all districts across all provinces if no province selected, or current province districts
@@ -269,24 +281,35 @@ export default function AdministrativeFilterBar({
   );
 
   const selectWrapperStyle = isCompact
-    ? { ...styles.selectWrapper, minWidth: 70, flex: '1 1 95px' }
-    : styles.selectWrapper;
+    ? { ...styles.selectWrapper, minWidth: 118, maxWidth: 'none', flex: '1 1 calc(50% - 4px)' }
+    : compactToolbar
+      ? { ...styles.selectWrapper, minWidth: 84, maxWidth: 180, flex: '1 1 0%' }
+      : styles.selectWrapper;
   const searchWrapperStyle = isCompact
-    ? { ...styles.searchWrapper, minWidth: 75, flex: '1 1 100px' }
-    : styles.searchWrapper;
+    ? { ...styles.searchWrapper, minWidth: 135, maxWidth: 'none', flex: '1 1 100%' }
+    : compactToolbar
+      ? { ...styles.searchWrapper, minWidth: 96, maxWidth: 195, flex: '1.15 1 0%' }
+      : styles.searchWrapper;
+  const containerStyle = {
+    ...styles.container,
+    ...(compactToolbar ? styles.toolbarModeContainer : null),
+    ...(isCompact ? styles.compactContainer : null),
+  };
+  const controlsGridStyle = compactToolbar && !isCompact
+    ? { ...styles.controlsGrid, flexWrap: 'nowrap' as const, width: '100%' }
+    : styles.controlsGrid;
 
   return (
     <div
       className={`admin-hierarchy-filter-bar ${className}`}
-      style={{
-        ...styles.container,
-        ...(isCompact ? styles.compactContainer : null),
-      }}
+      style={containerStyle}
     >
-      <div style={styles.controlsGrid}>
+      <div style={controlsGridStyle}>
         <div style={styles.titleWrap} title="Lọc địa giới hành chính">
           <FiCompass size={15} color={UI_COLORS.primary} style={{ flexShrink: 0 }} />
-          {!isCompact ? <span className="road-admin-filter-bar-title" style={styles.title}>Địa giới:</span> : null}
+          {!isCompact && !compactToolbar ? (
+            <span className="road-admin-filter-bar-title" style={styles.title}>Địa giới:</span>
+          ) : null}
         </div>
 
         {/* 1. Tỉnh / Thành phố */}
@@ -302,7 +325,7 @@ export default function AdministrativeFilterBar({
               title={`Vùng quản lý cố định: ${lockedProvince}`}
             >
               <option value={lockedProvince}>
-                🗺️ {lockedProvince} (Vùng quản lý)
+                {lockedProvince} (Vùng QL)
               </option>
             </select>
           </div>
@@ -343,7 +366,7 @@ export default function AdministrativeFilterBar({
           >
             {lockedDistrict ? (
               <option value={lockedDistrict}>
-                🔒 {lockedDistrict} (Địa bàn quản lý)
+                {lockedDistrict} (Địa bàn)
               </option>
             ) : (
               <>
@@ -442,7 +465,7 @@ export default function AdministrativeFilterBar({
         )}
 
         {/* 6. Reset Action */}
-        {hasFilterActive ? (
+        {hasFilterActive && !hideResetButton ? (
           <button
             type="button"
             onClick={handleReset}
@@ -463,9 +486,9 @@ const styles: Record<string, React.CSSProperties> = {
   container: {
     display: 'flex',
     alignItems: 'center',
-    flexWrap: 'nowrap',
+    flexWrap: 'wrap',
     gap: 6,
-    padding: '4px 8px',
+    padding: '5px 8px',
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     borderWidth: 1,
@@ -477,8 +500,13 @@ const styles: Record<string, React.CSSProperties> = {
     boxSizing: 'border-box',
   },
   compactContainer: {
-    padding: '3px 6px',
-    gap: 4,
+    padding: '4px 6px',
+    gap: 5,
+  },
+  toolbarModeContainer: {
+    width: '100%',
+    padding: '4px 6px',
+    gap: 5,
   },
   titleWrap: {
     display: 'flex',
@@ -499,21 +527,26 @@ const styles: Record<string, React.CSSProperties> = {
   controlsGrid: {
     display: 'flex',
     alignItems: 'center',
-    flexWrap: 'nowrap',
+    flexWrap: 'wrap',
     gap: 6,
-    flex: 1,
+    flex: '0 1 auto',
     minWidth: 0,
+    maxWidth: '100%',
   },
   selectWrapper: {
     position: 'relative',
-    minWidth: 78,
-    maxWidth: 155,
-    flex: '1 1 105px',
+    minWidth: 128,
+    maxWidth: 215,
+    flex: '1 1 140px',
   },
   select: {
     width: '100%',
-    height: 34,
-    padding: '0 6px',
+    minWidth: 0,
+    minHeight: 34,
+    height: 'auto',
+    lineHeight: '16px',
+    padding: '8px 20px 8px 8px',
+    boxSizing: 'border-box',
     fontSize: 12,
     fontWeight: 600,
     color: UI_COLORS.text,
@@ -524,7 +557,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 8,
     outline: 'none',
     cursor: 'pointer',
-    transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
+    transition: 'border-color 0.15s ease, background-color 0.15s ease',
     textOverflow: 'ellipsis',
     overflow: 'hidden',
     whiteSpace: 'nowrap',
@@ -533,20 +566,18 @@ const styles: Record<string, React.CSSProperties> = {
     borderColor: UI_COLORS.primary,
     backgroundColor: '#F0F7FF',
     color: UI_COLORS.primary,
-    fontWeight: 700,
   },
   selectLocked: {
     backgroundColor: '#F1F5F9',
     borderColor: '#94A3B8',
     color: '#334155',
-    fontWeight: 700,
     cursor: 'not-allowed',
   },
   searchWrapper: {
     position: 'relative',
-    minWidth: 82,
-    maxWidth: 165,
-    flex: '1 1 110px',
+    minWidth: 140,
+    maxWidth: 220,
+    flex: '1 1 155px',
     display: 'flex',
     alignItems: 'center',
   },
@@ -558,9 +589,10 @@ const styles: Record<string, React.CSSProperties> = {
   },
   input: {
     width: '100%',
+    minWidth: 0,
     height: 34,
     paddingLeft: 26,
-    paddingRight: 22,
+    paddingRight: 24,
     fontSize: 12,
     fontWeight: 500,
     color: UI_COLORS.text,
@@ -578,7 +610,6 @@ const styles: Record<string, React.CSSProperties> = {
     borderColor: UI_COLORS.primary,
     backgroundColor: '#F0F7FF',
     color: UI_COLORS.primary,
-    fontWeight: 700,
   },
   clearSearchBtn: {
     position: 'absolute',

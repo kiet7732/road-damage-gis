@@ -116,6 +116,7 @@ export default function MapFilterPanel({
           {Object.keys(STATUS_COLORS)
             .filter((key) => ['pending', 'processing', 'repaired'].includes(key))
             .map((key) => {
+              const color = STATUS_COLORS[key];
               const isSelected = filters?.status === key;
               return (
                 <button
@@ -123,18 +124,25 @@ export default function MapFilterPanel({
                   type="button"
                   onClick={() => handleStatusChange(isSelected ? '' : key)}
                   style={{
-                    border: isSelected ? `2px solid ${STATUS_COLORS[key]?.dot || '#0F52BA'}` : '2px solid transparent',
-                    borderRadius: 999,
-                    background: 'none',
-                    padding: 1,
-                    cursor: 'pointer',
-                    opacity: filters?.status && !isSelected ? 0.45 : 1,
-                    transform: isSelected ? 'scale(1.05)' : 'none',
-                    transition: 'all 0.15s ease',
+                    ...styles.statusChipButton,
+                    color: color?.text || UI_COLORS.text,
+                    background: isSelected ? color?.background || '#F0F7FF' : color?.background || UI_COLORS.surfaceMuted,
+                    borderColor: isSelected ? color?.dot || UI_COLORS.primary : color?.border || UI_COLORS.border,
+                    boxShadow: isSelected ? `0 0 0 1px ${color?.dot || UI_COLORS.primary}` : 'none',
+                    opacity: filters?.status && !isSelected ? 0.5 : 1,
                   }}
-                  title={isSelected ? 'Bỏ chọn trạng thái này' : `Lọc theo: ${STATUS_COLORS[key]?.label}`}
+                  title={isSelected ? 'Bỏ chọn trạng thái này' : `Lọc theo: ${color?.label}`}
                 >
-                  <StatusBadge status={key} size="sm" />
+                  <span
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: 999,
+                      backgroundColor: color?.dot || UI_COLORS.primary,
+                      flexShrink: 0,
+                    }}
+                  />
+                  <span style={styles.statusChipLabel}>{color?.label}</span>
                 </button>
               );
             })}
@@ -327,8 +335,10 @@ const styles = {
   },
   select: {
     minHeight: 38,
-    height: 38,
-    padding: '0 10px',
+    height: 'auto',
+    lineHeight: '20px',
+    padding: '8px 10px',
+    boxSizing: 'border-box',
     borderRadius: 10,
     border: `1px solid ${UI_COLORS.border}`,
     background: UI_COLORS.surface,
@@ -340,6 +350,27 @@ const styles = {
     display: 'flex',
     flexWrap: 'wrap',
     gap: 6,
+  },
+  statusChipButton: {
+    minHeight: 30,
+    flex: '1 1 auto',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    padding: '5px 8px',
+    borderRadius: 999,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    fontSize: 11,
+    fontWeight: 700,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    transition: 'opacity 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease',
+    boxSizing: 'border-box',
+  },
+  statusChipLabel: {
+    whiteSpace: 'nowrap',
   },
   actionSection: {
     display: 'grid',

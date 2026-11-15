@@ -1,13 +1,21 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import EmptyState from '../../components/EmptyState';
 import { ReportCardSkeleton } from '../../components/Skeleton';
 import StateMessage from '../../components/StateMessage';
 import StatusBadge from '../../components/StatusBadge';
 import { colors, radius, spacing } from '../../constants/theme';
-import { fetchReportHistory, getReportHistoryErrorMessage } from '../../services/reportService';
+import {
+  fetchReportHistory,
+  fetchUserNotifications,
+  getReportHistoryErrorMessage,
+  hasMeaningfulProcessingUpdate,
+  markAllNotificationsAsRead,
+  markNotificationAsRead,
+  type UserNotificationItem,
+} from '../../services/reportService';
 import type { RootStackParamList } from '../../types/navigation';
 import type { Report } from '../../types/roadDamage';
 
@@ -30,6 +38,8 @@ type ReportUpdateItem = {
 export default function ProcessingUpdatesScreen({ navigation }: ProcessingUpdatesScreenProps) {
   const insets = useSafeAreaInsets();
   const [reports, setReports] = useState<Report[]>([]);
+  const [notifications, setNotifications] = useState<UserNotificationItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -49,13 +59,20 @@ export default function ProcessingUpdatesScreen({ navigation }: ProcessingUpdate
     setError('');
 
     try {
-      const nextReports = await fetchReportHistory();
+      const [nextReports, notifResult] = await Promise.all([
+        fetchReportHistory(),
+        fetchUserNotifications().catch(() => null),
+      ]);
 
       if (!isMountedRef.current || latestRequestIdRef.current !== requestId) {
         return;
       }
 
       setReports(nextReports);
+      if (notifResult) {
+        setNotifications(notifResult.items);
+        setUnreadCount(notifResult.unread_count);
+      }
     } catch (loadError) {
       if (!isMountedRef.current || latestRequestIdRef.current !== requestId) {
         return;
@@ -70,6 +87,28 @@ export default function ProcessingUpdatesScreen({ navigation }: ProcessingUpdate
     }
   }, []);
 
+  const handleMarkNotificationRead = useCallback(async (notificationId: number) => {
+    try {
+      await markNotificationAsRead(notificationId);
+      setNotifications((prev) =>
+        prev.map((item) => (item.id === notificationId ? { ...item, is_read: true } : item)),
+      );
+      setUnreadCount((prev) => Math.max(0, prev - 1));
+    } catch {
+      // Ignore transient mark-read errors.
+    }
+  }, []);
+
+  const handleMarkAllRead = useCallback(async () => {
+    try {
+      await markAllNotificationsAsRead();
+      setNotifications((prev) => prev.map((item) => ({ ...item, is_read: true })));
+      setUnreadCount(0);
+    } catch {
+      // Ignore transient mark-all errors.
+    }
+  }, []);
+
   useEffect(() => {
     void loadReports();
 
@@ -81,16 +120,12 @@ export default function ProcessingUpdatesScreen({ navigation }: ProcessingUpdate
   const updates = useMemo<ReportUpdateItem[]>(() => {
     return reports
       .map((report) => {
-        const updatedAtRaw = report.updatedAtRaw ?? report.createdAtRaw ?? '';
-        const createdAtRaw = report.createdAtRaw ?? '';
-        const hasMeaningfulUpdate =
-          Boolean(updatedAtRaw) &&
-          Boolean(createdAtRaw) &&
-          updatedAtRaw !== createdAtRaw;
-
-        if (!hasMeaningfulUpdate) {
+        if (!hasMeaningfulProcessingUpdate(report)) {
           return null;
         }
+
+        const updatedAtRaw = report.updatedAtRaw ?? report.createdAtRaw ?? '';
+        const createdAtRaw = report.createdAtRaw ?? '';
 
         return {
           id: `${report.id}-${updatedAtRaw || report.createdAt}`,
@@ -127,13 +162,68 @@ export default function ProcessingUpdatesScreen({ navigation }: ProcessingUpdate
           />
         }
         ListHeaderComponent={
-          <View style={styles.headerCard}>
-            <Text selectable style={styles.headerTitle}>
-              Cập nhật xử lý
-            </Text>
-            <Text selectable style={styles.headerSubtitle}>
-              Theo dõi các thay đổi mới từ phía quản lý.
-            </Text>
+          <View style={styles.headerWrapper}>
+            <View style={styles.headerCard}>
+              <Text selectable style={styles.headerTitle}>
+                Cập nhật xử lý
+              </Text>
+              <Text selectable style={styles.headerSubtitle}>
+                Theo dõi thay đổi xử lý và thông báo khu vực hạn chế phản ánh.
+              </Text>
+            </View>
+
+            {notifications.length > 0 ? (
+              <View style={styles.notificationsSection}>
+                <View style={styles.notificationsHeaderRow}>
+                  <Text selectable style={styles.notificationsSectionTitle}>
+                    Thông báo hệ thống ({notifications.length})
+                  </Text>
+                  {unreadCount > 0 ? (
+                    <Pressable onPress={() => void handleMarkAllRead()}>
+                      <Text style={styles.markAllReadLink}>Đánh dấu đã đọc hết</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {notifications.map((notif) => (
+                  <Pressable
+                    key={String(notif.id)}
+                    onPress={() => {
+                      if (!notif.is_read) {
+                        void handleMarkNotificationRead(notif.id);
+                      }
+                    }}
+                    style={[
+                      styles.notificationCard,
+                      !notif.is_read ? styles.notificationCardUnread : null,
+                    ]}
+                  >
+                    <View style={styles.updateTopRow}>
+                      <View
+                        style={[
+                          styles.notificationIndicator,
+                          notif.is_read ? styles.notificationIndicatorRead : null,
+                        ]}
+                      />
+                      <Text selectable numberOfLines={2} style={styles.notificationTitle}>
+                        {notif.title}
+                      </Text>
+                      {!notif.is_read ? (
+                        <View style={styles.unreadPill}>
+                          <Text style={styles.unreadPillText}>Mới</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text selectable style={styles.notificationMessage}>
+                      {notif.message}
+                    </Text>
+                    <Text selectable style={styles.updateTime}>
+                      {new Date(notif.created_at).toLocaleString('vi-VN')}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
           </View>
         }
         renderItem={({ item }) => (
@@ -178,7 +268,7 @@ export default function ProcessingUpdatesScreen({ navigation }: ProcessingUpdate
               />
             ) : null}
 
-            {!isLoading && !error && updates.length === 0 ? (
+            {!isLoading && !error && updates.length === 0 && notifications.length === 0 ? (
           <EmptyState
             icon="notifications-outline"
             title="Chưa có cập nhật mới"
@@ -298,6 +388,71 @@ const styles = StyleSheet.create({
   updateLink: {
     color: colors.primary,
     fontSize: 12,
+    fontWeight: '800',
+  },
+  headerWrapper: {
+    gap: spacing.md,
+  },
+  notificationsSection: {
+    gap: spacing.sm,
+  },
+  notificationsHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  notificationsSectionTitle: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  markAllReadLink: {
+    color: colors.primary,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  notificationCard: {
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: spacing.xs,
+  },
+  notificationCardUnread: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  notificationIndicator: {
+    width: 10,
+    height: 10,
+    borderRadius: radius.full,
+    backgroundColor: colors.danger,
+  },
+  notificationIndicatorRead: {
+    backgroundColor: colors.textMuted,
+  },
+  notificationTitle: {
+    flex: 1,
+    color: colors.danger,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  notificationMessage: {
+    color: colors.text,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  unreadPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radius.full,
+    backgroundColor: colors.danger,
+  },
+  unreadPillText: {
+    color: '#FFFFFF',
+    fontSize: 11,
     fontWeight: '800',
   },
 });

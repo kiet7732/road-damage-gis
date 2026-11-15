@@ -34,6 +34,13 @@ const clearStoredTokens = async (): Promise<void> => {
 export const MOBILE_APP_AUTH_CONTEXT_HEADER = 'X-Auth-Context';
 export const MOBILE_APP_AUTH_CONTEXT_VALUE = 'mobile-app';
 
+type SessionResetHandler = () => void | Promise<void>;
+let sessionResetHandler: SessionResetHandler | null = null;
+
+export const setSessionResetHandler = (handler: SessionResetHandler | null): void => {
+  sessionResetHandler = handler;
+};
+
 // 1. Tự động kết nối bộ lưu trữ an toàn SecureStore vào apiClient ngay khi nạp module
 setAuthTokenStorage(mobileSecureTokenStorage);
 apiClient.defaults.withCredentials = false;
@@ -105,6 +112,7 @@ export const configureMobileApiClient = (
 
   setAuthFailureHandler(async () => {
     await clearStoredTokens();
+    await sessionResetHandler?.();
     await onUnauthorized?.();
   });
 };

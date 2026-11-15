@@ -43,6 +43,7 @@ const AccountPage = lazyWithRetry(() => import('../pages/Account/AccountPage'));
 const DamageMapPage = lazyWithRetry(() => import('../pages/MapManagement/DamageMapPage'));
 const ReportDetailPage = lazyWithRetry(() => import('../pages/Reports/ReportDetailPage'));
 const ReportsPage = lazyWithRetry(() => import('../pages/Reports/ReportsPage'));
+const RestrictionsManagementPage = lazyWithRetry(() => import('../pages/Restrictions/RestrictionsManagementPage'));
 const StatisticsPage = lazyWithRetry(() => import('../pages/Statistics/StatisticsPage'));
 const UsersManagementPage = lazyWithRetry(() => import('../pages/Users/UsersManagementPage'));
 
@@ -142,6 +143,14 @@ export default function AppRouter({
             element={
               <Suspense fallback={<PageLoadingFallback />}>
                 <StatisticsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="restrictions"
+            element={
+              <Suspense fallback={<PageLoadingFallback />}>
+                <RestrictionsManagementPage />
               </Suspense>
             }
           />

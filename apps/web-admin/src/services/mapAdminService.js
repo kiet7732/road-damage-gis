@@ -98,6 +98,7 @@ export async function fetchAdministrativeHierarchy(scopeKey = '') {
 }
 
 const provinceBoundaryCache = new Map();
+const wardBoundariesCache = new Map();
 
 export async function fetchProvinceBoundaryGis(province) {
   const normalizedKey = (province || '').trim();
@@ -112,6 +113,27 @@ export async function fetchProvinceBoundaryGis(province) {
   });
   if (response && Array.isArray(response.features) && response.features.length > 0) {
     provinceBoundaryCache.set(normalizedKey, response);
+  }
+  return response;
+}
+
+export async function fetchWardBoundariesGis(province, ward = '') {
+  const normalizedProv = (province || '').trim();
+  const normalizedWard = (ward || '').trim();
+  if (!normalizedProv) {
+    return null;
+  }
+  const cacheKey = `${normalizedProv}::${normalizedWard}`;
+  if (wardBoundariesCache.has(cacheKey)) {
+    return wardBoundariesCache.get(cacheKey);
+  }
+  const params = { province: normalizedProv };
+  if (normalizedWard) {
+    params.ward = normalizedWard;
+  }
+  const response = await api.get('/gis/boundaries/wards', { params });
+  if (response && Array.isArray(response.features)) {
+    wardBoundariesCache.set(cacheKey, response);
   }
   return response;
 }
@@ -260,5 +282,26 @@ export async function updateRoadRestrictionStatus(restrictionId, isActive) {
 
 export async function deleteRoadRestriction(restrictionId) {
   return await api.delete(`/gis/road-restrictions/${restrictionId}`);
+}
+
+export async function snapRoadPoint({ latitude, longitude }) {
+  return await api.post('/gis/road-restrictions/snap', {
+    latitude,
+    longitude,
+  });
+}
+
+export async function previewRoadRestrictionRoute({
+  startLatitude,
+  startLongitude,
+  endLatitude,
+  endLongitude,
+}) {
+  return await api.post('/gis/road-restrictions/preview-route', {
+    start_latitude: startLatitude,
+    start_longitude: startLongitude,
+    end_latitude: endLatitude,
+    end_longitude: endLongitude,
+  });
 }
 

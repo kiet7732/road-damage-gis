@@ -123,28 +123,48 @@ export default function EngineerCameraView({
         }
       }
 
-      const snapshotLat = currentGps?.latitude ?? task.gps.latitude;
-      const snapshotLng = currentGps?.longitude ?? task.gps.longitude;
-      const snapshotAcc = currentGps?.accuracy ?? task.gps.accuracy ?? 5;
+      let deviceGps = currentGps;
+      if (!deviceGps) {
+        try {
+          const { status } = await Location.getForegroundPermissionsAsync();
+          if (status === 'granted') {
+            const loc = await Promise.race([
+              Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+            ]);
+            if (loc?.coords) {
+              deviceGps = {
+                latitude: loc.coords.latitude,
+                longitude: loc.coords.longitude,
+                accuracy: Math.round(loc.coords.accuracy ?? 0),
+              };
+            }
+          }
+        } catch {
+          // Ignore GPS fetch failure
+        }
+      }
 
-      const photoWithExifUri = await embedGisExifToPhoto(
-        optimized.uri,
-        {
-          latitude: snapshotLat,
-          longitude: snapshotLng,
-          accuracy: snapshotAcc,
-          capturedAt: new Date().toISOString(),
-          source: 'camera_gps',
-        },
-        {
-          source: 'engineer_survey',
-          task_id: task.id,
-        },
-      );
+      const finalPhotoUri = deviceGps
+        ? await embedGisExifToPhoto(
+            optimized.uri,
+            {
+              latitude: deviceGps.latitude,
+              longitude: deviceGps.longitude,
+              accuracy: deviceGps.accuracy,
+              capturedAt: new Date().toISOString(),
+              source: 'camera_gps',
+            },
+            {
+              source: 'engineer_survey',
+              task_id: task.id,
+            },
+          )
+        : optimized.uri;
 
       if (isMountedRef.current) {
         setIsCapturing(false);
-        onCapturePhoto(photoWithExifUri);
+        onCapturePhoto(finalPhotoUri);
       }
     } catch (err) {
       if (isMountedRef.current) {

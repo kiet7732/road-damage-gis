@@ -74,7 +74,9 @@ export default function ManualReviewReportsScreen({
 
   const renderReport = ({ item }: { item: Report }) => {
     const damageLabel =
-      getDamageTypeDisplayLabel(item.type) ?? damageTypeTheme[item.type]?.label ?? item.type;
+      (item.type
+        ? getDamageTypeDisplayLabel(item.type) ?? damageTypeTheme[item.type]?.label ?? item.type
+        : null) ?? 'Chưa xác định (chờ kiểm tra thủ công)';
 
     return (
       <Pressable

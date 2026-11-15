@@ -3,7 +3,7 @@ import { UI_COLORS } from '../../constants/statusColors';
 
 export default function ReportTimelineCard({ historyItems = [] }) {
   return (
-    <Panel title="Lịch sử tác nghiệp & Kiểm toán hiện trường">
+    <Panel title="Lịch sử xử lý">
       <div style={styles.timeline}>
         {historyItems.map((item) => {
           let dotBg = UI_COLORS.primary;

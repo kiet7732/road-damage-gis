@@ -11,10 +11,16 @@ from app.modules.auth.dependencies import (
     enforce_web_only_role_restriction,
     get_admin_user,
     get_current_user,
+    get_user_managed_province,
+    is_system_admin,
+    is_user_province_restricted,
+    verify_report_spatial_access,
 )
 from app.modules.auth.schemas import AuthUser
 from app.modules.gis.provinces_data import (
     get_province_boundary_geojson,
+    get_ward_boundaries_geojson,
+    list_supported_provinces,
     normalize_province_name,
 )
 from app.modules.gis.repository import GisRepository
@@ -22,14 +28,20 @@ from app.modules.gis.schemas import (
     AdministrativeHierarchyResponse,
     GisReportClusterItem,
     ReportGeoJsonFeatureCollection,
+    RestrictedZoneCheckResponse,
     RoadRestrictionCreate,
     RoadRestrictionItem,
     RoadRestrictionListResponse,
     RoadRestrictionStatusUpdate,
     RoadRestrictionUpdate,
+    RoadRoutePreviewRequest,
+    RoadRoutePreviewResponse,
+    RoadSnapRequest,
+    RoadSnapResponse,
 )
 from app.modules.gis.service import GisService
-from app.modules.reports.schemas import ReportMapListResponse
+from app.modules.reports.repository import ReportRepository
+from app.modules.reports.schemas import ReportMapListResponse, ReporterReportResponse
 
 
 router = APIRouter(tags=["gis"])
@@ -60,6 +72,16 @@ def get_administrative_hierarchy(
     )
 
 
+@router.get("/gis/provinces")
+def get_supported_provinces() -> dict[str, Any]:
+    items = list_supported_provinces()
+    return {
+        "total": len(items),
+        "dataset_source": "Nghị quyết 202/2025/QH15 (34 Tỉnh / Thành phố sau sáp nhập)",
+        "items": items,
+    }
+
+
 @router.get("/gis/boundaries/province")
 def get_province_boundary(
     province: str | None = Query(default=None),
@@ -67,6 +89,16 @@ def get_province_boundary(
 ) -> dict[str, Any]:
     effective_province = enforce_spatial_province_access(current_user, province)
     return get_province_boundary_geojson(effective_province)
+
+
+@router.get("/gis/boundaries/wards")
+def get_ward_boundaries(
+    province: str | None = Query(default=None),
+    ward: str | None = Query(default=None),
+    current_user: AuthUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    effective_province = enforce_spatial_province_access(current_user, province)
+    return get_ward_boundaries_geojson(effective_province, ward=ward)
 
 
 @router.get("/gis/points", response_model=ReportMapListResponse)
@@ -110,6 +142,8 @@ def search_mobile_gis_reports(
     service: GisService = Depends(get_gis_service),
 ) -> ReportGeoJsonFeatureCollection:
     enforce_web_only_role_restriction(current_user)
+    effective_province = enforce_spatial_province_access(current_user, None)
+    role = (current_user.role or "").strip().lower()
     bbox = None
     if min_latitude is not None and min_longitude is not None and max_latitude is not None and max_longitude is not None:
         bbox = (min_longitude, min_latitude, max_longitude, max_latitude)
@@ -117,13 +151,51 @@ def search_mobile_gis_reports(
     return service.search_report_features(
         status=status_filter,
         damage_type=damage_type,
+        province=effective_province,
         district=district,
         ward=ward,
         road_name=road_name,
         exclude_repaired=True,
+        exclude_rejected=role in {"reporter", "citizen", "user", "field_engineer"},
         bbox=bbox,
         limit=limit,
     )
+
+
+@router.get("/gis/reports/{report_id}", response_model=ReporterReportResponse)
+def get_community_gis_report(
+    report_id: str,
+    current_user: AuthUser = Depends(get_current_user),
+) -> ReporterReportResponse:
+    """Chi tiết công khai an toàn của một điểm hư hỏng trên bản đồ cộng đồng (không lộ user_id hay ghi chú nội bộ)."""
+    enforce_web_only_role_restriction(current_user)
+    role = (current_user.role or "").strip().lower()
+    with get_connection() as connection:
+        repo = ReportRepository(connection)
+        report = repo.get_report(report_id, include_admin_fields=False)
+
+    if report is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy phản ánh.",
+        )
+
+    if role in {"reporter", "citizen", "user", "field_engineer"} and (report.status or "").strip().lower() == "rejected":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy phản ánh.",
+        )
+
+    verify_report_spatial_access(
+        current_user,
+        report.district,
+        report_province=report.province,
+        report_latitude=report.latitude,
+        report_longitude=report.longitude,
+        report_formatted_address=report.formatted_address,
+        action_description="truy cập",
+    )
+    return report
 
 
 @router.get("/admin/gis/reports", response_model=ReportGeoJsonFeatureCollection)
@@ -208,22 +280,92 @@ def get_road_restrictions(
     )
 
 
+@router.get("/gis/road-restrictions/check", response_model=RestrictedZoneCheckResponse)
+def check_road_restriction_zone(
+    latitude: float = Query(..., ge=-90, le=90),
+    longitude: float = Query(..., ge=-180, le=180),
+    notify_if_restricted: bool = Query(default=False),
+    current_user: AuthUser = Depends(get_current_user),
+    service: GisService = Depends(get_gis_service),
+) -> RestrictedZoneCheckResponse:
+    return service.check_point_in_restricted_zone(
+        latitude=latitude,
+        longitude=longitude,
+        current_user=current_user,
+        notify_if_restricted=notify_if_restricted,
+    )
+
+
+@router.post("/gis/road-restrictions/snap", response_model=RoadSnapResponse)
+def snap_road_restriction_point(
+    payload: RoadSnapRequest,
+    current_user: AuthUser = Depends(get_admin_user),
+    service: GisService = Depends(get_gis_service),
+) -> RoadSnapResponse:
+    return service.snap_road_point(payload)
+
+
+@router.post("/gis/road-restrictions/preview-route", response_model=RoadRoutePreviewResponse)
+def preview_road_restriction_route(
+    payload: RoadRoutePreviewRequest,
+    current_user: AuthUser = Depends(get_admin_user),
+    service: GisService = Depends(get_gis_service),
+) -> RoadRoutePreviewResponse:
+    return service.preview_road_restriction_route(payload)
+
+
+def _enforce_road_restriction_write_access(
+    current_user: AuthUser,
+    *,
+    target_province: str | None = None,
+    existing_province: str | None = None,
+) -> None:
+    if is_system_admin(current_user):
+        return
+
+    if is_user_province_restricted(current_user):
+        managed = get_user_managed_province(current_user)
+        if not managed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Tài khoản Quản trị viên cấp tỉnh chưa được gán vùng quản lý.",
+            )
+        if existing_province is not None:
+            existing_norm = normalize_province_name(existing_province)
+            if not existing_norm or existing_norm.lower() != managed.lower():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Bạn không có quyền thao tác đoạn đường thuộc tỉnh {existing_province}",
+                )
+        if target_province is not None:
+            target_norm = normalize_province_name(target_province)
+            if not target_norm or target_norm.lower() != managed.lower():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Không có quyền thao tác đoạn đường hạn chế ngoài tỉnh {managed}",
+                )
+        return
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Chỉ Quản trị viên hệ thống hoặc Quản trị viên cấp tỉnh mới có quyền quản lý đoạn đường hạn chế.",
+    )
+
+
 @router.post("/gis/road-restrictions", response_model=RoadRestrictionItem, status_code=status.HTTP_201_CREATED)
 def create_road_restriction(
     payload: RoadRestrictionCreate,
     current_user: AuthUser = Depends(get_admin_user),
     service: GisService = Depends(get_gis_service),
 ) -> RoadRestrictionItem:
-    if current_user.role == "province_officer":
-        managed = normalize_province_name(current_user.managed_province)
-        target = normalize_province_name(payload.province)
-        if managed != target:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Quản trị viên cấp tỉnh chỉ được tạo đoạn đường hạn chế thuộc tỉnh {current_user.managed_province}",
-            )
+    canonical_province = normalize_province_name(payload.province) or payload.province
+    _enforce_road_restriction_write_access(
+        current_user,
+        target_province=canonical_province,
+    )
 
-    return service.create_road_restriction(data=payload, user_id=current_user.id)
+    normalized_payload = payload.model_copy(update={"province": canonical_province})
+    return service.create_road_restriction(data=normalized_payload, user_id=current_user.id)
 
 
 @router.put("/gis/road-restrictions/{restriction_id}", response_model=RoadRestrictionItem)
@@ -240,19 +382,11 @@ def update_road_restriction(
             detail="Không tìm thấy đoạn đường hạn chế",
         )
 
-    if current_user.role == "province_officer":
-        managed = normalize_province_name(current_user.managed_province)
-        existing_prov = normalize_province_name(existing.province)
-        if managed != existing_prov:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Bạn không có quyền chỉnh sửa đoạn đường thuộc tỉnh {existing.province}",
-            )
-        if payload.province and normalize_province_name(payload.province) != managed:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Không được thay đổi tỉnh quản lý sang tỉnh khác",
-            )
+    _enforce_road_restriction_write_access(
+        current_user,
+        existing_province=existing.province,
+        target_province=payload.province if payload.province else None,
+    )
 
     updated = service.update_road_restriction(restriction_id, payload)
     if not updated:
@@ -277,14 +411,10 @@ def update_road_restriction_status(
             detail="Không tìm thấy đoạn đường hạn chế",
         )
 
-    if current_user.role == "province_officer":
-        managed = normalize_province_name(current_user.managed_province)
-        existing_prov = normalize_province_name(existing.province)
-        if managed != existing_prov:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Bạn không có quyền chỉnh sửa đoạn đường thuộc tỉnh {existing.province}",
-            )
+    _enforce_road_restriction_write_access(
+        current_user,
+        existing_province=existing.province,
+    )
 
     updated = service.update_road_restriction_status(restriction_id, payload.is_active)
     if not updated:
@@ -308,14 +438,10 @@ def delete_road_restriction(
             detail="Không tìm thấy đoạn đường hạn chế",
         )
 
-    if current_user.role == "province_officer":
-        managed = normalize_province_name(current_user.managed_province)
-        existing_prov = normalize_province_name(existing.province)
-        if managed != existing_prov:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Bạn không có quyền xóa đoạn đường thuộc tỉnh {existing.province}",
-            )
+    _enforce_road_restriction_write_access(
+        current_user,
+        existing_province=existing.province,
+    )
 
     service.delete_road_restriction(restriction_id)
     return {

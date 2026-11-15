@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import turfBbox from '@turf/bbox';
 import MapFilterPanel from '../../components/MapFilterPanel';
 import WebGisMap from '../../components/WebGisMap';
 import useAsyncData from '../../hooks/useAsyncData';
@@ -15,17 +16,21 @@ import {
   deleteRoadRestriction,
   fetchAdminReportsGis,
   fetchProvinceBoundaryGis,
+  fetchWardBoundariesGis,
   fetchReportClustersGis,
   fetchRoadRestrictions,
   getMapErrorMessage,
+  updateRoadRestriction,
   updateRoadRestrictionStatus,
 } from '../../services/mapAdminService';
 import AdministrativeFilterBar from '../../components/gis/AdministrativeFilterBar';
 import MapReportListOverlay from '../../components/gis/MapReportListOverlay';
 import RoadRestrictionModal from '../../components/gis/RoadRestrictionModal';
 import RoadRestrictionsOverlay from '../../components/gis/RoadRestrictionsOverlay';
+import { computeRestrictionBounds } from '../../components/gis/RoadRestrictionsLayer';
 import MapToolbar from '../../components/gis/MapToolbar';
 import { useAuth } from '../../hooks/useAuth';
+import useRoadRestrictionPicker from '../../hooks/useRoadRestrictionPicker';
 import {
   DISTRICT_CENTERS,
   PROVINCE_CENTERS,
@@ -49,20 +54,20 @@ export default function DamageMapPage() {
     roadName: '',
   }));
   const [provinceBoundaryGeoJson, setProvinceBoundaryGeoJson] = useState(null);
+  const [wardBoundariesGeoJson, setWardBoundariesGeoJson] = useState(null);
+  const [showWardBoundaries, setShowWardBoundaries] = useState(false);
   const [selectedReport, setSelectedReport] = useState(null);
   const [focusNonce, setFocusNonce] = useState(0);
-  const [fitResultsNonce, setFitResultsNonce] = useState(1);
+  const [fitResultsNonce, setFitResultsNonce] = useState(() => (managedProvince ? 0 : 1));
   const [fitBoundsRequest, setFitBoundsRequest] = useState(null);
   const [isReportListOpen, setIsReportListOpen] = useState(false);
 
   // Tuyến đường hạn chế lưu thông (Road restrictions & Start/End Selection)
   const [roadRestrictions, setRoadRestrictions] = useState([]);
+  const [selectedRestrictionId, setSelectedRestrictionId] = useState(null);
   const [isRestrictionsOverlayOpen, setIsRestrictionsOverlayOpen] = useState(false);
-  const [isSelectingRoad, setIsSelectingRoad] = useState(false);
-  const [startPoint, setStartPoint] = useState(null);
-  const [endPoint, setEndPoint] = useState(null);
-  const [isRestrictionModalOpen, setIsRestrictionModalOpen] = useState(false);
   const [loadingRestrictions, setLoadingRestrictions] = useState(false);
+  const restrictionPicker = useRoadRestrictionPicker();
   const [layoutMode, setLayoutMode] = useState(() => {
     if (typeof window === 'undefined') {
       return 'desktop';
@@ -120,11 +125,15 @@ export default function DamageMapPage() {
   const activeProvinceForBoundary = managedProvince || adminFilters.province || '';
 
   const handleFitProvinceBoundary = useCallback((targetProvince, boundaryData) => {
-    const bbox =
-      boundaryData?.bbox ||
-      PROVINCE_CENTERS[targetProvince]?.bbox ||
-      PROVINCE_BOUNDARIES_FALLBACK[targetProvince]?.bbox;
-    const normalized = normalizeBounds(bbox);
+    let computedBbox = boundaryData?.bbox || PROVINCE_CENTERS[targetProvince]?.bbox || PROVINCE_BOUNDARIES_FALLBACK[targetProvince]?.bbox;
+    if (!computedBbox && boundaryData?.features?.length) {
+      try {
+        computedBbox = turfBbox(boundaryData);
+      } catch {
+        computedBbox = null;
+      }
+    }
+    const normalized = normalizeBounds(computedBbox);
     if (normalized) {
       setFitBoundsRequest({
         bounds: normalized,
@@ -183,6 +192,37 @@ export default function DamageMapPage() {
     adminFilters.roadName,
     handleFitProvinceBoundary,
   ]);
+
+  useEffect(() => {
+    const shouldFetchWards =
+      Boolean(activeProvinceForBoundary) &&
+      Boolean(provinceBoundaryGeoJson?.wards_available) &&
+      (showWardBoundaries || Boolean(adminFilters.ward));
+
+    if (!shouldFetchWards) {
+      if (!activeProvinceForBoundary || !provinceBoundaryGeoJson?.wards_available) {
+        setWardBoundariesGeoJson(null);
+      }
+      return undefined;
+    }
+
+    let isCancelled = false;
+    fetchWardBoundariesGis(activeProvinceForBoundary)
+      .then((res) => {
+        if (!isCancelled && res && Array.isArray(res.features)) {
+          setWardBoundariesGeoJson(res);
+        }
+      })
+      .catch(() => {
+        if (!isCancelled) {
+          setWardBoundariesGeoJson(null);
+        }
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [activeProvinceForBoundary, provinceBoundaryGeoJson?.wards_available, showWardBoundaries, adminFilters.ward]);
 
   useEffect(() => {
     if (managedDistrict && adminFilters.district !== managedDistrict) {
@@ -287,35 +327,24 @@ export default function DamageMapPage() {
 
   // Các thao tác chọn điểm và thiết lập hạn chế đường
   const handleStartCreateRestriction = useCallback(() => {
-    setIsSelectingRoad(true);
-    setStartPoint(null);
-    setEndPoint(null);
+    restrictionPicker.startNewSelection();
     setIsRestrictionsOverlayOpen(false);
-  }, []);
+  }, [restrictionPicker]);
 
   const handleCancelRoadSelection = useCallback(() => {
-    setIsSelectingRoad(false);
-    setStartPoint(null);
-    setEndPoint(null);
-  }, []);
-
-  const handleRoadPointSelected = useCallback((latlng) => {
-    if (!startPoint) {
-      setStartPoint(latlng);
-    } else {
-      setEndPoint(latlng);
-      setIsSelectingRoad(false);
-      setIsRestrictionModalOpen(true);
-    }
-  }, [startPoint]);
+    restrictionPicker.resetPicker();
+  }, [restrictionPicker]);
 
   const handleSaveRestriction = useCallback(async (payload) => {
-    await createRoadRestriction(payload);
+    if (payload.id) {
+      const { id, ...updateBody } = payload;
+      await updateRoadRestriction(id, updateBody);
+    } else {
+      await createRoadRestriction(payload);
+    }
     await loadRoadRestrictions();
-    setStartPoint(null);
-    setEndPoint(null);
-    setIsRestrictionModalOpen(false);
-  }, [loadRoadRestrictions]);
+    restrictionPicker.resetPicker();
+  }, [loadRoadRestrictions, restrictionPicker]);
 
   const handleToggleRestrictionStatus = useCallback(async (id, nextStatus) => {
     try {
@@ -335,18 +364,21 @@ export default function DamageMapPage() {
     try {
       await deleteRoadRestriction(id);
       setRoadRestrictions((prev) => prev.filter((r) => r.id !== id));
+      if (selectedRestrictionId === id) {
+        setSelectedRestrictionId(null);
+      }
     } catch (e) {
       console.error('Failed to delete road restriction:', e);
     }
-  }, []);
+  }, [selectedRestrictionId]);
 
   const handleSelectRestrictionOnMap = useCallback((item) => {
-    if (!item?.start_latitude || !item?.end_latitude) return;
-    const minLat = Math.min(item.start_latitude, item.end_latitude);
-    const maxLat = Math.max(item.start_latitude, item.end_latitude);
-    const minLng = Math.min(item.start_longitude, item.end_longitude);
-    const maxLng = Math.max(item.start_longitude, item.end_longitude);
-    const pad = 0.008;
+    if (!item) return;
+    setSelectedRestrictionId(item.id);
+    const bounds = computeRestrictionBounds(item);
+    if (!bounds) return;
+    const [[minLat, minLng], [maxLat, maxLng]] = bounds;
+    const pad = 0.004;
 
     setFitBoundsRequest({
       bounds: {
@@ -402,7 +434,7 @@ export default function DamageMapPage() {
   const lastAutoFitSignatureRef = useRef('');
   useEffect(() => {
     const hasAdminFilter = Boolean(
-      adminFilters.province ||
+      (adminFilters.province && adminFilters.province !== (managedProvince || '')) ||
       adminFilters.district ||
       adminFilters.ward ||
       adminFilters.roadName
@@ -661,13 +693,55 @@ export default function DamageMapPage() {
     };
   }, [activeSelectedReport?.id, scheduleSoftRefresh]);
 
+  const latestSidebarFitContextRef = useRef(null);
+  latestSidebarFitContextRef.current = {
+    selectedReport,
+    district: adminFilters.district,
+    ward: adminFilters.ward,
+    roadName: adminFilters.roadName,
+    canFitResults,
+    resultBounds,
+    activeProvinceForBoundary,
+    provinceBoundaryGeoJson,
+    handleFitProvinceBoundary,
+  };
+
+  const prevSidebarLayoutKeyRef = useRef(`${isSidebarOpen}:${isCompactMapLayout}`);
+  useEffect(() => {
+    const nextLayoutKey = `${isSidebarOpen}:${isCompactMapLayout}`;
+    if (prevSidebarLayoutKeyRef.current === nextLayoutKey) {
+      return undefined;
+    }
+    prevSidebarLayoutKeyRef.current = nextLayoutKey;
+
+    const timerId = window.setTimeout(() => {
+      const ctx = latestSidebarFitContextRef.current;
+      if (!ctx || ctx.selectedReport) {
+        return;
+      }
+
+      const hasGranularAdminFilter = Boolean(
+        ctx.district || ctx.ward || ctx.roadName?.trim(),
+      );
+      if (hasGranularAdminFilter && ctx.canFitResults && ctx.resultBounds) {
+        setFitBoundsRequest({ bounds: ctx.resultBounds, nonce: Date.now() });
+      } else if (ctx.activeProvinceForBoundary && ctx.provinceBoundaryGeoJson) {
+        ctx.handleFitProvinceBoundary(ctx.activeProvinceForBoundary, ctx.provinceBoundaryGeoJson);
+      } else if (ctx.canFitResults && ctx.resultBounds) {
+        setFitBoundsRequest({ bounds: ctx.resultBounds, nonce: Date.now() });
+      }
+    }, 80);
+
+    return () => window.clearTimeout(timerId);
+  }, [isSidebarOpen, isCompactMapLayout]);
+
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
-        if (isSelectingRoad) {
+        if (restrictionPicker.isModalOpen) {
+          restrictionPicker.closeModal();
+        } else if (restrictionPicker.isPickingActive) {
           handleCancelRoadSelection();
-        } else if (isRestrictionModalOpen) {
-          setIsRestrictionModalOpen(false);
         } else if (isRestrictionsOverlayOpen) {
           setIsRestrictionsOverlayOpen(false);
         } else if (selectedReport) {
@@ -686,76 +760,82 @@ export default function DamageMapPage() {
     isMapPanelOpen,
     isReportListOpen,
     selectedReport,
-    isSelectingRoad,
-    isRestrictionModalOpen,
+    restrictionPicker.isPickingActive,
+    restrictionPicker.isModalOpen,
     isRestrictionsOverlayOpen,
     handleCancelRoadSelection,
   ]);
 
   return (
     <section style={styles.page}>
+      <div className="road-map-top-controls" style={styles.mapTopControls}>
+        <div className="road-map-admin-filter-slot" style={styles.adminFilterSlot}>
+          <AdministrativeFilterBar
+            filters={adminFilters}
+            values={adminFilters}
+            onChange={setAdminFilters}
+            onDistrictSelect={handleDistrictSelect}
+            fixedProvince={managedProvince}
+            fixedDistrict={managedDistrict}
+            totalResults={mapItems.length}
+            isLoadingResults={isLoading || isRefreshing}
+            onReset={handleResetAdminFilters}
+            isCompact={isCompactMapLayout}
+            compactToolbar={!isCompactMapLayout}
+            hideResetButton
+          />
+        </div>
+        <div className="road-map-toolbar-slot" style={styles.toolbarSlot}>
+          <MapToolbar
+            onToggleReportList={() => {
+              setIsReportListOpen((value) => !value);
+              setIsRestrictionsOverlayOpen(false);
+              setIsMapPanelOpen(false);
+            }}
+            onToggleRestrictionOverlay={() => {
+              setIsRestrictionsOverlayOpen((value) => !value);
+              setIsReportListOpen(false);
+              setIsMapPanelOpen(false);
+            }}
+            isRestrictionsOverlayOpen={isRestrictionsOverlayOpen}
+            restrictionsCount={roadRestrictions.filter((r) => r.is_active).length}
+            onFitAll={() => {
+              if (canFitResults) {
+                setFitBoundsRequest({ bounds: resultBounds, nonce: Date.now() });
+              }
+            }}
+            canFitResults={canFitResults}
+            useServerDBSCAN={useServerDBSCAN}
+            onToggleDBSCAN={() => setUseServerDBSCAN((v) => !v)}
+            onRefresh={scheduleSoftRefresh}
+            onToggleMapPanel={() => {
+              if (isCompactMapLayout) {
+                setIsMapPanelOpen((value) => !value);
+                setIsReportListOpen(false);
+                setIsRestrictionsOverlayOpen(false);
+              } else {
+                setIsSidebarOpen((value) => !value);
+              }
+            }}
+            isPanelActive={isCompactMapLayout ? isMapPanelOpen : isSidebarOpen}
+            isCompact={isCompactMapLayout}
+            hasActiveFilters={hasActiveFilters}
+            activeFilterCount={activeFilterCount}
+            onResetAllFilters={handleResetAllFilters}
+          />
+        </div>
+      </div>
+
       <div style={styles.mapStage}>
         <div style={styles.mapViewportWrap}>
-          <div className="road-map-top-controls" style={styles.mapTopControls}>
-            <div className="road-map-admin-filter-slot" style={styles.adminFilterSlot}>
-              <AdministrativeFilterBar
-                filters={adminFilters}
-                values={adminFilters}
-                onChange={setAdminFilters}
-                onDistrictSelect={handleDistrictSelect}
-                fixedProvince={managedProvince}
-                fixedDistrict={managedDistrict}
-                totalResults={mapItems.length}
-                isLoadingResults={isLoading || isRefreshing}
-                onReset={handleResetAdminFilters}
-                isCompact={isCompactMapLayout}
-              />
-            </div>
-            <div className="road-map-toolbar-slot" style={styles.toolbarSlot}>
-              <MapToolbar
-                onToggleReportList={() => {
-                  setIsReportListOpen((value) => !value);
-                  setIsRestrictionsOverlayOpen(false);
-                  setIsMapPanelOpen(false);
-                }}
-                onToggleRestrictionOverlay={() => {
-                  setIsRestrictionsOverlayOpen((value) => !value);
-                  setIsReportListOpen(false);
-                  setIsMapPanelOpen(false);
-                }}
-                isRestrictionsOverlayOpen={isRestrictionsOverlayOpen}
-                restrictionsCount={roadRestrictions.filter((r) => r.is_active).length}
-                onFitAll={() => {
-                  if (canFitResults) {
-                    setFitBoundsRequest({ bounds: resultBounds, nonce: Date.now() });
-                  }
-                }}
-                canFitResults={canFitResults}
-                useServerDBSCAN={useServerDBSCAN}
-                onToggleDBSCAN={() => setUseServerDBSCAN((v) => !v)}
-                onRefresh={scheduleSoftRefresh}
-                onToggleMapPanel={() => {
-                  if (isCompactMapLayout) {
-                    setIsMapPanelOpen((value) => !value);
-                    setIsReportListOpen(false);
-                    setIsRestrictionsOverlayOpen(false);
-                  } else {
-                    setIsSidebarOpen((value) => !value);
-                  }
-                }}
-                isPanelActive={isCompactMapLayout ? isMapPanelOpen : isSidebarOpen}
-                isCompact={isCompactMapLayout}
-                hasActiveFilters={hasActiveFilters}
-                activeFilterCount={activeFilterCount}
-                onResetAllFilters={handleResetAllFilters}
-              />
-            </div>
-          </div>
-
           <WebGisMap
             items={mapItems}
             serverClusters={useServerDBSCAN ? serverClusters : null}
             provinceBoundary={provinceBoundaryGeoJson}
+            wardBoundaries={wardBoundariesGeoJson}
+            showWardBoundaries={showWardBoundaries}
+            onToggleWardBoundaries={() => setShowWardBoundaries((v) => !v)}
+            activeWardFilter={adminFilters.ward}
             managedProvince={managedProvince}
             onFitProvinceBoundary={() => {
               if (activeProvinceForBoundary) {
@@ -782,45 +862,62 @@ export default function DamageMapPage() {
               setSelectedReport(null);
             }}
             roadRestrictions={roadRestrictions}
-            isSelectingRoad={isSelectingRoad}
-            startPoint={startPoint}
-            endPoint={endPoint}
-            onRoadPointSelected={handleRoadPointSelected}
+            selectedRestrictionId={selectedRestrictionId}
+            isSelectingRoad={restrictionPicker.isPickingActive}
+            startPoint={restrictionPicker.isPickingActive ? restrictionPicker.startPoint : null}
+            endPoint={restrictionPicker.isPickingActive ? restrictionPicker.endPoint : null}
+            routePreview={restrictionPicker.isPickingActive ? restrictionPicker.routePreview : null}
+            isPreviewLoading={restrictionPicker.isSnapping || restrictionPicker.isPreviewLoading}
+            snapHint={restrictionPicker.snapHint}
+            onRoadPointSelected={restrictionPicker.handleMapClickPoint}
+            onUpdateStartPoint={restrictionPicker.updateStartPoint}
+            onUpdateEndPoint={restrictionPicker.updateEndPoint}
+            onConfirmRoadSelection={restrictionPicker.openModalForSelection}
+            onRestartRoadSelection={restrictionPicker.startNewSelection}
             onCancelRoadSelection={handleCancelRoadSelection}
+            onSelectRestriction={handleSelectRestrictionOnMap}
+            onEditRestriction={(restr) => restrictionPicker.startEditing(restr)}
             onToggleRestrictionStatus={handleToggleRestrictionStatus}
             onDeleteRestriction={handleDeleteRestriction}
+            layoutTrigger={`${isSidebarOpen}:${isCompactMapLayout}:${isMapPanelOpen}`}
           />
 
-          <MapReportListOverlay
-            isOpen={isReportListOpen}
-            onClose={() => setIsReportListOpen(false)}
-            totalCount={viewportSummary.total}
-            mapItems={mapItems}
-            activeSelectedReport={activeSelectedReport}
-            onFocusReport={focusReportOnMap}
-          />
+          <div style={styles.mapHudOverlay}>
+            <div style={styles.mapOverlayBody}>
+              <MapReportListOverlay
+                isOpen={isReportListOpen}
+                onClose={() => setIsReportListOpen(false)}
+                totalCount={viewportSummary.total}
+                mapItems={mapItems}
+                activeSelectedReport={activeSelectedReport}
+                onFocusReport={focusReportOnMap}
+              />
 
-          <RoadRestrictionsOverlay
-            isOpen={isRestrictionsOverlayOpen}
-            onClose={() => setIsRestrictionsOverlayOpen(false)}
-            restrictions={roadRestrictions}
-            loading={loadingRestrictions}
-            onSelectRestriction={handleSelectRestrictionOnMap}
-            onToggleStatus={handleToggleRestrictionStatus}
-            onDeleteRestriction={handleDeleteRestriction}
-            onStartCreateRestriction={handleStartCreateRestriction}
-          />
+              <RoadRestrictionsOverlay
+                isOpen={isRestrictionsOverlayOpen}
+                onClose={() => setIsRestrictionsOverlayOpen(false)}
+                restrictions={roadRestrictions}
+                loading={loadingRestrictions}
+                onSelectRestriction={handleSelectRestrictionOnMap}
+                onEditRestriction={(restr) => {
+                  setIsRestrictionsOverlayOpen(false);
+                  restrictionPicker.startEditing(restr);
+                }}
+                onToggleStatus={handleToggleRestrictionStatus}
+                onDeleteRestriction={handleDeleteRestriction}
+                onStartCreateRestriction={handleStartCreateRestriction}
+              />
+            </div>
+          </div>
 
           <RoadRestrictionModal
-            isOpen={isRestrictionModalOpen}
-            onClose={() => {
-              setIsRestrictionModalOpen(false);
-              setStartPoint(null);
-              setEndPoint(null);
-            }}
-            startPoint={startPoint}
-            endPoint={endPoint}
-            defaultProvince={managedProvince || adminFilters.province || 'Bình Dương'}
+            isOpen={restrictionPicker.isModalOpen}
+            onClose={restrictionPicker.closeModal}
+            startPoint={restrictionPicker.startPoint}
+            endPoint={restrictionPicker.endPoint}
+            routePreview={restrictionPicker.routePreview}
+            editingRestriction={restrictionPicker.editingRestriction}
+            defaultProvince={managedProvince || adminFilters.province || 'TP. Hồ Chí Minh'}
             isProvinceOfficer={isProvinceOfficer}
             onSave={handleSaveRestriction}
           />
@@ -886,14 +983,13 @@ const styles = {
     minHeight: 0,
     display: 'flex',
     flexDirection: 'column',
-    gap: 16,
+    gap: 10,
   },
   mapStage: {
     display: 'flex',
     flex: 1,
     gap: 16,
     minHeight: 0,
-    height: '100%',
     position: 'relative',
   },
   mapViewportWrap: {
@@ -906,28 +1002,43 @@ const styles = {
     borderRadius: 18,
     overflow: 'hidden',
   },
-  mapTopControls: {
+  mapHudOverlay: {
     position: 'absolute',
-    top: 10,
-    left: 10,
-    right: 10,
+    inset: 10,
     zIndex: 650,
+    pointerEvents: 'none',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 8,
+    minWidth: 0,
+    minHeight: 0,
+  },
+  mapTopControls: {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 8,
+    flexWrap: 'wrap',
+    flexShrink: 0,
+    width: '100%',
+    minWidth: 0,
+  },
+  mapOverlayBody: {
+    position: 'relative',
+    flex: 1,
+    minHeight: 0,
+    minWidth: 0,
     pointerEvents: 'none',
-    flexWrap: 'nowrap',
   },
   adminFilterSlot: {
-    pointerEvents: 'auto',
-    flex: '1 1 auto',
+    flex: '1 1 430px',
     minWidth: 0,
     maxWidth: '100%',
   },
   toolbarSlot: {
-    pointerEvents: 'auto',
-    flexShrink: 0,
+    flex: '0 0 auto',
+    marginLeft: 'auto',
+    maxWidth: '100%',
     display: 'flex',
     alignItems: 'center',
   },

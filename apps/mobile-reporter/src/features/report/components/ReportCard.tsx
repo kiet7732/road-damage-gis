@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import AppIcon from '../../../components/AppIcon';
 import StatusBadge from '../../../components/StatusBadge';
-import { colors, damageTypeTheme, iconSize, radius, spacing } from '../../../constants/theme';
+import { colors, damageTypeTheme, iconSize, radius, spacing, UNKNOWN_DAMAGE_THEME } from '../../../constants/theme';
 import { getDamageTypeDisplayLabel } from '../../../services/reportService';
 import type { Report } from '../../../types/roadDamage';
 
@@ -12,9 +12,9 @@ export type ReportCardProps = {
 
 export default function ReportCard({ report, onPress }: ReportCardProps) {
   const damageLabel =
-    getDamageTypeDisplayLabel(report.type) ??
-    damageTypeTheme[report.type]?.label ??
-    report.type;
+    (report.type
+      ? getDamageTypeDisplayLabel(report.type) ?? damageTypeTheme[report.type]?.label ?? report.type
+      : null) ?? UNKNOWN_DAMAGE_THEME.label;
 
   const isPending =
     report.isAddressPending ||

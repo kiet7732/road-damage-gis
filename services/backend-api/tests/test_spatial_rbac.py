@@ -74,6 +74,15 @@ class SpatialRbacTests(unittest.TestCase):
             managedDistrict=None,
             phone="0906666666",
         )
+        self.province_officer_dongnai = AuthUser(
+            id="usr-province-dn",
+            fullName="Quản trị viên cấp tỉnh Đồng Nai",
+            email="province.dongnai@roadgis.local",
+            role="province_officer",
+            managedProvince="Đồng Nai",
+            managedDistrict=None,
+            phone="0905555555",
+        )
 
         # Seed reports
         self.q1_rep1_id = self._insert_report(
@@ -125,10 +134,24 @@ class SpatialRbacTests(unittest.TestCase):
         ward: str = "Phường Bến Nghé",
         road_name: str = "Đường Lê Duẩn",
         status: str = "pending",
+        ai_status: str = "ai_verified",
+        admin_approved_for_survey: int = 1,
+        detections_count: int = 1,
+        formatted_address: str | None = None,
         latitude: float = 10.78,
         longitude: float = 106.69,
     ) -> str:
         rep_id = report_id or f"rep-{uuid4().hex[:8]}"
+        effective_addr = formatted_address if formatted_address is not None else f"{road_name}, {ward}, {district}, {province}"
+        detections_payload = (
+            '{"success": true, "image_width": 800, "image_height": 600, "detections_count": 1, '
+            '"detections": [{"damage_type": "D40", "confidence": 0.95, '
+            '"bbox": {"x1": 0.1, "y1": 0.1, "x2": 0.5, "y2": 0.5}}], '
+            '"processing_time_ms": 10.0, "message": "Phát hiện ổ gà"}'
+            if detections_count > 0
+            else '{"success": true, "image_width": 800, "image_height": 600, "detections_count": 0, '
+            '"detections": [], "processing_time_ms": 10.0, "message": "Không phát hiện hư hỏng"}'
+        )
         self.connection.execute(
             """
             INSERT INTO reports (
@@ -145,6 +168,7 @@ class SpatialRbacTests(unittest.TestCase):
                 status,
                 ai_message,
                 detections_json,
+                admin_approved_for_survey,
                 road_name,
                 ward,
                 district,
@@ -152,7 +176,7 @@ class SpatialRbacTests(unittest.TestCase):
                 formatted_address,
                 created_at,
                 updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 rep_id,
@@ -164,20 +188,16 @@ class SpatialRbacTests(unittest.TestCase):
                 "gps",
                 "2026-09-14T10:00:00Z",
                 f"Sự cố tại {road_name}",
-                "ai_verified",
+                ai_status,
                 status,
-                "Phát hiện ổ gà",
-                (
-                    '{"success": true, "image_width": 800, "image_height": 600, "detections_count": 1, '
-                    '"detections": [{"damage_type": "D40", "confidence": 0.95, '
-                    '"bbox": {"x1": 0.1, "y1": 0.1, "x2": 0.5, "y2": 0.5}}], '
-                    '"processing_time_ms": 10.0, "message": "Phát hiện ổ gà"}'
-                ),
+                "Phát hiện ổ gà" if detections_count > 0 else "Không phát hiện hư hỏng",
+                detections_payload,
+                admin_approved_for_survey,
                 road_name,
                 ward,
                 district,
                 province,
-                f"{road_name}, {ward}, {district}, {province}",
+                effective_addr,
                 "2026-09-14T10:00:00Z",
                 "2026-09-14T10:00:00Z",
             ),
@@ -320,8 +340,8 @@ class SpatialRbacTests(unittest.TestCase):
         self.assertIn("Quận 7", districts)
 
     def test_ac04_province_officer_spatial_isolation_and_boundary_geojson(self) -> None:
-        """AC-04: Quản trị viên cấp tỉnh chỉ được xem/thao tác trong tỉnh được phân công và lấy được GeoJSON ranh giới tỉnh."""
-        # Thêm 2 phản ánh thuộc Tỉnh Bình Dương (TP. Bến Cát và TP. Thủ Dầu Một)
+        """AC-04: Quản trị viên cấp tỉnh chỉ được xem/thao tác trong tỉnh được phân công (bao gồm sau sáp nhập 2025) và lấy được GeoJSON ranh giới tỉnh."""
+        # Thêm 2 phản ánh thuộc khu vực Bình Dương (đã sáp nhập vào TP. Hồ Chí Minh) và 1 phản ánh ở Đồng Nai
         bd_rep1_id = self._insert_report(
             province="Tỉnh Bình Dương",
             district="Thành phố Bến Cát",
@@ -340,56 +360,238 @@ class SpatialRbacTests(unittest.TestCase):
             latitude=10.9805,
             longitude=106.6719,
         )
+        dn_rep_id = self._insert_report(
+            province="Đồng Nai",
+            district="Thành phố Biên Hòa",
+            ward="Phường Trảng Dài",
+            road_name="Đường Đồng Khởi",
+            status="pending",
+            latitude=10.9574,
+            longitude=106.8427,
+        )
 
+        # Quản trị viên TP. Hồ Chí Minh (và tài khoản legacy Bình Dương sau sáp nhập) nhìn thấy tất cả 7 phản ánh trong TP.HCM mới, không thấy Đồng Nai
         app.dependency_overrides[get_current_user] = lambda: self.province_officer_bd
         app.dependency_overrides[get_admin_user] = lambda: self.province_officer_bd
         client = TestClient(app)
 
-        # 1. Quản trị viên cấp tỉnh Bình Dương chỉ nhìn thấy 2 phản ánh của Bình Dương
-        resp_bd_reports = client.get("/api/admin/reports")
-        self.assertEqual(resp_bd_reports.status_code, 200)
-        self.assertEqual(resp_bd_reports.json()["total"], 2)
-        returned_ids = {item["id"] for item in resp_bd_reports.json()["items"]}
-        self.assertEqual(returned_ids, {bd_rep1_id, bd_rep2_id})
+        resp_hcm_reports = client.get("/api/admin/reports?limit=50")
+        self.assertEqual(resp_hcm_reports.status_code, 200)
+        self.assertEqual(resp_hcm_reports.json()["total"], 7)
+        returned_ids = {item["id"] for item in resp_hcm_reports.json()["items"]}
+        self.assertIn(bd_rep1_id, returned_ids)
+        self.assertIn(bd_rep2_id, returned_ids)
+        self.assertIn(self.q1_rep1_id, returned_ids)
+        self.assertNotIn(dn_rep_id, returned_ids)
 
-        # 2. Dashboard tự động chỉ tính toán trong Tỉnh Bình Dương (2 phản ánh)
-        resp_bd_dash = client.get("/api/admin/dashboard")
-        self.assertEqual(resp_bd_dash.status_code, 200)
-        self.assertEqual(resp_bd_dash.json()["total_reports"], 2)
+        # Dashboard tự động tính toán trong TP.HCM sau sáp nhập (7 phản ánh)
+        resp_hcm_dash = client.get("/api/admin/dashboard")
+        self.assertEqual(resp_hcm_dash.status_code, 200)
+        self.assertEqual(resp_hcm_dash.json()["total_reports"], 7)
 
-        # 3. Cố tình truy vấn sang tỉnh khác (TP. Hồ Chí Minh) -> 403 Forbidden
-        resp_other_prov = client.get("/api/admin/reports?province=TP. Hồ Chí Minh")
+        # Cố tình truy vấn sang tỉnh khác (Đồng Nai) -> 403 Forbidden
+        resp_other_prov = client.get("/api/admin/reports?province=Đồng Nai")
         self.assertEqual(resp_other_prov.status_code, 403)
 
-        # 4. Cố tình truy cập hoặc cập nhật báo cáo thuộc Quận 1 (TP.HCM) -> 403 Forbidden
-        resp_detail_hcm = client.get(f"/api/admin/reports/{self.q1_rep1_id}")
-        self.assertEqual(resp_detail_hcm.status_code, 403)
-        resp_patch_hcm = client.patch(
-            f"/api/admin/reports/{self.q1_rep1_id}/status",
+        # Cố tình truy cập hoặc cập nhật báo cáo thuộc Đồng Nai -> 403 Forbidden
+        resp_detail_dn = client.get(f"/api/admin/reports/{dn_rep_id}")
+        self.assertEqual(resp_detail_dn.status_code, 403)
+        resp_patch_dn = client.patch(
+            f"/api/admin/reports/{dn_rep_id}/status",
             json={"status": "processing", "admin_note": "Ngoài vùng"},
         )
-        self.assertEqual(resp_patch_hcm.status_code, 403)
+        self.assertEqual(resp_patch_dn.status_code, 403)
 
-        # 5. Xem và cập nhật báo cáo thuộc Bình Dương -> 200 OK
+        # Xem và cập nhật báo cáo thuộc TP.HCM mới -> 200 OK
         resp_detail_bd = client.get(f"/api/admin/reports/{bd_rep1_id}")
         self.assertEqual(resp_detail_bd.status_code, 200)
         resp_patch_bd = client.patch(
             f"/api/admin/reports/{bd_rep1_id}/status",
-            json={"status": "processing", "admin_note": "Sở GTVT Bình Dương tiếp nhận"},
+            json={"status": "processing", "admin_note": "Sở GTVT TP.HCM tiếp nhận"},
         )
         self.assertEqual(resp_patch_bd.status_code, 200)
 
-        # 6. Lấy GeoJSON khoanh vùng ranh giới Tỉnh Bình Dương -> 200 OK, Polygon hợp lệ
+        # Lấy GeoJSON khoanh vùng ranh giới TP. Hồ Chí Minh -> 200 OK, Geometry hợp lệ
         resp_boundary = client.get("/api/gis/boundaries/province")
         self.assertEqual(resp_boundary.status_code, 200)
         b_data = resp_boundary.json()
-        self.assertEqual(b_data["province"], "Bình Dương")
+        self.assertEqual(b_data["province"], "TP. Hồ Chí Minh")
         self.assertEqual(len(b_data["features"]), 1)
-        self.assertEqual(b_data["features"][0]["geometry"]["type"], "Polygon")
+        self.assertIn(b_data["features"][0]["geometry"]["type"], ("Polygon", "MultiPolygon"))
 
-        # 7. Cố tình gọi API lịch sử của Mobile Reporter -> 403 Forbidden (Web-only role)
+        # Cố tình gọi API lịch sử của Mobile Reporter -> 403 Forbidden (Web-only role)
         resp_mobile_hist = client.get("/api/reports/history")
         self.assertEqual(resp_mobile_hist.status_code, 403)
+
+    def test_ac05_province_officer_report_approval_and_coordinate_fallback(self) -> None:
+        """AC-05: Quản lý tỉnh chỉ duyệt báo cáo (approve-for-survey) và xem báo cáo đúng vùng được phân công, kể cả khi DB thiếu text province/district."""
+        # Báo cáo AI không phát hiện hư hỏng nằm tại Biên Hòa, Đồng Nai nhưng thiếu province & district trong DB (suy luận từ tọa độ GPS)
+        dn_unapproved_id = self._insert_report(
+            province="",
+            district="",
+            ward="",
+            road_name="Đường Phạm Văn Thuận",
+            formatted_address="Đường Phạm Văn Thuận",
+            status="pending_verification",
+            ai_status="no_damage_detected",
+            admin_approved_for_survey=0,
+            detections_count=0,
+            latitude=10.9574,
+            longitude=106.8427,
+        )
+        # Báo cáo chưa duyệt ở TP. Hồ Chí Minh
+        hcm_unapproved_id = self._insert_report(
+            province="TP. Hồ Chí Minh",
+            district="Quận 1",
+            ward="Phường Bến Nghé",
+            road_name="Đường Đồng Khởi",
+            status="pending_verification",
+            ai_status="no_damage_detected",
+            admin_approved_for_survey=0,
+            detections_count=0,
+            latitude=10.7769,
+            longitude=106.7009,
+        )
+
+        # Đăng nhập Quản lý tỉnh Đồng Nai
+        app.dependency_overrides[get_current_user] = lambda: self.province_officer_dongnai
+        app.dependency_overrides[get_admin_user] = lambda: self.province_officer_dongnai
+        client = TestClient(app)
+
+        # 1. Xem danh sách chưa duyệt với admin_approved_for_survey=false -> không thấy báo cáo TP.HCM
+        resp_list_dn = client.get("/api/admin/reports?admin_approved_for_survey=false")
+        self.assertEqual(resp_list_dn.status_code, 200)
+        listed_ids = {item["id"] for item in resp_list_dn.json()["items"]}
+        self.assertNotIn(hcm_unapproved_id, listed_ids)
+
+        # 2. Xem & Duyệt báo cáo thuộc tọa độ Đồng Nai (dù thiếu province/district text) -> 200 OK
+        resp_detail_dn = client.get(f"/api/admin/reports/{dn_unapproved_id}")
+        self.assertEqual(resp_detail_dn.status_code, 200)
+        self.assertEqual(resp_detail_dn.json()["province"], "Đồng Nai")
+
+        resp_approve_dn = client.post(
+            f"/api/admin/reports/{dn_unapproved_id}/approve-for-survey",
+            json={"admin_note": "Đồng Nai duyệt khảo sát"},
+        )
+        self.assertEqual(resp_approve_dn.status_code, 200)
+        self.assertTrue(resp_approve_dn.json()["admin_approved_for_survey"])
+
+        # 3. Cố tình duyệt báo cáo chưa duyệt thuộc TP.HCM -> 403 Forbidden
+        resp_approve_hcm = client.post(
+            f"/api/admin/reports/{hcm_unapproved_id}/approve-for-survey",
+            json={"admin_note": "Duyệt chéo vùng"},
+        )
+        self.assertEqual(resp_approve_hcm.status_code, 403)
+
+    def test_ac06_merged_provinces_catalog_and_province_officer_reassignment(self) -> None:
+        """AC-06: Danh mục 34 tỉnh sau sáp nhập & phân chia/cập nhật vùng quản lý cho province_officer."""
+        app.dependency_overrides[get_current_user] = lambda: self.general_admin
+        app.dependency_overrides[get_admin_user] = lambda: self.general_admin
+        client = TestClient(app)
+
+        # 1. Endpoint /api/gis/provinces trả đủ 34 đơn vị cấp tỉnh mới kèm merged_from
+        resp_prov = client.get("/api/gis/provinces")
+        self.assertEqual(resp_prov.status_code, 200)
+        prov_data = resp_prov.json()
+        self.assertEqual(prov_data["total"], 34)
+        prov_by_name = {item["province"]: item for item in prov_data["items"]}
+        self.assertIn("TP. Hồ Chí Minh", prov_by_name)
+        self.assertIn("Tỉnh Bình Dương", prov_by_name["TP. Hồ Chí Minh"]["merged_from"])
+        self.assertIn("Đồng Nai", prov_by_name)
+        self.assertIn("Tỉnh Bình Phước", prov_by_name["Đồng Nai"]["merged_from"])
+
+        # 2. Từ chối tỉnh không hợp lệ khi tạo province_officer
+        resp_bad = client.post(
+            "/api/admin/users",
+            json={
+                "fullName": "Cán bộ Sai Vùng",
+                "email": "bad.prov@roadgis.local",
+                "password": "Password123!",
+                "role": "province_officer",
+                "managedProvince": "Tỉnh Không Tồn Tại",
+            },
+        )
+        self.assertEqual(resp_bad.status_code, 400)
+
+        # 3. Tự động ánh xạ tên tỉnh cũ trước sáp nhập ('Bình Phước' -> 'Đồng Nai') khi tạo mới
+        resp_create = client.post(
+            "/api/admin/users",
+            json={
+                "fullName": "Quản lý Cấp Tỉnh - Đồng Nai",
+                "email": "province.dn.new@roadgis.local",
+                "password": "Password123!",
+                "role": "province_officer",
+                "managedProvince": "Tỉnh Bình Phước",
+            },
+        )
+        self.assertEqual(resp_create.status_code, 201)
+        created = resp_create.json()
+        self.assertEqual(created["managed_province"], "Đồng Nai")
+
+        # 4. Phân chia lại vùng quản lý sang tỉnh khác ('Bà Rịa - Vũng Tàu' -> 'TP. Hồ Chí Minh')
+        resp_update = client.put(
+            f"/api/admin/users/{created['id']}",
+            json={
+                "role": "province_officer",
+                "managedProvince": "Bà Rịa - Vũng Tàu",
+            },
+        )
+        self.assertEqual(resp_update.status_code, 200)
+        self.assertEqual(resp_update.json()["managed_province"], "TP. Hồ Chí Minh")
+
+    def test_ac07_two_level_null_district_filter_and_legacy_formatted_address_sync(self) -> None:
+        """AC-07: Lọc 'Cấp Phường / Xã (Trực thuộc Tỉnh/TP)' khớp báo cáo district=NULL & đồng bộ formatted_address."""
+        two_level_id = self._insert_report(
+            province="TP. Hồ Chí Minh",
+            district="",
+            ward="Phường Phú Lợi",
+            road_name="Lê Hồng Phong",
+            formatted_address="Lê Hồng Phong, Phường Phú Lợi, TP. Hồ Chí Minh",
+            latitude=10.9830,
+            longitude=106.6780,
+        )
+        legacy_bd_id = self._insert_report(
+            province="Bình Dương",
+            district="Thủ Dầu Một",
+            ward="Phường Phú Hòa",
+            road_name="Đại lộ Bình Dương",
+            formatted_address="230 Đại lộ Bình Dương, Phường Phú Hòa, Thủ Dầu Một, Tỉnh Bình Dương",
+            latitude=10.9812,
+            longitude=106.6710,
+        )
+
+        app.dependency_overrides[get_current_user] = lambda: self.province_officer_hcm
+        app.dependency_overrides[get_admin_user] = lambda: self.province_officer_hcm
+        client = TestClient(app)
+
+        # 1. Lọc theo nhãn 2 cấp 'Cấp Phường / Xã (Trực thuộc Tỉnh/TP)' trên /admin/reports và /admin/gis/reports
+        resp_list = client.get(
+            "/api/admin/reports",
+            params={"district": "Cấp Phường / Xã (Trực thuộc Tỉnh/TP)"},
+        )
+        self.assertEqual(resp_list.status_code, 200)
+        list_ids = {item["id"] for item in resp_list.json()["items"]}
+        self.assertIn(two_level_id, list_ids)
+        self.assertNotIn(legacy_bd_id, list_ids)
+
+        resp_gis = client.get(
+            "/api/admin/gis/reports",
+            params={"district": "Cấp Phường / Xã (Trực thuộc Tỉnh/TP)"},
+        )
+        self.assertEqual(resp_gis.status_code, 200)
+        gis_ids = {feat["id"] for feat in resp_gis.json()["features"]}
+        self.assertIn(two_level_id, gis_ids)
+        self.assertNotIn(legacy_bd_id, gis_ids)
+
+        # 2. Báo cáo legacy Bình Dương trả về province='TP. Hồ Chí Minh' và formatted_address đồng bộ sau sáp nhập
+        resp_detail = client.get(f"/api/admin/reports/{legacy_bd_id}")
+        self.assertEqual(resp_detail.status_code, 200)
+        detail = resp_detail.json()
+        self.assertEqual(detail["province"], "TP. Hồ Chí Minh")
+        self.assertEqual(
+            detail["formatted_address"],
+            "230 Đại lộ Bình Dương, Phường Phú Hòa, Thủ Dầu Một, TP. Hồ Chí Minh",
+        )
 
 
 if __name__ == "__main__":

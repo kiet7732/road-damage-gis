@@ -37,6 +37,7 @@ END
 SQL_EFFECTIVE_DAMAGE_TYPE_EXPRESSION = """
 COALESCE(
     NULLIF(UPPER(TRIM(COALESCE(reports.corrected_damage_type, ''))), ''),
+    NULLIF(UPPER(TRIM(COALESCE(reports.field_verified_damage_type, ''))), ''),
     NULLIF(UPPER(TRIM(COALESCE(json_extract(reports.detections_json, '$.detections[0].damage_type'), ''))), '')
 )
 """.strip()

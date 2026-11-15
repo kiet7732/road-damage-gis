@@ -14,7 +14,12 @@ export function getAiPredictedDamageType(report) {
 }
 
 export function getEffectiveDamageType(report) {
-  return report?.corrected_damage_type || report?.damage_type || getAiPredictedDamageType(report);
+  return (
+    report?.corrected_damage_type ||
+    report?.field_verified_damage_type ||
+    report?.damage_type ||
+    getAiPredictedDamageType(report)
+  );
 }
 
 export function getAiPredictedDamageTypeLabel(report) {

@@ -3,7 +3,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from datetime import date, datetime
 
-from app.provinces_data import build_province_sql_clause
+from app.provinces_data import build_district_sql_clause, build_province_sql_clause
 from app.modules.reports.priority_calculator import (
     PRIORITY_LEVEL_METADATA,
     compute_priority_assessment,
@@ -72,9 +72,10 @@ class ReportAnalyticsMixin:
                 params.extend(prov_params)
 
         if district and district.strip():
-            d = district.strip()
-            where_clauses.append("(TRIM(COALESCE(reports.district, '')) = ? OR LOWER(TRIM(COALESCE(reports.district, ''))) = ?)")
-            params.extend([d, d.lower()])
+            dist_clause, dist_params = build_district_sql_clause(district, "reports")
+            if dist_clause:
+                where_clauses.append(dist_clause)
+                params.extend(dist_params)
 
         if from_date and from_date.strip():
             where_clauses.append("reports.created_at >= ?")
@@ -231,9 +232,10 @@ class ReportAnalyticsMixin:
                 params.extend(prov_params)
 
         if district and district.strip():
-            d = district.strip()
-            where_clauses.append("(TRIM(COALESCE(reports.district, '')) = ? OR LOWER(TRIM(COALESCE(reports.district, ''))) = ?)")
-            params.extend([d, d.lower()])
+            dist_clause, dist_params = build_district_sql_clause(district, "reports")
+            if dist_clause:
+                where_clauses.append(dist_clause)
+                params.extend(dist_params)
 
         if from_date and from_date.strip():
             where_clauses.append("reports.created_at >= ?")

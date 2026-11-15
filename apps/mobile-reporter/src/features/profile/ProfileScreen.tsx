@@ -1,6 +1,6 @@
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -27,7 +27,12 @@ import UserAvatar from '../../components/UserAvatar';
 import { colors, radius, spacing } from '../../constants/theme';
 import { useAsyncData } from '../../hooks/useAsyncData';
 import { changeMobilePassword, fetchCurrentMobileUser } from '../../services/authService';
-import { fetchReportHistory, getReportHistoryErrorMessage } from '../../services/reportService';
+import {
+  fetchReportHistory,
+  fetchUserNotifications,
+  getReportHistoryErrorMessage,
+  hasMeaningfulProcessingUpdate,
+} from '../../services/reportService';
 import type { RootStackParamList } from '../../types/navigation';
 
 type ProfileScreenProps = {
@@ -46,8 +51,13 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
     cacheKey: 'report_history',
     ttlMs: 60_000,
   });
+  const notificationState = useAsyncData(() => fetchUserNotifications(), [], {
+    cacheKey: 'user_notifications',
+    ttlMs: 30_000,
+  });
   const reloadUser = userState.reload;
   const reloadReports = reportState.reload;
+  const reloadNotifications = notificationState.reload;
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [showChangePwdModal, setShowChangePwdModal] = useState(false);
   const [showForgotPwdModal, setShowForgotPwdModal] = useState(false);
@@ -64,6 +74,14 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
   const contentBottomPadding = Math.max(140, insets.bottom + 128);
   const hasHandledInitialFocusRef = useRef(false);
   const lastFocusReloadAtRef = useRef(Date.now());
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const handleChangePassword = async () => {
     setPwdError('');
@@ -110,21 +128,18 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
   const isRefreshing = userState.isRefreshing || reportState.isRefreshing;
   const processingUpdateCount = useMemo(
     () =>
-      (reportState.data ?? []).filter((report) => {
-        const updatedAtRaw = report.updatedAtRaw ?? '';
-        const createdAtRaw = report.createdAtRaw ?? '';
-
-        return Boolean(updatedAtRaw) && Boolean(createdAtRaw) && updatedAtRaw !== createdAtRaw;
-      }).length,
-    [reportState.data],
+      (reportState.data ?? []).filter(hasMeaningfulProcessingUpdate).length +
+      Number(notificationState.data?.unread_count ?? 0),
+    [notificationState.data?.unread_count, reportState.data],
   );
 
   const reloadProfileData = useCallback(async (mode: 'initial' | 'refresh' = 'refresh') => {
     await Promise.all([
       reloadUser(mode),
       reloadReports(mode),
+      reloadNotifications(mode),
     ]);
-  }, [reloadReports, reloadUser]);
+  }, [reloadNotifications, reloadReports, reloadUser]);
 
   useFocusEffect(
     useCallback(() => {
@@ -154,7 +169,9 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
     try {
       await onLogout();
     } finally {
-      setIsLoggingOut(false);
+      if (isMountedRef.current) {
+        setIsLoggingOut(false);
+      }
     }
   };
 
@@ -265,6 +282,7 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
             icon="log-out-outline"
             title={isLoggingOut ? 'Đang đăng xuất...' : 'Đăng xuất'}
             subtitle="Xóa phiên trên thiết bị"
+            disabled={isLoggingOut}
             onPress={handleLogout}
           />
         </View>

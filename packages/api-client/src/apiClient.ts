@@ -71,6 +71,7 @@ let refreshTokenHandler: RefreshTokenHandler | null = null;
 let authFailureHandler: AuthFailureHandler | null = null;
 let refreshPromise: Promise<string | null> | null = null;
 let isHandlingAuthFailure = false;
+let isAuthLogoutInProgress = false;
 const apiErrorListeners = new Set<ApiErrorListener>();
 
 const getProcessEnv = (): RuntimeEnv => {
@@ -180,6 +181,10 @@ export const setAuthFailureHandler = (
   handler: AuthFailureHandler | null,
 ): void => {
   authFailureHandler = handler;
+};
+
+export const setAuthLogoutInProgress = (inProgress: boolean): void => {
+  isAuthLogoutInProgress = inProgress;
 };
 
 export const subscribeApiErrors = (listener: ApiErrorListener): (() => void) => {
@@ -315,6 +320,10 @@ const shouldEmitGlobalError = (
     return false;
   }
 
+  if (isAuthLogoutInProgress && normalizedError.status === 401) {
+    return false;
+  }
+
   return [
     'NETWORK_ERROR',
     'TIMEOUT_ERROR',
@@ -379,6 +388,7 @@ apiClient.interceptors.response.use(
 
     if (
       normalizedError.status === 401 &&
+      !isAuthLogoutInProgress &&
       originalRequest &&
       !originalRequest._retry &&
       !originalRequest.skipAuth &&
@@ -410,7 +420,7 @@ apiClient.interceptors.response.use(
       }
     }
 
-    if (normalizedError.status === 401) {
+    if (normalizedError.status === 401 && !isAuthLogoutInProgress) {
       await handleAuthFailure(normalizedError);
     }
 

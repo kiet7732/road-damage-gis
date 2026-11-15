@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { FiAlertCircle, FiBarChart2, FiGrid, FiList, FiMap, FiUser, FiUsers, FiX } from 'react-icons/fi';
+import { FiAlertCircle, FiBarChart2, FiGrid, FiList, FiMap, FiSlash, FiUser, FiUsers, FiX } from 'react-icons/fi';
 import { UI_COLORS } from '../constants/statusColors';
 import { useAuth } from '../hooks/useAuth';
 
@@ -8,6 +8,7 @@ const SIDEBAR_ICON_SIZE = 24;
 const menuItems = [
   { label: 'Dashboard', path: '/', icon: FiGrid },
   { label: 'Bản đồ GIS', path: '/map', icon: FiMap },
+  { label: 'Đường hạn chế', path: '/restrictions', icon: FiSlash },
   { label: 'Tất cả báo cáo', path: '/reports', icon: FiList },
   { label: 'AI phát hiện hư hỏng', path: '/reports/manual-review', icon: FiAlertCircle },
   { label: 'AI không phát hiện hư hỏng', path: '/statistics', icon: FiBarChart2 },
@@ -65,14 +66,14 @@ export default function Sidebar({ drawer = false, onClose }) {
 
 const styles = {
   sidebar: {
-    width: 280,
-    flex: '0 0 280px',
+    width: 272,
+    flex: '0 0 272px',
     height: '100vh',
     overflowY: 'auto',
     background: UI_COLORS.sidebar,
     color: UI_COLORS.surface,
     borderRight: '1px solid rgba(255,255,255,0.08)',
-    padding: 20,
+    padding: 16,
     boxSizing: 'border-box',
   },
   brand: {
@@ -110,6 +111,7 @@ const styles = {
   closeButton: {
     width: 44,
     height: 44,
+    flex: '0 0 44px',
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -123,19 +125,20 @@ const styles = {
     display: 'flex',
     flexDirection: 'column',
     gap: 8,
-    paddingTop: 24,
+    paddingTop: 20,
   },
   menuItem: {
-    minHeight: 48,
+    minHeight: 46,
     display: 'flex',
     alignItems: 'center',
-    gap: 12,
-    padding: '0 14px',
+    gap: 10,
+    padding: '10px 12px',
     borderRadius: 12,
     color: UI_COLORS.sidebarText,
     textDecoration: 'none',
-    fontSize: 15,
+    fontSize: 13.5,
     fontWeight: 700,
+    lineHeight: 1.3,
     outline: 'none',
   },
   menuItemActive: {
@@ -144,16 +147,17 @@ const styles = {
     boxShadow: 'inset 4px 0 0 rgba(255,255,255,0.35)',
   },
   menuIcon: {
-    width: 24,
-    height: 24,
+    width: 22,
+    height: 22,
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
-    flex: '0 0 24px',
+    flex: '0 0 22px',
   },
   menuLabel: {
     flex: 1,
     minWidth: 0,
+    whiteSpace: 'nowrap',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
   },

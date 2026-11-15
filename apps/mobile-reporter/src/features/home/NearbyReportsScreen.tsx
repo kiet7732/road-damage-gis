@@ -180,7 +180,7 @@ export default function NearbyReportsScreen({
             <RecentReportCard
               report={item}
               onPress={(reportId) =>
-                navigation.navigate('ReportDetailScreen', { reportId })
+                navigation.navigate('ReportDetailScreen', { reportId, accessScope: 'community' })
               }
             />
           )}

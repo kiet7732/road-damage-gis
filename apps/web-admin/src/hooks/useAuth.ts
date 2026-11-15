@@ -5,6 +5,7 @@ import {
   getCachedAdminUser,
   logoutAdmin,
 } from '../services/authService';
+import { areSameProvince, normalizeProvinceName } from '../utils/formatters';
 
 export type UseAuthResult = {
   user: AdminUser | null;
@@ -57,7 +58,10 @@ export function useAuth(): UseAuthResult {
 
   const managedProvince = useMemo(() => {
     const raw = user?.managedProvince || user?.managed_province;
-    return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+    if (typeof raw !== 'string' || !raw.trim()) {
+      return null;
+    }
+    return normalizeProvinceName(raw) || raw.trim();
   }, [user]);
 
   const managedDistrict = useMemo(() => {
@@ -109,7 +113,7 @@ export function useAuth(): UseAuthResult {
       if (!targetProvince || !targetProvince.trim()) {
         return false;
       }
-      return targetProvince.trim().toLowerCase() === managedProvince.toLowerCase();
+      return areSameProvince(targetProvince, managedProvince);
     },
     [isSuperAdmin, managedProvince],
   );

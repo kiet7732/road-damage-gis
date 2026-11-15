@@ -14,7 +14,15 @@ from app.modules.auth.dependencies import (
     get_admin_user,
     get_current_user,
     get_engineer_user,
+    get_user_managed_province,
+    is_user_province_restricted,
     verify_report_spatial_access,
+)
+from app.provinces_data import (
+    infer_province_from_address,
+    infer_province_from_coordinates,
+    is_supported_canonical_province,
+    normalize_province_name,
 )
 from app.modules.auth.schemas import AuthUser
 from app.modules.auth.repository import AuthRepository
@@ -144,6 +152,13 @@ def get_nearby_reports(
     limit: int = Query(default=50, ge=1, le=200),
     current_user: AuthUser = Depends(get_current_user),
 ) -> NearbyReportsResponse:
+    role = (current_user.role or "").strip().lower()
+    engineer_id = current_user.id if role == "field_engineer" else None
+    managed_province = (
+        get_user_managed_province(current_user)
+        if (role == "field_engineer" or is_user_province_restricted(current_user))
+        else None
+    )
     with get_connection() as connection:
         items = ReportRepository(connection).list_nearby_reports(
             latitude=latitude,
@@ -151,6 +166,8 @@ def get_nearby_reports(
             radius_meters=radius_meters,
             status=status,
             exclude_repaired=exclude_repaired,
+            engineer_id=engineer_id,
+            province=managed_province,
             limit=limit,
         )
     return NearbyReportsResponse(
@@ -162,21 +179,48 @@ def get_nearby_reports(
     )
 
 
-@router.get("/reports/clusters", response_model=DamageClustersResponse)
-@router.get("/admin/reports/clusters", response_model=DamageClustersResponse)
+@router.get("/reports/clusters", response_model=DamageClustersResponse, deprecated=True)
 def get_damage_clusters(
     eps: float = Query(default=0.001, gt=0.0, le=0.05),
     min_points: int = Query(default=3, ge=2, le=50),
     status: str | None = Query(default=None),
+    province: str | None = Query(default=None),
     district: str | None = Query(default=None),
     ward: str | None = Query(default=None),
+    current_user: AuthUser = Depends(get_current_user),
 ) -> DamageClustersResponse:
+    effective_province = enforce_spatial_province_access(current_user, province)
+    effective_district = enforce_spatial_district_access(current_user, district)
     with get_connection() as connection:
         return ReportRepository(connection).get_damage_clusters(
             eps=eps,
             min_points=min_points,
             status=status,
-            district=district,
+            province=effective_province,
+            district=effective_district,
+            ward=ward,
+        )
+
+
+@router.get("/admin/reports/clusters", response_model=DamageClustersResponse, deprecated=True)
+def get_admin_damage_clusters(
+    eps: float = Query(default=0.001, gt=0.0, le=0.05),
+    min_points: int = Query(default=3, ge=2, le=50),
+    status: str | None = Query(default=None),
+    province: str | None = Query(default=None),
+    district: str | None = Query(default=None),
+    ward: str | None = Query(default=None),
+    current_user: AuthUser = Depends(get_admin_user),
+) -> DamageClustersResponse:
+    effective_province = enforce_spatial_province_access(current_user, province)
+    effective_district = enforce_spatial_district_access(current_user, district)
+    with get_connection() as connection:
+        return ReportRepository(connection).get_damage_clusters(
+            eps=eps,
+            min_points=min_points,
+            status=status,
+            province=effective_province,
+            district=effective_district,
             ward=ward,
         )
 
@@ -186,21 +230,52 @@ def get_report(
     report_id: str,
     current_user: AuthUser = Depends(get_current_user),
 ) -> ReporterReportResponse:
+    role = (current_user.role or "").strip().lower()
     with get_connection() as connection:
-        report = ReportRepository(connection).get_report(report_id)
+        repo = ReportRepository(connection)
+        admin_report = repo.get_report(report_id, include_admin_fields=True)
+        if admin_report is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Không tìm thấy phản ánh.",
+            )
+
+        verify_report_spatial_access(
+            current_user,
+            admin_report.district,
+            report_province=admin_report.province,
+            report_latitude=admin_report.latitude,
+            report_longitude=admin_report.longitude,
+            report_formatted_address=admin_report.formatted_address,
+            action_description="truy cập",
+        )
+
+        if role in {"reporter", "citizen", "user"} and admin_report.user_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bạn không có quyền truy cập chi tiết phản ánh của người dùng khác.",
+            )
+
+        if role == "field_engineer":
+            engineer_report = repo.get_engineer_report(
+                report_id,
+                engineer_id=current_user.id,
+                engineer_province=get_user_managed_province(current_user),
+                expire_claims=False,
+            )
+            if engineer_report is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Kỹ sư chỉ được xem báo cáo được phân công hoặc điểm tự kiểm tra trong vùng phụ trách.",
+                )
+
+        report = repo.get_report(report_id)
 
     if report is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Không tìm thấy phản ánh.",
         )
-
-    verify_report_spatial_access(
-        current_user,
-        report.district,
-        report_province=report.province,
-        action_description="truy cập",
-    )
 
     return report
 
@@ -216,6 +291,7 @@ def list_admin_reports(
     search: str | None = None,
     ai_status: str | None = None,
     has_damage_detected: bool | None = None,
+    admin_approved_for_survey: bool | None = None,
     province: str | None = None,
     district: str | None = None,
     ward: str | None = None,
@@ -237,6 +313,7 @@ def list_admin_reports(
             search=search,
             ai_status=ai_status,
             has_damage_detected=has_damage_detected,
+            admin_approved_for_survey=admin_approved_for_survey,
             province=effective_province,
             district=effective_district,
             ward=ward,
@@ -305,6 +382,9 @@ def get_admin_report(
         current_user,
         report.district,
         report_province=report.province,
+        report_latitude=report.latitude,
+        report_longitude=report.longitude,
+        report_formatted_address=report.formatted_address,
         action_description="truy cập",
     )
 
@@ -331,6 +411,9 @@ def update_admin_report_status(
             current_user,
             existing_report.district,
             report_province=existing_report.province,
+            report_latitude=existing_report.latitude,
+            report_longitude=existing_report.longitude,
+            report_formatted_address=existing_report.formatted_address,
             action_description="thao tác trên",
         )
 
@@ -371,6 +454,9 @@ def update_admin_report_damage_type(
             current_user,
             existing_report.district,
             report_province=existing_report.province,
+            report_latitude=existing_report.latitude,
+            report_longitude=existing_report.longitude,
+            report_formatted_address=existing_report.formatted_address,
             action_description="thao tác trên",
         )
 
@@ -391,7 +477,7 @@ def update_admin_report_damage_type(
     return updated_report
 
 
-@router.post("/admin/reports/{report_id}/approve-for-survey", response_model=AdminReportResponse)
+@router.post("/admin/reports/{report_id}/approve-for-survey", response_model=AdminReportResponse, deprecated=True)
 def approve_report_for_survey(
     report_id: str,
     payload: ApproveForSurveyRequest | None = None,
@@ -407,10 +493,19 @@ def approve_report_for_survey(
                 detail="Không tìm thấy phản ánh.",
             )
 
+        if (existing_report.status or "").strip().lower() in {"rejected", "repaired", "resolved", "done"}:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Không thể mở khảo sát cho báo cáo đã hoàn tất hoặc bị từ chối.",
+            )
+
         verify_report_spatial_access(
             current_user,
             existing_report.district,
             report_province=existing_report.province,
+            report_latitude=existing_report.latitude,
+            report_longitude=existing_report.longitude,
+            report_formatted_address=existing_report.formatted_address,
             action_description="thao tác trên",
         )
 
@@ -436,10 +531,12 @@ def list_engineer_available_reports(
     offset: int = 0,
     current_user: AuthUser = Depends(get_engineer_user),
 ) -> EngineerReportListResponse:
+    engineer_province = get_user_managed_province(current_user)
     with get_connection() as connection:
         items, total = ReportRepository(connection).list_engineer_reports(
             scope="available",
             engineer_id=current_user.id,
+            engineer_province=engineer_province,
             limit=limit,
             offset=offset,
         )
@@ -452,10 +549,12 @@ def list_engineer_assigned_reports(
     offset: int = 0,
     current_user: AuthUser = Depends(get_engineer_user),
 ) -> EngineerReportListResponse:
+    engineer_province = get_user_managed_province(current_user)
     with get_connection() as connection:
         items, total = ReportRepository(connection).list_engineer_reports(
             scope="assigned",
             engineer_id=current_user.id,
+            engineer_province=engineer_province,
             limit=limit,
             offset=offset,
         )
@@ -468,10 +567,12 @@ def list_engineer_in_progress_reports(
     offset: int = 0,
     current_user: AuthUser = Depends(get_engineer_user),
 ) -> EngineerReportListResponse:
+    engineer_province = get_user_managed_province(current_user)
     with get_connection() as connection:
         items, total = ReportRepository(connection).list_engineer_reports(
             scope="in-progress",
             engineer_id=current_user.id,
+            engineer_province=engineer_province,
             limit=limit,
             offset=offset,
         )
@@ -484,10 +585,12 @@ def list_engineer_history_reports(
     offset: int = 0,
     current_user: AuthUser = Depends(get_engineer_user),
 ) -> EngineerReportListResponse:
+    engineer_province = get_user_managed_province(current_user)
     with get_connection() as connection:
         items, total = ReportRepository(connection).list_engineer_reports(
             scope="history",
             engineer_id=current_user.id,
+            engineer_province=engineer_province,
             limit=limit,
             offset=offset,
         )
@@ -499,8 +602,13 @@ def get_engineer_report_detail(
     report_id: str,
     current_user: AuthUser = Depends(get_engineer_user),
 ) -> EngineerReportResponse:
+    engineer_province = get_user_managed_province(current_user)
     with get_connection() as connection:
-        report = ReportRepository(connection).get_engineer_report(report_id, engineer_id=current_user.id)
+        report = ReportRepository(connection).get_engineer_report(
+            report_id,
+            engineer_id=current_user.id,
+            engineer_province=engineer_province,
+        )
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phản ánh.")
     return report
@@ -511,14 +619,16 @@ def claim_engineer_report(
     report_id: str,
     current_user: AuthUser = Depends(get_engineer_user),
 ) -> EngineerReportResponse:
+    engineer_province = get_user_managed_province(current_user)
     with get_connection() as connection:
         report = ReportRepository(connection).claim_engineer_report(
             report_id,
             engineer_id=current_user.id,
+            engineer_province=engineer_province,
             updated_at=datetime.now(timezone.utc).isoformat(),
         )
     if report is None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Điểm này đã có người giữ hoặc không còn khả dụng.")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Điểm này đã có người giữ, không thuộc vùng phụ trách hoặc không còn khả dụng.")
     return report
 
 
@@ -527,10 +637,12 @@ def release_engineer_claim(
     report_id: str,
     current_user: AuthUser = Depends(get_engineer_user),
 ) -> EngineerReportResponse:
+    engineer_province = get_user_managed_province(current_user)
     with get_connection() as connection:
         report = ReportRepository(connection).release_engineer_claim(
             report_id,
             engineer_id=current_user.id,
+            engineer_province=engineer_province,
             updated_at=datetime.now(timezone.utc).isoformat(),
         )
     if report is None:
@@ -545,6 +657,7 @@ def check_in_engineer_report(
     payload: EngineerCheckInRequest = Body(...),
     current_user: AuthUser = Depends(get_engineer_user),
 ) -> EngineerReportResponse:
+    engineer_province = get_user_managed_province(current_user)
     if payload.is_mocked:
         with get_connection() as connection:
             ReportRepository(connection).log_rejected_check_in(
@@ -560,6 +673,15 @@ def check_in_engineer_report(
 
     with get_connection() as connection:
         repo = ReportRepository(connection)
+        existing_engineer_report = repo.get_engineer_report(
+            report_id,
+            engineer_id=current_user.id,
+            engineer_province=engineer_province,
+        )
+        if existing_engineer_report is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phản ánh trong vùng phụ trách.")
+        if (existing_engineer_report.status or "").strip().lower() in {"repaired", "rejected"}:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Báo cáo đã đóng, không thể check-in.")
         server_distance = repo.calculate_report_distance(
             report_id=report_id,
             latitude=payload.latitude,
@@ -583,6 +705,7 @@ def check_in_engineer_report(
         report = repo.check_in_engineer_report(
             report_id,
             engineer_id=current_user.id,
+            engineer_province=engineer_province,
             latitude=payload.latitude,
             longitude=payload.longitude,
             gps_accuracy=payload.gps_accuracy,
@@ -607,10 +730,15 @@ def update_engineer_survey(
     payload: EngineerSurveyRequest = Body(...),
     current_user: AuthUser = Depends(get_engineer_user),
 ) -> EngineerReportResponse:
+    engineer_province = get_user_managed_province(current_user)
     if payload.submit and not (payload.verified_damage_type and payload.severity and payload.priority):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Gửi khảo sát hoàn chỉnh cần đủ loại hư hỏng, mức độ và ưu tiên.")
     with get_connection() as connection:
-        report = ReportRepository(connection).get_engineer_report(report_id, engineer_id=current_user.id)
+        report = ReportRepository(connection).get_engineer_report(
+            report_id,
+            engineer_id=current_user.id,
+            engineer_province=engineer_province,
+        )
         if report is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phản ánh.")
         if payload.submit and not report.field_checked_in_at:
@@ -618,6 +746,7 @@ def update_engineer_survey(
         updated = ReportRepository(connection).update_engineer_survey(
             report_id,
             engineer_id=current_user.id,
+            engineer_province=engineer_province,
             verified_damage_type=payload.verified_damage_type,
             severity=(payload.severity or "").strip() or None,
             priority=(payload.priority or "").strip() or None,
@@ -644,9 +773,14 @@ async def upload_engineer_survey_attachments(
     upload_dir.mkdir(parents=True, exist_ok=True)
     created_at = datetime.now(timezone.utc).isoformat()
     items: list[dict] = []
+    engineer_province = get_user_managed_province(current_user)
     with get_connection() as connection:
         repository = ReportRepository(connection)
-        report = repository.get_engineer_report(report_id, engineer_id=current_user.id)
+        report = repository.get_engineer_report(
+            report_id,
+            engineer_id=current_user.id,
+            engineer_province=engineer_province,
+        )
         if report is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phản ánh.")
         for file in files:
@@ -704,10 +838,18 @@ def assign_engineer_to_report(
         existing_report = report_repo.get_report(report_id, include_admin_fields=True)
         if existing_report is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phản ánh.")
+        if (existing_report.status or "").strip().lower() in {"repaired", "rejected", "resolved", "done"}:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Báo cáo đã hoàn thành hoặc bị từ chối, không thể phân công kỹ sư.",
+            )
         verify_report_spatial_access(
             current_user,
             existing_report.district,
             report_province=existing_report.province,
+            report_latitude=existing_report.latitude,
+            report_longitude=existing_report.longitude,
+            report_formatted_address=existing_report.formatted_address,
             action_description="phân công xử lý",
         )
 
@@ -715,6 +857,34 @@ def assign_engineer_to_report(
         engineer_row = auth_repository.get_user_by_id(payload.engineer_id)
         if engineer_row is None or engineer_row["role"].strip().lower() != "field_engineer":
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Kỹ sư hiện trường không hợp lệ.")
+        engineer_keys = engineer_row.keys() if hasattr(engineer_row, "keys") else []
+        if "is_active" in engineer_keys and not engineer_row["is_active"]:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Tài khoản kỹ sư hiện trường đang bị khóa.")
+
+        eng_province = normalize_province_name(
+            engineer_row["managed_province"] if "managed_province" in engineer_keys else None
+        )
+        if not eng_province or not is_supported_canonical_province(eng_province):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Kỹ sư hiện trường chưa được phân vùng Tỉnh/Thành phố phụ trách.",
+            )
+
+        report_province = (
+            normalize_province_name(existing_report.province)
+            or infer_province_from_address(
+                existing_report.formatted_address,
+                existing_report.district,
+                existing_report.province,
+            )
+            or infer_province_from_coordinates(existing_report.latitude, existing_report.longitude)
+        )
+        if report_province and eng_province.lower() != report_province.lower():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Kỹ sư phụ trách {eng_province}, không cùng vùng với phản ánh ({report_province}).",
+            )
+
         updated = report_repo.assign_engineer(
             report_id,
             engineer_id=payload.engineer_id,
@@ -745,10 +915,18 @@ def revoke_engineer_from_report(
         existing_report = report_repo.get_report(report_id, include_admin_fields=True)
         if existing_report is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phản ánh.")
+        if (existing_report.status or "").strip().lower() in {"repaired", "rejected", "resolved", "done"}:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Báo cáo đã hoàn thành hoặc bị từ chối, không thể thu hồi phân công.",
+            )
         verify_report_spatial_access(
             current_user,
             existing_report.district,
             report_province=existing_report.province,
+            report_latitude=existing_report.latitude,
+            report_longitude=existing_report.longitude,
+            report_formatted_address=existing_report.formatted_address,
             action_description="thu hồi phân công",
         )
         report_repo.revoke_engineer(
@@ -773,6 +951,9 @@ def get_admin_engineer_timeline(
             current_user,
             existing_report.district,
             report_province=existing_report.province,
+            report_latitude=existing_report.latitude,
+            report_longitude=existing_report.longitude,
+            report_formatted_address=existing_report.formatted_address,
             action_description="truy cập lịch sử kỹ sư",
         )
         items = report_repo.list_engineer_timeline(report_id)

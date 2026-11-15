@@ -1,6 +1,6 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -51,18 +51,34 @@ export default function EngineerTaskDetailScreen({ route, navigation }: Props) {
     distanceMeters: null,
     capturedAt: null,
   });
+  const hasLoadedRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadDetail = useCallback(async () => {
-    if (!task) {
+    if (!hasLoadedRef.current) {
       setIsLoading(true);
     }
     setError('');
     try {
       const nextTask = await fetchEngineerTaskDetail(reportId);
+      if (!isMountedRef.current) {
+        return;
+      }
+      hasLoadedRef.current = true;
       setTask(nextTask);
       setIsLoading(false);
 
       void getOrLoadUserLocation().then((currentLocation) => {
+        if (!isMountedRef.current) {
+          return;
+        }
         if (currentLocation) {
           setLiveDistance({
             distanceMeters: calculateDistanceMeters(
@@ -83,10 +99,13 @@ export default function EngineerTaskDetailScreen({ route, navigation }: Props) {
         // Ignore location errors for distance badge
       });
     } catch (loadError) {
+      if (!isMountedRef.current) {
+        return;
+      }
       setError(loadError instanceof Error ? loadError.message : getFieldEngineerUiLabel('taskDetailLoadError'));
       setIsLoading(false);
     }
-  }, [reportId, task]);
+  }, [reportId]);
 
   useFocusEffect(
     useCallback(() => {

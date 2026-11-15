@@ -103,6 +103,41 @@ class VietnamAddressParserTests(unittest.TestCase):
         self.assertIsNone(res.province)
         self.assertEqual(res.formatted_address, "Tọa độ (10.782345, 106.699876)")
 
+    def test_post_merger_state_precedence_and_ward_in_county(self) -> None:
+        # 1. Đồng Xoài (Bình Phước cũ -> Đồng Nai): state must win over city
+        payload_dn = {
+            "address": {
+                "road": "Trần Hưng Đạo",
+                "quarter": "Khu phố Tân Phú 1",
+                "suburb": "Phường Bình Phước",
+                "city": "Đồng Xoài",
+                "state": "Thành phố Đồng Nai",
+                "country": "Việt Nam",
+            }
+        }
+        res_dn = VietnamAddressParser.parse(payload_dn, 11.5350, 106.8832)
+        self.assertEqual(res_dn.ward, "Phường Bình Phước")
+        self.assertIsNone(res_dn.district)
+        self.assertEqual(res_dn.province, "Đồng Nai")
+        self.assertEqual(res_dn.formatted_address, "Trần Hưng Đạo, Phường Bình Phước, Đồng Nai")
+
+        # 2. Tân An (Long An cũ -> Tây Ninh): ward placed in county must move to ward, state wins over city
+        payload_tn = {
+            "address": {
+                "house_number": "38",
+                "road": "Thủ Khoa Huân",
+                "city": "Tân An",
+                "county": "Phường Long An",
+                "state": "Tỉnh Tây Ninh",
+                "country": "Việt Nam",
+            }
+        }
+        res_tn = VietnamAddressParser.parse(payload_tn, 10.5359, 106.4137)
+        self.assertEqual(res_tn.ward, "Phường Long An")
+        self.assertIsNone(res_tn.district)
+        self.assertEqual(res_tn.province, "Tây Ninh")
+        self.assertEqual(res_tn.formatted_address, "38 Thủ Khoa Huân, Phường Long An, Tây Ninh")
+
 
 class ReverseGeocodingServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
@@ -230,6 +265,32 @@ class ReverseGeocodingServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result_2.source, "cache")
         self.assertEqual(result_2.road_name, "Lê Duẩn")
         self.assertEqual(mock_http_client.get.call_count, 1)  # Still 1 call!
+
+    async def test_legacy_cached_binh_duong_normalized_on_hit(self) -> None:
+        self.repository.save_geocoding_cache(
+            latitude=10.981200,
+            longitude=106.671000,
+            road_name="Đại lộ Bình Dương",
+            ward="Phường Phú Hòa",
+            district="Thủ Dầu Một",
+            province="Bình Dương",
+            formatted_address="230 Đại lộ Bình Dương, Phường Phú Hòa, Thủ Dầu Một, Tỉnh Bình Dương",
+        )
+        mock_http_client = AsyncMock(spec=httpx.AsyncClient)
+        service = ReverseGeocodingService(
+            settings=self.settings,
+            repository=self.repository,
+            http_client=mock_http_client,
+        )
+
+        res = await service.reverse_geocode(10.981205, 106.671005)
+        self.assertEqual(res.source, "cache")
+        self.assertEqual(res.province, "TP. Hồ Chí Minh")
+        self.assertEqual(
+            res.formatted_address,
+            "230 Đại lộ Bình Dương, Phường Phú Hòa, Thủ Dầu Một, TP. Hồ Chí Minh",
+        )
+        mock_http_client.get.assert_not_called()
 
 
 if __name__ == "__main__":

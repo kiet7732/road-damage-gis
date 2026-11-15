@@ -7,6 +7,7 @@ import {
   type DamageTypeCode,
   reportStatusTheme,
   type ReportStatus,
+  UNKNOWN_DAMAGE_THEME,
 } from '../theme';
 import type { Report } from '../roadDamageTypes';
 import type {
@@ -14,6 +15,7 @@ import type {
   RoadDamageMapHandle,
   RoadDamageMapViewProps,
 } from './RoadDamageMapView.types';
+import { buildProvinceMaskGeoJson, extractProvinceBounds } from './provinceBoundaryMask';
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
@@ -28,9 +30,9 @@ const getMarkerPresentation = (
   report: Report,
   getMarkerTone?: RoadDamageMapViewProps['getMarkerTone'],
 ) => {
-  const damageCode = report.type in damageTypeTheme ? report.type : 'D40';
+  const damageCode = report.type && report.type in damageTypeTheme ? report.type : null;
   const status = report.status in reportStatusTheme ? report.status : 'new';
-  const damageTheme = damageTypeTheme[damageCode];
+  const damageTheme = damageCode ? damageTypeTheme[damageCode] : UNKNOWN_DAMAGE_THEME;
   const statusTheme = reportStatusTheme[status];
   const customTone = getMarkerTone?.(report) ?? null;
 
@@ -115,9 +117,13 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
   <script>
     var map;
     var markersMap = {};
+    var restrictionLayers = [];
+    var boundaryLayers = [];
+    var hasFittedProvinceBoundary = false;
     var userLocationMarker = null;
     var isUserInteracting = false;
     var isMapReady = false;
+    var svgBoundaryRenderer = L.svg({ padding: 0.5 });
 
     map = L.map('map', {
       zoomControl: false,
@@ -215,6 +221,39 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
       }
     };
 
+    window.renderRestrictions = function(restrictionsData) {
+      for (var i = 0; i < restrictionLayers.length; i++) {
+        map.removeLayer(restrictionLayers[i]);
+      }
+      restrictionLayers = [];
+      if (!Array.isArray(restrictionsData)) return;
+      for (var j = 0; j < restrictionsData.length; j++) {
+        var item = restrictionsData[j];
+        if (!Array.isArray(item.latLngs) || item.latLngs.length < 2) continue;
+        var strokeColor = item.severity === 'danger' ? '#DC2626' : '#EA580C';
+        var halo = L.polyline(item.latLngs, {
+          color: '#FFFFFF',
+          weight: 9,
+          opacity: 0.75,
+          lineCap: 'round',
+          lineJoin: 'round'
+        }).addTo(map);
+        var line = L.polyline(item.latLngs, {
+          color: strokeColor,
+          weight: 5,
+          opacity: 0.92,
+          dashArray: '8 6',
+          lineCap: 'round',
+          lineJoin: 'round'
+        }).addTo(map);
+        var label = '<b>Khu vực hạn chế: ' + String(item.road_name || '') + '</b>' +
+          (item.reason ? '<br/>' + String(item.reason) : '') +
+          '<br/><span style="color:#DC2626;font-weight:600;">Không thể gửi báo cáo tại tuyến đường này</span>';
+        line.bindPopup(label);
+        restrictionLayers.push(halo, line);
+      }
+    };
+
     window.updateUserLocation = function(userLoc) {
       if (!userLoc) {
         if (userLocationMarker) {
@@ -233,6 +272,90 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
         userLocationMarker.setLatLng([userLoc.latitude, userLoc.longitude]);
       } else {
         userLocationMarker = L.marker([userLoc.latitude, userLoc.longitude], { icon: icon, zIndexOffset: 500 }).addTo(map);
+      }
+    };
+
+    window.renderProvinceBoundary = function(payload) {
+      for (var i = 0; i < boundaryLayers.length; i++) {
+        map.removeLayer(boundaryLayers[i]);
+      }
+      boundaryLayers = [];
+
+      if (!payload || !payload.boundary) {
+        map.setMaxBounds(null);
+        map.setMinZoom(4);
+        hasFittedProvinceBoundary = false;
+        return;
+      }
+
+      if (payload.mask) {
+        var maskLayer = L.geoJSON(payload.mask, {
+          renderer: svgBoundaryRenderer,
+          stroke: false,
+          fillColor: '#0F172A',
+          fillOpacity: 0.22,
+          fillRule: 'evenodd',
+          interactive: false
+        }).addTo(map);
+        boundaryLayers.push(maskLayer);
+      }
+
+      var haloLayer = L.geoJSON(payload.boundary, {
+        renderer: svgBoundaryRenderer,
+        color: '#3B82F6',
+        weight: 8,
+        opacity: 0.22,
+        fill: false,
+        lineCap: 'round',
+        lineJoin: 'round',
+        interactive: false
+      }).addTo(map);
+
+      var casingLayer = L.geoJSON(payload.boundary, {
+        renderer: svgBoundaryRenderer,
+        color: '#FFFFFF',
+        weight: 4.5,
+        opacity: 0.9,
+        fill: false,
+        lineCap: 'round',
+        lineJoin: 'round',
+        interactive: false
+      }).addTo(map);
+
+      var primaryLayer = L.geoJSON(payload.boundary, {
+        renderer: svgBoundaryRenderer,
+        color: '#1D4ED8',
+        weight: 2.5,
+        opacity: 0.96,
+        dashArray: '10, 6',
+        fill: false,
+        lineCap: 'round',
+        lineJoin: 'round',
+        interactive: false
+      }).addTo(map);
+
+      boundaryLayers.push(haloLayer, casingLayer, primaryLayer);
+
+      if (Array.isArray(payload.bbox) && payload.bbox.length >= 4) {
+        var b = L.latLngBounds([payload.bbox[1], payload.bbox[0]], [payload.bbox[3], payload.bbox[2]]);
+        if (payload.lockBounds) {
+          var lockedBounds = b.pad(0.08);
+          map.setMaxBounds(lockedBounds);
+          map.options.maxBoundsViscosity = 0.9;
+          var fitZoom = map.getBoundsZoom(lockedBounds, false);
+          if (fitZoom && isFinite(fitZoom)) {
+            map.setMinZoom(Math.max(4, fitZoom - 1));
+          }
+        } else {
+          map.setMaxBounds(null);
+          map.setMinZoom(4);
+        }
+
+        if (!hasFittedProvinceBoundary) {
+          hasFittedProvinceBoundary = true;
+          isUserInteracting = false;
+          map.fitBounds(b.pad(0.05), { animate: false });
+        }
       }
     };
 
@@ -256,6 +379,9 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
   (
     {
       reports,
+      restrictions = [],
+      provinceBoundary = null,
+      lockToProvinceBoundary = false,
       region,
       selectedReportId,
       showsUserLocation,
@@ -308,6 +434,46 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
         `if (window.renderReports) { window.renderReports(${payload}, ${selId}); } true;`,
       );
     }, [isMapReady, serializedReports, selectedReportId]);
+
+    const serializedRestrictions = useMemo(
+      () =>
+        restrictions.map((item) => ({
+          id: item.id,
+          road_name: item.road_name,
+          severity: item.severity ?? 'danger',
+          reason: item.reason ?? '',
+          latLngs: item.coordinates.map(([lng, lat]) => [lat, lng] as [number, number]),
+        })),
+      [restrictions],
+    );
+
+    useEffect(() => {
+      if (!isMapReady) return;
+      const payload = JSON.stringify(serializedRestrictions);
+      webViewRef.current?.injectJavaScript(
+        `if (window.renderRestrictions) { window.renderRestrictions(${payload}); } true;`,
+      );
+    }, [isMapReady, serializedRestrictions]);
+
+    const provinceBoundaryPayload = useMemo(() => {
+      if (!provinceBoundary || !Array.isArray(provinceBoundary.features) || provinceBoundary.features.length === 0) {
+        return null;
+      }
+      return {
+        boundary: provinceBoundary,
+        mask: buildProvinceMaskGeoJson(provinceBoundary),
+        bbox: extractProvinceBounds(provinceBoundary),
+        lockBounds: Boolean(lockToProvinceBoundary),
+      };
+    }, [provinceBoundary, lockToProvinceBoundary]);
+
+    useEffect(() => {
+      if (!isMapReady) return;
+      const payload = JSON.stringify(provinceBoundaryPayload);
+      webViewRef.current?.injectJavaScript(
+        `if (window.renderProvinceBoundary) { window.renderProvinceBoundary(${payload}); } true;`,
+      );
+    }, [isMapReady, provinceBoundaryPayload]);
 
     // Synchronize user location marker to the Leaflet map
     useEffect(() => {

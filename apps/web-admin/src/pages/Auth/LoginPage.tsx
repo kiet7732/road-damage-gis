@@ -215,14 +215,16 @@ export default function LoginPage({ isAuthenticated, onLogin }: LoginPageProps) 
             <button
               type="button"
               style={styles.demoChip}
-              onClick={() => handleFillDemo('province.binhduong@roadgis.local', 'Admin@123')}
+              onClick={() => handleFillDemo('province.dongnai@roadgis.local', 'Admin@123')}
+              title="Quản lý cấp tỉnh Đồng Nai (gộp Đồng Nai + Bình Phước)"
             >
-              🏛️ Cán bộ Bình Dương
+              🏛️ Cán bộ Đồng Nai
             </button>
             <button
               type="button"
               style={styles.demoChip}
               onClick={() => handleFillDemo('province.tphcm@roadgis.local', 'Admin@123')}
+              title="Quản lý cấp tỉnh TP. Hồ Chí Minh (gộp TP.HCM + Bình Dương + Bà Rịa - Vũng Tàu)"
             >
               🏙️ Cán bộ TP.HCM
             </button>

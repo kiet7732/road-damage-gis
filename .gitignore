@@ -19,6 +19,30 @@ pnpm-debug.log*
 !**/.env.example
 !.env.production.example
 
+# Markdown docs (only expose root README.md in Git)
+*.md
+!/README.md
+
+# Internal docs, screenshots, and legacy folders
+docs/
+/src/
+
+# Ad-hoc QA/capture scripts
+scripts/capture_real_report_detail.js
+scripts/capture_web_supplementary.js
+scripts/device_e2e_runner.py
+scripts/inspect_web_admin_map.js
+scripts/run_full_e2e_matrix.py
+scripts/run_strict_acceptance.py
+scripts/test_domain_live.py
+scripts/test_domain_report_flow.py
+scripts/test_mobile_android_e2e.py
+scripts/test_web_api.js
+scripts/verify_camera_ai_flow.py
+scripts/verify_web_admin_consistency.py
+scripts/verify_web_admin_e2e.js
+start-real-system.bat
+
 # Expo / React Native / Metro
 .expo/
 .expo-shared/
@@ -37,6 +61,7 @@ expo-env.d.ts
 
 # Mobile signing / certificates
 *.jks
+*.keystore
 *.p8
 *.p12
 *.key
@@ -106,15 +131,23 @@ desktop.ini
 # Local AI assistant workspace files
 .claude/
 .codex/
+.agent/
+.gemini/
 
 # Local debug / test screenshots in root
 /*.png
 /*.jpg
 /*.jpeg
 
-# Builds and bundles
+# Builds, bundles, archives, and databases
 *.apk
 *.aab
+*.zip
+*.tar.gz
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
 assets/index.android.bundle
 
 # Root-level SQLite files

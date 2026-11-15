@@ -26,6 +26,7 @@ from app.modules.auth.security import hash_password
 from app.provinces_data import (
     PROVINCE_DISTRICT_HIERARCHY,
     get_province_sql_variants,
+    is_supported_canonical_province,
     normalize_province_name,
 )
 
@@ -281,13 +282,26 @@ def create_user(
             ward = None
         elif role == "province_officer":
             province = normalize_province_name(payload.managedProvince)
-            if not province:
+            if not province or not is_supported_canonical_province(province):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Vui lòng chọn Tỉnh/Thành phố quản lý cho tài khoản Quản trị viên cấp tỉnh.",
+                    detail="Vui lòng chọn đúng một Tỉnh/Thành phố thuộc danh sách 34 đơn vị sau sáp nhập (NQ 202/2025/QH15) cho Quản trị viên cấp tỉnh.",
                 )
             district = None
             ward = None
+        elif role == "field_engineer":
+            province = (
+                get_user_managed_province(current_user)
+                if is_user_province_restricted(current_user)
+                else normalize_province_name(payload.managedProvince)
+            )
+            if not province or not is_supported_canonical_province(province):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Vui lòng chọn đúng một Tỉnh/Thành phố thuộc danh sách 34 đơn vị sau sáp nhập (NQ 202/2025/QH15) cho Kỹ sư giám sát.",
+                )
+            district = payload.managedDistrict.strip() if payload.managedDistrict else None
+            ward = payload.managedWard.strip() if payload.managedWard else None
         else:
             province = normalize_province_name(payload.managedProvince)
             if is_user_province_restricted(current_user):
@@ -391,13 +405,27 @@ def update_user(
         elif role == "province_officer":
             raw_prov = payload.managedProvince if payload.managedProvince is not None else existing_province
             province = normalize_province_name(raw_prov)
-            if not province:
+            if not province or not is_supported_canonical_province(province):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Vui lòng chọn Tỉnh/Thành phố quản lý cho tài khoản Quản trị viên cấp tỉnh.",
+                    detail="Vui lòng chọn đúng một Tỉnh/Thành phố thuộc danh sách 34 đơn vị sau sáp nhập (NQ 202/2025/QH15) cho Quản trị viên cấp tỉnh.",
                 )
             district = None
             ward = None
+        elif role == "field_engineer":
+            raw_prov = payload.managedProvince if payload.managedProvince is not None else existing_province
+            province = (
+                get_user_managed_province(current_user)
+                if is_user_province_restricted(current_user)
+                else normalize_province_name(raw_prov)
+            )
+            if not province or not is_supported_canonical_province(province):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Vui lòng chọn đúng một Tỉnh/Thành phố thuộc danh sách 34 đơn vị sau sáp nhập (NQ 202/2025/QH15) cho Kỹ sư giám sát.",
+                )
+            district = payload.managedDistrict if payload.managedDistrict is not None else row["managed_district"]
+            ward = payload.managedWard if payload.managedWard is not None else row["managed_ward"]
         else:
             raw_prov = payload.managedProvince if payload.managedProvince is not None else existing_province
             province = normalize_province_name(raw_prov)

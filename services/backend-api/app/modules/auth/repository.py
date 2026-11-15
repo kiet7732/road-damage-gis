@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from app.modules.auth.schemas import AuthUser, RegisterRequest
 from app.modules.auth.security import hash_password
+from app.provinces_data import normalize_province_name
 
 
 class AuthRepository:
@@ -233,13 +234,15 @@ class AuthRepository:
         keys = row.keys() if hasattr(row, "keys") else []
         is_active_raw = row["is_active"] if "is_active" in keys else 1
         is_active = bool(is_active_raw) if is_active_raw is not None else True
+        raw_province = row["managed_province"] if "managed_province" in keys else None
+        effective_province = normalize_province_name(raw_province) or raw_province
         return AuthUser(
             id=row["id"],
             fullName=row["full_name"],
             email=row["email"],
             phone=row["phone"] if "phone" in keys else None,
             role=row["role"],
-            managedProvince=row["managed_province"] if "managed_province" in keys else None,
+            managedProvince=effective_province,
             managedDistrict=row["managed_district"] if "managed_district" in keys else None,
             managedWard=row["managed_ward"] if "managed_ward" in keys else None,
             isActive=is_active,

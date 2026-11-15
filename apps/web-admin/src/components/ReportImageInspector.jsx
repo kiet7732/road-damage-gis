@@ -215,7 +215,7 @@ export default function ReportImageInspector({ report }) {
                       {damageType} - {DAMAGE_TYPES[damageType]?.label || 'Chưa xác định'}
                     </div>
                     <div style={styles.legendMeta}>
-                      Độ tin cậy (Confidence): <strong>{formatConfidence(detection?.confidence)}</strong>
+                      Độ tin cậy: <strong>{formatConfidence(detection?.confidence)}</strong>
                     </div>
                   </div>
                 </div>
@@ -224,7 +224,7 @@ export default function ReportImageInspector({ report }) {
           </div>
         ) : (
           <div style={styles.legendEmpty}>
-            Hệ thống chưa nhận dạng rõ loại hư hỏng từ ảnh này. Cán bộ có thể kiểm tra và cập nhật lại ở bảng bên phải.
+            AI chưa phát hiện hư hỏng rõ ràng. Có thể chỉnh loại hư hỏng ở cột bên phải.
           </div>
         )}
       </div>

@@ -7,5 +7,5 @@ type Props = NativeStackScreenProps<EngineerAuthStackParamList, 'Login'> & {
 };
 
 export default function EngineerLoginScreen({ onLogin }: Props) {
-  return <UnifiedLoginScreen onLogin={onLogin} />;
+  return <UnifiedLoginScreen onLogin={onLogin} expectedAppRole="engineer" />;
 }

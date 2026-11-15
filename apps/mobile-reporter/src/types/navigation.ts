@@ -35,6 +35,7 @@ export type RootStackParamList = {
   };
   ReportDetailScreen: {
     reportId: string;
+    accessScope?: 'own' | 'community';
   };
   NearbyReportsScreen: undefined;
   ManualReviewReportsScreen: undefined;

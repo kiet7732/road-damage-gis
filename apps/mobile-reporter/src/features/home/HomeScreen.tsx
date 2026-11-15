@@ -455,6 +455,9 @@ function buildStatusStats(reports: Report[]) {
 }
 
 function colorsByDamageType(type: Report['type']) {
+  if (!type) {
+    return '#64748B';
+  }
   return (
     {
       D00: '#2F80ED',
@@ -485,6 +488,12 @@ function statusMetaByReport(status: Report['status']) {
         label: 'Đã xử lý',
         color: '#119C39',
         backgroundColor: '#E8F8ED',
+      };
+    case 'rejected':
+      return {
+        label: 'Từ chối',
+        color: '#667085',
+        backgroundColor: '#EEF1F5',
       };
     default:
       return {

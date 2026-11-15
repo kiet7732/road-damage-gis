@@ -1,6 +1,6 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { getFieldEngineerUiLabel } from '../../../../../packages/shared-constants/src/engineerLabels';
 import type { EngineerRootStackParamList } from '../../types/navigation';
@@ -18,26 +18,45 @@ export default function EngineerHistoryScreen({ navigation }: Props) {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const hasLoadedRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadHistory = useCallback(async (isRefresh = false) => {
     if (isRefresh) {
       setIsRefreshing(true);
-    } else if (tasks.length === 0) {
+    } else if (!hasLoadedRef.current) {
       setIsLoading(true);
     }
     setError('');
     try {
-      setTasks(await fetchEngineerHistoryTasks());
+      const nextTasks = await fetchEngineerHistoryTasks();
+      if (!isMountedRef.current) {
+        return;
+      }
+      hasLoadedRef.current = true;
+      setTasks(nextTasks);
     } catch (loadError) {
+      if (!isMountedRef.current) {
+        return;
+      }
       setError(loadError instanceof Error ? loadError.message : getFieldEngineerUiLabel('historyLoadErrorTitle'));
-      if (!isRefresh && tasks.length === 0) {
+      if (!isRefresh && !hasLoadedRef.current) {
         setTasks([]);
       }
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (isMountedRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
-  }, [tasks.length]);
+  }, []);
 
   const handleRefresh = useCallback(() => {
     void loadHistory(true);

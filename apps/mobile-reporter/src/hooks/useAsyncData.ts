@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { registerSessionCleanupListener } from '../../../../packages/mobile-shared/src/authService';
 
 type AsyncState<T> = {
   data: T | null;
@@ -50,6 +51,10 @@ export function clearAsyncDataCache(keyPrefix?: string): void {
     }
   }
 }
+
+registerSessionCleanupListener(() => {
+  clearAsyncDataCache();
+});
 
 export function useAsyncData<T>(
   loader: () => Promise<T>,
