@@ -4,6 +4,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, field_validator, model_validator
 
 from app.modules.gis.road_routing import _parse_iso_datetime
+from app.modules.reports.priority_calculator import PriorityAssessment
 
 
 def _require_non_blank_text(value: str, field_label: str) -> str:
@@ -90,6 +91,8 @@ class ReportGeoJsonProperties(BaseModel):
     formatted_address: str | None = None
     is_ai_overridden: bool = False
     confidence: float | None = None
+    field_priority: str | None = None
+    priority_assessment: PriorityAssessment | None = None
     created_at: str
     updated_at: str
 

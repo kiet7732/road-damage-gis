@@ -63,6 +63,7 @@ class ReporterReportResponse(BaseModel):
     ai_status: str
     status: str
     ai_result: AiDetectionResult
+    field_priority: str | None = None
     priority_assessment: PriorityAssessment | None = None
     created_at: str
     updated_at: str
@@ -70,9 +71,14 @@ class ReporterReportResponse(BaseModel):
     @model_validator(mode="after")
     def _populate_priority(self) -> "ReporterReportResponse":
         field_priority = getattr(self, "field_priority", None)
+        verified_damage_type = (
+            getattr(self, "corrected_damage_type", None)
+            or getattr(self, "field_verified_damage_type", None)
+        )
         self.priority_assessment = compute_priority_assessment(
             self.ai_result,
             field_priority=field_priority,
+            verified_damage_type=verified_damage_type,
         )
         return self
 
@@ -211,6 +217,8 @@ class ReportMapPoint(BaseModel):
     corrected_damage_type: str | None = None
     is_ai_overridden: bool = False
     confidence: float | None = None
+    field_priority: str | None = None
+    priority_assessment: PriorityAssessment | None = None
     created_at: str
     updated_at: str
 

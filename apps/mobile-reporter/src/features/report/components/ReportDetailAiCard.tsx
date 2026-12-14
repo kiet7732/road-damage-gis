@@ -8,10 +8,26 @@ import type { DamageDetection, ReportDetail } from '../../../types/roadDamage';
 type ReportDetailAiCardProps = {
   aiStatus: string;
   aiResult: ReportDetail['aiResult'];
+  fieldPriority?: string | null;
+  correctedDamageType?: string | null;
+  priorityAssessment?: unknown;
 };
 
-export default function ReportDetailAiCard({ aiResult }: ReportDetailAiCardProps) {
-  const priorityAssessment = computePriorityAssessment(aiResult);
+export default function ReportDetailAiCard({
+  aiResult,
+  fieldPriority,
+  correctedDamageType,
+  priorityAssessment: backendPriorityAssessment,
+}: ReportDetailAiCardProps) {
+  const priorityAssessment = computePriorityAssessment(
+    {
+      aiResult,
+      fieldPriority,
+      correctedDamageType,
+      priorityAssessment: backendPriorityAssessment,
+    },
+    fieldPriority,
+  );
   const sortedDetections = [...(aiResult.detections || [])].sort(
     (a, b) => Number(b.confidence || 0) - Number(a.confidence || 0),
   );
@@ -27,7 +43,7 @@ export default function ReportDetailAiCard({ aiResult }: ReportDetailAiCardProps
         </Text>
       ) : null}
 
-      {priorityAssessment.levelCode !== 'unrated' ? (
+      {priorityAssessment.effectiveLevelCode !== 'unrated' ? (
         <View
           style={[
             styles.priorityBanner,
@@ -39,8 +55,13 @@ export default function ReportDetailAiCard({ aiResult }: ReportDetailAiCardProps
         >
           <View style={styles.priorityHeaderRow}>
             <Text selectable style={[styles.priorityLevelTitle, { color: priorityAssessment.color }]}>
-              {priorityAssessment.levelLabel}
+              {priorityAssessment.effectiveLevelLabel}
             </Text>
+            {priorityAssessment.isFieldVerified ? (
+              <Text selectable style={[styles.priorityScoreBadge, { color: priorityAssessment.color }]}>
+                Kỹ sư xác minh
+              </Text>
+            ) : null}
           </View>
           <Text selectable style={styles.priorityCitizenText}>
             {priorityAssessment.citizenSummary}

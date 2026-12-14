@@ -61,11 +61,14 @@ export type DamageDetection = {
 
 export type ReportAiResult = {
   success: boolean;
+  imageWidth?: number | null;
+  imageHeight?: number | null;
   detectionsCount: number;
   detections: DamageDetection[];
   processingTimeMs?: number | null;
   message: string;
   previewToken?: string | null;
+  priorityAssessment?: unknown;
 };
 
 export type ReportDetail = Report & {
@@ -73,6 +76,9 @@ export type ReportDetail = Report & {
   note?: string | null;
   aiStatus: string;
   aiResult: ReportAiResult;
+  correctedDamageType?: string | null;
+  fieldPriority?: string | null;
+  priorityAssessment?: unknown;
   rawStatus: string;
   updatedAt: string;
 };

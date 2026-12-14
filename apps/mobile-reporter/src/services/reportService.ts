@@ -31,11 +31,14 @@ type BackendDamageDetection = {
 
 type BackendAiResult = {
   success: boolean;
+  image_width?: number | null;
+  image_height?: number | null;
   detections_count: number;
   detections: BackendDamageDetection[];
   processing_time_ms?: number | null;
   message: string;
   preview_token?: string | null;
+  priority_assessment?: unknown;
 };
 
 type BackendReport = {
@@ -57,6 +60,8 @@ type BackendReport = {
   ai_status: string;
   status: string;
   ai_result: BackendAiResult;
+  field_priority?: string | null;
+  priority_assessment?: unknown;
   created_at: string;
   updated_at: string;
 };
@@ -294,11 +299,14 @@ const mapBackendDetection = (detection: BackendDamageDetection): DamageDetection
 
 const mapBackendAiResult = (aiResult: BackendAiResult): ReportAiResult => ({
   success: Boolean(aiResult?.success),
+  imageWidth: aiResult?.image_width ?? null,
+  imageHeight: aiResult?.image_height ?? null,
   detectionsCount: aiResult?.detections_count ?? 0,
   detections: (aiResult?.detections ?? []).map(mapBackendDetection),
   processingTimeMs: aiResult?.processing_time_ms,
   message: aiResult?.message || 'Chưa có kết quả nhận dạng.',
   previewToken: aiResult?.preview_token ?? null,
+  priorityAssessment: aiResult?.priority_assessment ?? null,
 });
 
 export const buildDisplayAddress = (report: {
@@ -361,6 +369,9 @@ const mapBackendReportToMobileReportDetail = (report: BackendReport): ReportDeta
   note: report.note,
   aiStatus: report.ai_status,
   aiResult: mapBackendAiResult(report.ai_result),
+  correctedDamageType: report.corrected_damage_type ?? null,
+  fieldPriority: report.field_priority ?? null,
+  priorityAssessment: report.priority_assessment ?? null,
   rawStatus: report.status,
   updatedAt: formatCreatedAt(report.updated_at),
 });

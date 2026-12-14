@@ -46,19 +46,88 @@ class RoadDamageDetector:
         self._model_lock = threading.Lock()
         self._predict_lock = threading.Lock()
 
-    def _run_predict_locked(self, source: Image.Image) -> list[Any]:
+    def _run_predict_locked(
+        self,
+        source: Image.Image,
+        *,
+        imgsz: int | None = None,
+        conf: float | None = None,
+    ) -> list[Any]:
         assert self._model is not None
+        effective_imgsz = int(imgsz if imgsz is not None else self.settings.image_size)
+        effective_conf = float(conf if conf is not None else self.settings.confidence_threshold)
         with self._predict_lock:
             return self._model.predict(
                 source=source,
-                imgsz=self.settings.image_size,
-                conf=self.settings.confidence_threshold,
+                imgsz=effective_imgsz,
+                conf=effective_conf,
                 iou=self.settings.iou_threshold,
                 agnostic_nms=self.settings.agnostic_nms,
                 max_det=max(self.settings.max_detections * 4, 20),
                 device=self.settings.yolo_device,
                 verbose=False,
             )
+
+    @staticmethod
+    def _mirror_detection_horizontal(det: DamageDetection, image_width: int) -> DamageDetection:
+        w = float(image_width)
+        new_x1 = round(max(0.0, min(w, w - det.bbox.x2)), 2)
+        new_x2 = round(max(0.0, min(w, w - det.bbox.x1)), 2)
+        if new_x2 < new_x1:
+            new_x1, new_x2 = new_x2, new_x1
+        return det.model_copy(
+            update={
+                "bbox": BoundingBox(
+                    x1=new_x1,
+                    y1=det.bbox.y1,
+                    x2=new_x2,
+                    y2=det.bbox.y2,
+                )
+            }
+        )
+
+    def _run_multiview_inference(self, image: Image.Image) -> list[tuple[str, DamageDetection]]:
+        """Run multi-scale (and conditional flipped-angle) inference for robust multi-angle detection."""
+        primary_size = int(self.settings.image_size)
+        secondary_size = int(self.settings.secondary_image_size)
+        probe_conf = min(
+            float(self.settings.confidence_threshold),
+            float(self.settings.consensus_confidence_threshold),
+        )
+
+        tagged: list[tuple[str, DamageDetection]] = []
+
+        # Pass 1: Primary scale (960px — sharp for distant/small/oblique cracks & potholes)
+        primary_results = self._run_predict_locked(image, imgsz=primary_size, conf=probe_conf)
+        primary_dets = self._parse_results(primary_results)
+        tagged.extend(("scale_primary", det) for det in primary_dets)
+
+        # Pass 2: Secondary native scale (640px — optimal receptive field for close-up/large potholes)
+        if secondary_size > 0 and secondary_size != primary_size:
+            secondary_results = self._run_predict_locked(image, imgsz=secondary_size, conf=probe_conf)
+            secondary_dets = self._parse_results(secondary_results)
+            tagged.extend(("scale_secondary", det) for det in secondary_dets)
+
+        # Pass 3 (conditional): Horizontal-flip angle pass when views are empty or weak
+        max_conf_so_far = max((det.confidence for _, det in tagged), default=0.0)
+        if (
+            self.settings.enable_flip_fallback
+            and max_conf_so_far < float(self.settings.flip_fallback_trigger_conf)
+        ):
+            flip_size = secondary_size if secondary_size > 0 else primary_size
+            mirrored = ImageOps.mirror(image)
+            try:
+                flip_results = self._run_predict_locked(mirrored, imgsz=flip_size, conf=probe_conf)
+                flip_dets = self._parse_results(flip_results)
+                for det in flip_dets:
+                    tagged.append(("flip_secondary", self._mirror_detection_horizontal(det, image.width)))
+            finally:
+                try:
+                    mirrored.close()
+                except Exception:
+                    pass
+
+        return tagged
 
     @property
     def model_loaded(self) -> bool:
@@ -109,8 +178,8 @@ class RoadDamageDetector:
             assert self._model is not None
 
             try:
-                results = await asyncio.wait_for(
-                    run_in_threadpool(self._run_predict_locked, image),
+                tagged_detections = await asyncio.wait_for(
+                    run_in_threadpool(self._run_multiview_inference, image),
                     timeout=self.settings.inference_timeout_seconds,
                 )
             except (asyncio.TimeoutError, TimeoutError) as exc:
@@ -122,9 +191,8 @@ class RoadDamageDetector:
                     ),
                 ) from exc
 
-            raw_detections = self._parse_results(results)
-            detections = self._postprocess_detections(
-                raw_detections,
+            detections = self._postprocess_multiview_detections(
+                tagged_detections,
                 image_width=image.width,
                 image_height=image.height,
             )
@@ -318,18 +386,33 @@ class RoadDamageDetector:
         image_width: int,
         image_height: int,
     ) -> list[DamageDetection]:
-        if not detections:
+        return self._postprocess_multiview_detections(
+            [("single", det) for det in detections],
+            image_width=image_width,
+            image_height=image_height,
+        )
+
+    def _postprocess_multiview_detections(
+        self,
+        tagged_detections: list[tuple[str, DamageDetection]],
+        *,
+        image_width: int,
+        image_height: int,
+    ) -> list[DamageDetection]:
+        if not tagged_detections:
             return []
 
         image_area = float(max(image_width, 0) * max(image_height, 0))
         min_conf = float(self.settings.confidence_threshold)
+        consensus_conf = min(min_conf, float(self.settings.consensus_confidence_threshold))
+        consensus_iou = float(self.settings.consensus_iou_threshold)
         min_area_ratio = max(0.0, float(self.settings.min_box_area_ratio))
         iou_thresh = float(self.settings.iou_threshold)
         containment_thresh = float(self.settings.containment_threshold)
         max_det = max(1, int(self.settings.max_detections))
 
-        filtered: list[DamageDetection] = []
-        for det in detections:
+        sanitized: list[tuple[str, DamageDetection]] = []
+        for view_name, det in tagged_detections:
             coords = (det.bbox.x1, det.bbox.y1, det.bbox.x2, det.bbox.y2, det.confidence)
             if not all(math.isfinite(v) for v in coords):
                 continue
@@ -350,11 +433,43 @@ class RoadDamageDetector:
             area = self._box_area(clamped_bbox)
             if area <= 0.0:
                 continue
-            if det.confidence < min_conf:
+            if det.confidence < consensus_conf:
                 continue
             if image_area > 0.0 and min_area_ratio > 0.0 and (area / image_area) < min_area_ratio:
                 continue
-            filtered.append(det.model_copy(update={"bbox": clamped_bbox}))
+            sanitized.append((view_name, det.model_copy(update={"bbox": clamped_bbox})))
+
+        if not sanitized:
+            return []
+
+        # Keep strong detections (>= min_conf) directly, and rescue borderline detections
+        # (consensus_conf <= conf < min_conf) ONLY when confirmed by at least 2 distinct views/scales.
+        filtered: list[DamageDetection] = []
+        for idx, (view_a, det_a) in enumerate(sanitized):
+            if det_a.confidence >= min_conf:
+                filtered.append(det_a)
+                continue
+
+            area_a = self._box_area(det_a.bbox)
+            confirmed = False
+            for jdx, (view_b, det_b) in enumerate(sanitized):
+                if idx == jdx or view_a == view_b:
+                    continue
+                if det_a.damage_type != det_b.damage_type:
+                    continue
+                inter = self._intersection_area(det_a.bbox, det_b.bbox)
+                if inter <= 0.0:
+                    continue
+                area_b = self._box_area(det_b.bbox)
+                union = area_a + area_b - inter
+                iou = (inter / union) if union > 0.0 else 0.0
+                min_area = min(area_a, area_b)
+                containment = (inter / min_area) if min_area > 0.0 else 0.0
+                if iou >= consensus_iou or containment >= 0.60:
+                    confirmed = True
+                    break
+            if confirmed:
+                filtered.append(det_a)
 
         if not filtered:
             return []
@@ -386,7 +501,15 @@ class RoadDamageDetector:
                     and existing_area >= cand_area * 2.0
                     and iou < iou_thresh
                 )
-                if is_clear_pothole_in_large_crack:
+                # Symmetrically preserve clear large alligator crack (D20) surrounding a smaller pothole (D40)
+                is_large_alligator_around_pothole = (
+                    cand.damage_type == "D20"
+                    and existing.damage_type == "D40"
+                    and cand.confidence >= 0.30
+                    and cand_area >= existing_area * 3.0
+                    and iou < iou_thresh
+                )
+                if is_clear_pothole_in_large_crack or is_large_alligator_around_pothole:
                     continue
 
                 if iou >= iou_thresh or containment >= containment_thresh:

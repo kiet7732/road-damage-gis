@@ -708,6 +708,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
             "ai_status": row["ai_status"],
             "status": row["normalized_status"] or self._normalize_status(row["status"]),
             "ai_result": AiDetectionResult.model_validate(raw_ai_result),
+            "field_priority": row["field_priority"] if "field_priority" in row_keys else None,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
@@ -734,7 +735,6 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
             field_checkin_quality=self._checkin_quality(row["field_checked_in_distance_meters"], row["field_checked_in_accuracy"]) if ("field_checked_in_distance_meters" in row_keys and "field_checked_in_accuracy" in row_keys) else None,
             field_verified_damage_type=row["field_verified_damage_type"] if "field_verified_damage_type" in row_keys else None,
             field_severity=row["field_severity"] if "field_severity" in row_keys else None,
-            field_priority=row["field_priority"] if "field_priority" in row_keys else None,
             field_note=row["field_note"] if "field_note" in row_keys else None,
             survey_started_at=row["survey_started_at"] if "survey_started_at" in row_keys else None,
             survey_completed_at=row["survey_completed_at"] if "survey_completed_at" in row_keys else None,

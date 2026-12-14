@@ -11,90 +11,119 @@ from app.modules.reports.schemas import (
 )
 
 
-def _make_detection(damage_type: str, confidence: float) -> DamageDetection:
+def _make_detection(
+    damage_type: str,
+    confidence: float,
+    *,
+    x1: float = 100.0,
+    y1: float = 100.0,
+    x2: float = 200.0,
+    y2: float = 200.0,
+) -> DamageDetection:
     return DamageDetection(
         damage_type=damage_type,
         class_name=damage_type,
         confidence=confidence,
-        bbox=BoundingBox(x1=10, y1=10, x2=100, y2=100),
+        bbox=BoundingBox(x1=x1, y1=y1, x2=x2, y2=y2),
     )
 
 
 class TestPriorityCalculator(unittest.TestCase):
-    def test_three_labels_takes_top_two_level_1(self) -> None:
-        # Có 3 nhãn D00 (65%), D10 (88%), D40 (76%) -> lấy 2 tỷ lệ cao nhất: 88% + 76% = 164% (>= 160% -> Cấp 1)
+    def test_pothole_and_alligator_combo_reaches_level_1(self) -> None:
+        # Tổ hợp phá hoại kết cấu D40 (ổ gà) + D20 (nứt da cá sấu) rõ nét -> Cấp 1 (Khẩn cấp)
         ai_result = AiDetectionResult(
             success=True,
-            detections_count=3,
+            image_width=1000,
+            image_height=1000,
+            detections_count=2,
             detections=[
-                _make_detection("D00", 0.65),
-                _make_detection("D10", 0.88),
-                _make_detection("D40", 0.76),
+                _make_detection("D40", 0.66, x1=200, y1=200, x2=400, y2=400),  # 4% area
+                _make_detection("D20", 0.52, x1=100, y1=500, x2=500, y2=800),  # 12% area
             ],
             message="OK",
         )
         assessment = compute_priority_assessment(ai_result)
-        self.assertAlmostEqual(assessment.score, 1.64, places=4)
-        self.assertAlmostEqual(assessment.score_percent, 164.0, places=1)
+        self.assertGreaterEqual(assessment.score_percent, 75.0)
+        self.assertLessEqual(assessment.score_percent, 100.0)
         self.assertEqual(assessment.level_code, "level_1")
         self.assertEqual(assessment.level_number, 1)
         self.assertEqual(assessment.level_label, "Cấp 1 – Cực kỳ nghiêm trọng")
-        self.assertEqual(len(assessment.top_detections), 2)
-        self.assertEqual(assessment.top_detections[0].damage_type, "D10")
-        self.assertEqual(assessment.top_detections[1].damage_type, "D40")
+        self.assertEqual(assessment.top_detections[0].damage_type, "D40")
 
-    def test_same_label_two_detections_level_2(self) -> None:
-        # Hình chỉ có 1 loại nhãn D40 nhưng có 2 vị trí (72% và 64%) -> 72% + 64% = 136% (120% - <160% -> Cấp 2)
+    def test_large_single_pothole_reaches_level_2(self) -> None:
+        # 1 ổ gà lớn rõ nét (chiếm ~11% khung hình, giống ảnh thực tế có cọc tiêu) -> Cấp 2
         ai_result = AiDetectionResult(
             success=True,
-            detections_count=2,
+            image_width=1600,
+            image_height=1200,
+            detections_count=1,
             detections=[
-                _make_detection("D40", 0.64),
-                _make_detection("D40", 0.72),
+                _make_detection("D40", 0.80, x1=400, y1=400, x2=900, y2=820),  # ~10.9% area
             ],
             message="OK",
         )
         assessment = compute_priority_assessment(ai_result)
-        self.assertAlmostEqual(assessment.score, 1.36, places=4)
+        self.assertGreaterEqual(assessment.score_percent, 55.0)
+        self.assertLess(assessment.score_percent, 75.0)
         self.assertEqual(assessment.level_code, "level_2")
         self.assertEqual(assessment.level_label, "Cấp 2 – Nghiêm trọng")
 
-    def test_single_detection_high_confidence_level_3(self) -> None:
-        # Hình chỉ có 1 đối tượng D40 (86%) -> không có 2 thì lấy 1 -> 86% (80% - <120% -> Cấp 3)
+    def test_distant_single_pothole_is_level_3(self) -> None:
+        # 1 ổ gà chụp từ xa (area nhỏ ~2.5%, conf ~60%) -> Cấp 3 – Cần khắc phục (không bị đẩy xuống Cấp 4)
         ai_result = AiDetectionResult(
             success=True,
+            image_width=1000,
+            image_height=1000,
             detections_count=1,
-            detections=[_make_detection("D40", 0.86)],
-            message="OK",
-        )
-        assessment = compute_priority_assessment(ai_result)
-        self.assertAlmostEqual(assessment.score, 0.86, places=4)
-        self.assertEqual(assessment.level_code, "level_3")
-        self.assertEqual(assessment.level_label, "Cấp 3 – Cần khắc phục")
-        self.assertEqual(len(assessment.top_detections), 1)
-
-    def test_low_confidence_level_4(self) -> None:
-        # 2 đối tượng sát ngưỡng lọc nhiễu 38% + 36% = 74% (< 80% -> Cấp 4)
-        ai_result = AiDetectionResult(
-            success=True,
-            detections_count=2,
             detections=[
-                _make_detection("D00", 0.38),
-                _make_detection("D10", 0.36),
+                _make_detection("D40", 0.60, x1=400, y1=400, x2=560, y2=555),
             ],
             message="OK",
         )
         assessment = compute_priority_assessment(ai_result)
-        self.assertAlmostEqual(assessment.score, 0.74, places=4)
+        self.assertGreaterEqual(assessment.score_percent, 35.0)
+        self.assertLess(assessment.score_percent, 55.0)
+        self.assertEqual(assessment.level_code, "level_3")
+        self.assertEqual(assessment.level_label, "Cấp 3 – Cần khắc phục")
+
+    def test_closeup_longitudinal_crack_stays_level_4(self) -> None:
+        # Chụp cận sát 1 vết nứt dọc D00 (area 20%, conf 75%) vẫn giữ Cấp 4, không bị thổi phồng do góc chụp gần
+        ai_result = AiDetectionResult(
+            success=True,
+            image_width=1000,
+            image_height=1000,
+            detections_count=1,
+            detections=[
+                _make_detection("D00", 0.75, x1=300, y1=100, x2=550, y2=900),  # 20% area
+            ],
+            message="OK",
+        )
+        assessment = compute_priority_assessment(ai_result)
+        self.assertLess(assessment.score_percent, 35.0)
         self.assertEqual(assessment.level_code, "level_4")
         self.assertEqual(assessment.level_label, "Cấp 4 – Hư hỏng nhẹ")
 
-    def test_field_priority_override(self) -> None:
-        # AI chấm Cấp 4 (65%), nhưng kỹ sư khảo sát thực địa xác nhận Cấp 1
+    def test_verified_damage_fallback_when_ai_has_no_detections(self) -> None:
+        # Báo cáo AI không phát hiện (0 box) nhưng Admin xác minh thủ công là D40 -> mức nền Cấp 3
         ai_result = AiDetectionResult(
             success=True,
+            detections_count=0,
+            detections=[],
+            message="Không phát hiện",
+        )
+        assessment = compute_priority_assessment(ai_result, verified_damage_type="D40")
+        self.assertEqual(assessment.level_code, "level_3")
+        self.assertEqual(assessment.effective_level_code, "level_3")
+        self.assertEqual(assessment.score_percent, 45.0)
+
+    def test_field_priority_override(self) -> None:
+        # AI chấm Cấp 4 (nứt dọc nhẹ), nhưng kỹ sư khảo sát thực địa xác nhận Cấp 1
+        ai_result = AiDetectionResult(
+            success=True,
+            image_width=1000,
+            image_height=1000,
             detections_count=1,
-            detections=[_make_detection("D40", 0.65)],
+            detections=[_make_detection("D00", 0.35, x1=100, y1=100, x2=180, y2=250)],
             message="OK",
         )
         assessment = compute_priority_assessment(
@@ -109,10 +138,12 @@ class TestPriorityCalculator(unittest.TestCase):
     def test_schemas_auto_populate_priority_assessment(self) -> None:
         ai_result = AiDetectionResult(
             success=True,
+            image_width=1000,
+            image_height=1000,
             detections_count=2,
             detections=[
-                _make_detection("D40", 0.91),
-                _make_detection("D20", 0.82),
+                _make_detection("D40", 0.85, x1=100, y1=100, x2=350, y2=350),
+                _make_detection("D20", 0.72, x1=400, y1=400, x2=750, y2=750),
             ],
             message="OK",
         )
@@ -134,7 +165,24 @@ class TestPriorityCalculator(unittest.TestCase):
         )
         self.assertIsNotNone(report.priority_assessment)
         self.assertEqual(report.priority_assessment.level_code, "level_1")
-        self.assertAlmostEqual(report.priority_assessment.score_percent, 173.0, places=1)
+        self.assertLessEqual(report.priority_assessment.score_percent, 100.0)
+
+        # ReporterReportResponse also respects field_priority when set
+        reporter_with_field = ReporterReportResponse(
+            id="rep-2",
+            image_url="http://localhost/img.jpg",
+            latitude=10.77,
+            longitude=106.69,
+            note="Test",
+            ai_status="no_damage_detected",
+            status="pending",
+            field_priority="level_2",
+            ai_result=AiDetectionResult(success=True, detections_count=0, detections=[], message="OK"),
+            created_at="2026-11-10T00:00:00Z",
+            updated_at="2026-11-10T00:00:00Z",
+        )
+        self.assertEqual(reporter_with_field.priority_assessment.effective_level_code, "level_2")
+        self.assertTrue(reporter_with_field.priority_assessment.is_field_verified)
 
 
 if __name__ == "__main__":

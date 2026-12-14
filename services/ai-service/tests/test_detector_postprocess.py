@@ -99,6 +99,39 @@ class DetectorPostprocessTests(unittest.TestCase):
         result = self.detector._postprocess_detections(raw, image_width=1000, image_height=1000)
         self.assertEqual([(d.damage_type, d.confidence) for d in result], [("D20", 0.48), ("D40", 0.36)])
 
+    def test_preserves_large_alligator_crack_around_stronger_pothole(self) -> None:
+        raw = [
+            # Stronger pothole (80x80 = 6,400 px^2)
+            _det("D40", 0.66, 220, 220, 300, 300),
+            # Surrounding clear large alligator crack (500x500 = 250,000 px^2, conf 0.36 >= 0.30)
+            _det("D20", 0.36, 100, 100, 600, 600),
+        ]
+        result = self.detector._postprocess_detections(raw, image_width=1000, image_height=1000)
+        self.assertEqual([(d.damage_type, d.confidence) for d in result], [("D40", 0.66), ("D20", 0.36)])
+
+    def test_multiview_consensus_rescues_confirmed_crack_and_drops_single_view_noise(self) -> None:
+        tagged = [
+            # Borderline D00 confirmed by both 640 and 640-flip views -> rescued
+            ("scale_secondary", _det("D00", 0.19, 300, 200, 500, 650)),
+            ("flip_secondary", _det("D00", 0.16, 310, 210, 495, 640)),
+            # Borderline single-view D20 noise (not confirmed in another view) -> dropped
+            ("scale_primary", _det("D20", 0.17, 700, 700, 900, 900)),
+        ]
+        result = self.detector._postprocess_multiview_detections(
+            tagged, image_width=1000, image_height=1000
+        )
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].damage_type, "D00")
+        self.assertAlmostEqual(result[0].confidence, 0.19)
+
+    def test_horizontal_mirror_maps_bbox_back_accurately(self) -> None:
+        det = _det("D40", 0.65, 100.0, 200.0, 300.0, 400.0)
+        mirrored = self.detector._mirror_detection_horizontal(det, image_width=1000)
+        self.assertEqual(mirrored.bbox.x1, 700.0)
+        self.assertEqual(mirrored.bbox.x2, 900.0)
+        self.assertEqual(mirrored.bbox.y1, 200.0)
+        self.assertEqual(mirrored.bbox.y2, 400.0)
+
     def test_config_rejects_out_of_range_values(self) -> None:
         from pydantic import ValidationError
 

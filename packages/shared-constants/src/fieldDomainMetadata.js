@@ -3,6 +3,40 @@ import { getRoadDamageType, ROAD_DAMAGE_TYPES } from './roadDamage.js';
 
 const normalizeValue = (value) => String(value || '').trim().toLowerCase();
 
+const DAMAGE_TYPE_BASE_WEIGHT = {
+  D40: 54.0,
+  D20: 40.0,
+  D10: 28.0,
+  D00: 24.0,
+};
+
+const DAMAGE_TYPE_AREA_FACTOR = {
+  D40: 1.0,
+  D20: 0.85,
+  D10: 0.5,
+  D00: 0.4,
+};
+
+const VERIFIED_DAMAGE_FALLBACK_SCORE = {
+  D40: 45.0,
+  D20: 38.0,
+  D10: 26.0,
+  D00: 22.0,
+};
+
+const MULTI_DETECTION_WEIGHTS = [0.35, 0.2, 0.12, 0.08];
+const CONFIDENCE_FLOOR = 0.15;
+const CONFIDENCE_SPAN = 0.6;
+const CONFIDENCE_BASE_FACTOR = 0.55;
+const CONFIDENCE_SLOPE_FACTOR = 0.45;
+const MAX_AREA_BONUS = 18.0;
+const AREA_BONUS_MULTIPLIER = 34.0;
+const MAX_EFFECTIVE_AREA_RATIO = 0.28;
+const NEUTRAL_FALLBACK_AREA_BONUS = 4.0;
+const MAX_MULTI_BONUS = 30.0;
+const COMBO_D40_D20_BONUS = 10.0;
+const COMBO_MULTI_TYPE_BONUS = 5.0;
+
 export const ROAD_DAMAGE_TYPE_OPTIONS = Object.values(ROAD_DAMAGE_TYPES).map((item) => ({
   key: item.code,
   value: item.code,
@@ -59,9 +93,9 @@ export const PRIORITY_LEVEL_METADATA = {
     value: 'Cấp 1 – Cực kỳ nghiêm trọng',
     label: 'Cấp 1 – Cực kỳ nghiêm trọng',
     shortLabel: 'Cấp 1',
-    thresholdText: 'Mức 1 – Khẩn cấp',
+    thresholdText: 'S_priority ≥ 75 điểm (Khẩn cấp)',
     technicalDescription:
-      'Hư hỏng nghiêm trọng nhiều vị trí, cần cảnh báo và xử lý khẩn cấp.',
+      'Hư hỏng nặng nhiều vị trí hoặc tổ hợp ổ gà (D40) kèm nứt da cá sấu (D20), cần cảnh báo và xử lý khẩn cấp.',
     citizenSummary: 'Ưu tiên kiểm tra và xử lý khẩn cấp.',
     color: '#BE123C',
     backgroundColor: '#FFF1F2',
@@ -75,9 +109,9 @@ export const PRIORITY_LEVEL_METADATA = {
     value: 'Cấp 2 – Nghiêm trọng',
     label: 'Cấp 2 – Nghiêm trọng',
     shortLabel: 'Cấp 2',
-    thresholdText: 'Mức 2 – Xử lý sớm',
+    thresholdText: '55 ≤ S_priority < 75 điểm (Xử lý sớm)',
     technicalDescription:
-      'Mặt đường xuống cấp rõ rệt, cần kiểm tra sớm để tránh lan rộng.',
+      'Ổ gà kích thước vừa-lớn, nhiều ổ gà hoặc nứt da cá sấu lan rộng, cần kiểm tra sớm để tránh lan rộng.',
     citizenSummary: 'Ưu tiên phân công kỹ sư kiểm tra sớm.',
     color: '#C2410C',
     backgroundColor: '#FFF7ED',
@@ -91,9 +125,9 @@ export const PRIORITY_LEVEL_METADATA = {
     value: 'Cấp 3 – Cần khắc phục',
     label: 'Cấp 3 – Cần khắc phục',
     shortLabel: 'Cấp 3',
-    thresholdText: 'Mức 3 – Bảo trì định kỳ',
+    thresholdText: '35 ≤ S_priority < 55 điểm (Kế hoạch khắc phục)',
     technicalDescription:
-      'Hư hỏng mới phát sinh, đưa vào kế hoạch khắc phục định kỳ.',
+      'Ổ gà đơn nhỏ-vừa, nứt da cá sấu cục bộ hoặc nhiều vết nứt rõ nét, đưa vào kế hoạch khắc phục định kỳ.',
     citizenSummary: 'Đưa vào danh sách kiểm tra và sửa chữa.',
     color: '#B45309',
     backgroundColor: '#FFFBEB',
@@ -107,9 +141,9 @@ export const PRIORITY_LEVEL_METADATA = {
     value: 'Cấp 4 – Hư hỏng nhẹ',
     label: 'Cấp 4 – Hư hỏng nhẹ',
     shortLabel: 'Cấp 4',
-    thresholdText: 'Mức 4 – Theo dõi định kỳ',
+    thresholdText: 'S_priority < 35 điểm (Theo dõi định kỳ)',
     technicalDescription:
-      'Rạn nứt nhẹ ban đầu, tiếp tục theo dõi trong các đợt tuần tra.',
+      'Vết nứt dọc/ngang đơn lẻ hoặc rạn nứt nhẹ ban đầu, tiếp tục theo dõi trong các đợt tuần tra.',
     citizenSummary: 'Ghi nhận để theo dõi chất lượng mặt đường.',
     color: '#0F766E',
     backgroundColor: '#F0FDFA',
@@ -127,10 +161,10 @@ export const FIELD_ENGINEER_PRIORITY_OPTIONS = [
 
 export const PRIORITY_FILTER_OPTIONS = [
   { value: '', label: 'Tất cả mức độ ưu tiên' },
-  { value: 'level_1', label: 'Cấp 1 – Cực kỳ nghiêm trọng (≥ 160%)' },
-  { value: 'level_2', label: 'Cấp 2 – Nghiêm trọng (120% – < 160%)' },
-  { value: 'level_3', label: 'Cấp 3 – Cần khắc phục (80% – < 120%)' },
-  { value: 'level_4', label: 'Cấp 4 – Hư hỏng nhẹ (< 80%)' },
+  { value: 'level_1', label: 'Cấp 1 – Cực kỳ nghiêm trọng (≥ 75 điểm)' },
+  { value: 'level_2', label: 'Cấp 2 – Nghiêm trọng (55 – < 75 điểm)' },
+  { value: 'level_3', label: 'Cấp 3 – Cần khắc phục (35 – < 55 điểm)' },
+  { value: 'level_4', label: 'Cấp 4 – Hư hỏng nhẹ (< 35 điểm)' },
 ];
 
 export const FIELD_WORKFLOW_OPTIONS = Object.values(FIELD_WORKFLOW_STATUS).map((item) => ({
@@ -194,16 +228,106 @@ export function classifyPriorityScore(score, totalDetections) {
   if (!totalDetections || totalDetections <= 0 || !Number.isFinite(score) || score <= 0) {
     return 'unrated';
   }
-  if (score >= 1.6) {
+  const normalizedPoints = score <= 1.0 ? score * 100.0 : score;
+  if (normalizedPoints >= 75.0) {
     return 'level_1';
   }
-  if (score >= 1.2) {
+  if (normalizedPoints >= 55.0) {
     return 'level_2';
   }
-  if (score >= 0.8) {
+  if (normalizedPoints >= 35.0) {
     return 'level_3';
   }
   return 'level_4';
+}
+
+function hydrateBackendPriorityAssessment(raw, explicitFieldPriority = null) {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const levelCode = raw.levelCode || raw.level_code;
+  const effectiveFromRaw = raw.effectiveLevelCode || raw.effective_level_code || levelCode;
+  if (!levelCode && !effectiveFromRaw) {
+    return null;
+  }
+
+  const fieldMeta = explicitFieldPriority ? getFieldPriorityMeta(explicitFieldPriority) : null;
+  const aiMeta = PRIORITY_LEVEL_METADATA[levelCode] || null;
+  const rawEffMeta = PRIORITY_LEVEL_METADATA[effectiveFromRaw] || null;
+  const effectiveMeta = fieldMeta || rawEffMeta || aiMeta;
+  const isFieldVerified = Boolean(fieldMeta || raw.isFieldVerified || raw.is_field_verified);
+
+  const rawTop = Array.isArray(raw.topDetections || raw.top_detections)
+    ? raw.topDetections || raw.top_detections
+    : [];
+
+  return {
+    score: Number(raw.score ?? 0),
+    scorePercent: Number(raw.scorePercent ?? raw.score_percent ?? 0),
+    levelCode: levelCode || 'unrated',
+    levelNumber: raw.levelNumber ?? raw.level_number ?? aiMeta?.levelNumber ?? null,
+    levelLabel: raw.levelLabel ?? raw.level_label ?? aiMeta?.label ?? 'Chưa xác định mức ưu tiên',
+    shortLabel: raw.shortLabel ?? raw.short_label ?? aiMeta?.shortLabel ?? 'Chưa xếp cấp',
+    thresholdText: raw.thresholdText ?? raw.threshold_text ?? aiMeta?.thresholdText ?? 'Chưa có đánh giá tự động',
+    formulaText: raw.formulaText ?? raw.formula_text ?? 'Chưa phát hiện hư hỏng rõ ràng trong ảnh',
+    technicalDescription:
+      raw.technicalDescription ??
+      raw.technical_description ??
+      aiMeta?.technicalDescription ??
+      'Chưa nhận dạng được hư hỏng từ ảnh; chờ kỹ sư thẩm định.',
+    citizenSummary:
+      raw.citizenSummary ??
+      raw.citizen_summary ??
+      aiMeta?.citizenSummary ??
+      'Phản ánh đã được tiếp nhận và chờ kiểm tra thực tế.',
+    color: effectiveMeta?.color ?? raw.color ?? '#64748B',
+    backgroundColor: effectiveMeta?.backgroundColor ?? raw.backgroundColor ?? raw.background_color ?? '#F1F5F9',
+    borderColor: effectiveMeta?.borderColor ?? raw.borderColor ?? raw.border_color ?? '#CBD5E1',
+    topDetections: rawTop.map((item) => ({
+      damageType: item.damageType || item.damage_type || 'D40',
+      damageLabel: item.damageLabel || item.damage_label || 'Hư hỏng mặt đường',
+      className: item.className || item.class_name || item.damageType || item.damage_type || 'D40',
+      confidence: Number(item.confidence ?? 0),
+      confidencePercent: Number(item.confidencePercent ?? item.confidence_percent ?? 0),
+    })),
+    totalDetectionsCount: Number(raw.totalDetectionsCount ?? raw.total_detections_count ?? 0),
+    distinctDamageTypes: Array.isArray(raw.distinctDamageTypes || raw.distinct_damage_types)
+      ? raw.distinctDamageTypes || raw.distinct_damage_types
+      : [],
+    effectiveLevelCode: effectiveMeta?.code ?? 'unrated',
+    effectiveLevelNumber: effectiveMeta?.levelNumber ?? null,
+    effectiveLevelLabel: effectiveMeta?.label ?? 'Chưa xác định mức ưu tiên',
+    effectiveShortLabel: effectiveMeta?.shortLabel ?? 'Chưa xếp cấp',
+    isFieldVerified,
+  };
+}
+
+function extractBboxAreaRatio(det, imageArea) {
+  if (!Number.isFinite(imageArea) || imageArea <= 0) {
+    return null;
+  }
+  const bbox = det?.bbox;
+  if (!bbox || typeof bbox !== 'object') {
+    return null;
+  }
+  const x1 = Number(bbox.x1 ?? 0);
+  const y1 = Number(bbox.y1 ?? 0);
+  const x2 = Number(bbox.x2 ?? 0);
+  const y2 = Number(bbox.y2 ?? 0);
+  if (![x1, y1, x2, y2].every(Number.isFinite)) {
+    return null;
+  }
+  const boxArea = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  if (boxArea <= 0) {
+    return null;
+  }
+  return Math.max(0, Math.min(1, boxArea / imageArea));
+}
+
+function getConfidenceFactor(confidence) {
+  const clamped = Math.max(0, Math.min(1, confidence));
+  const scaled = Math.min(1, Math.max(0, clamped - CONFIDENCE_FLOOR) / CONFIDENCE_SPAN);
+  return CONFIDENCE_BASE_FACTOR + CONFIDENCE_SLOPE_FACTOR * scaled;
 }
 
 export function computePriorityAssessment(reportOrAiResult, explicitFieldPriority = null) {
@@ -233,12 +357,38 @@ export function computePriorityAssessment(reportOrAiResult, explicitFieldPriorit
     };
   }
 
-  const aiResult = reportOrAiResult.ai_result || reportOrAiResult.aiResult || reportOrAiResult;
   const fieldPriority =
     explicitFieldPriority ??
     reportOrAiResult.field_priority ??
     reportOrAiResult.fieldPriority ??
     null;
+
+  // Ưu tiên dữ liệu priority_assessment chuẩn do Backend trả về để đồng bộ 100% giữa API, Map GIS và Mobile
+  const backendAssessment =
+    reportOrAiResult.priority_assessment ||
+    reportOrAiResult.priorityAssessment ||
+    reportOrAiResult.ai_result?.priority_assessment ||
+    reportOrAiResult.aiResult?.priorityAssessment ||
+    null;
+
+  if (backendAssessment) {
+    const hydrated = hydrateBackendPriorityAssessment(backendAssessment, fieldPriority);
+    if (hydrated) {
+      return hydrated;
+    }
+  }
+
+  const aiResult = reportOrAiResult.ai_result || reportOrAiResult.aiResult || reportOrAiResult;
+  const imageWidth = Number(
+    aiResult?.image_width ?? aiResult?.imageWidth ?? reportOrAiResult?.image_width ?? reportOrAiResult?.imageWidth ?? 0,
+  );
+  const imageHeight = Number(
+    aiResult?.image_height ?? aiResult?.imageHeight ?? reportOrAiResult?.image_height ?? reportOrAiResult?.imageHeight ?? 0,
+  );
+  const imageArea =
+    Number.isFinite(imageWidth) && Number.isFinite(imageHeight) && imageWidth > 0 && imageHeight > 0
+      ? imageWidth * imageHeight
+      : 0;
 
   let rawDetections = [];
   if (Array.isArray(aiResult?.detections)) {
@@ -248,14 +398,20 @@ export function computePriorityAssessment(reportOrAiResult, explicitFieldPriorit
   } else if (Number.isFinite(Number(reportOrAiResult?.confidence)) && Number(reportOrAiResult.confidence) > 0) {
     rawDetections = [
       {
-        damage_type: reportOrAiResult.damage_type || reportOrAiResult.corrected_damage_type || 'D40',
+        damage_type:
+          reportOrAiResult.corrected_damage_type ||
+          reportOrAiResult.field_verified_damage_type ||
+          reportOrAiResult.damage_type ||
+          'D40',
         confidence: Number(reportOrAiResult.confidence),
       },
     ];
   }
 
-  const parsedDetections = [];
+  const scoredEntries = [];
   const distinctDamageTypes = [];
+  let weightedAreaSum = 0;
+  let hasValidArea = false;
 
   for (const det of rawDetections) {
     const conf = Number(det?.confidence ?? 0);
@@ -268,31 +424,139 @@ export function computePriorityAssessment(reportOrAiResult, explicitFieldPriorit
     if (!distinctDamageTypes.includes(dType)) {
       distinctDamageTypes.push(dType);
     }
-    parsedDetections.push({
-      damageType: dType,
-      damageLabel: dMeta?.label || 'Hư hỏng mặt đường',
-      className: det?.class_name || det?.className || dType,
-      confidence: Number(clampedConf.toFixed(4)),
-      confidencePercent: Number((clampedConf * 100).toFixed(1)),
+
+    const baseWeight = DAMAGE_TYPE_BASE_WEIGHT[dType] ?? 30.0;
+    const detScore = baseWeight * getConfidenceFactor(clampedConf);
+
+    const areaRatio = extractBboxAreaRatio(det, imageArea);
+    if (areaRatio !== null && areaRatio > 0) {
+      hasValidArea = true;
+      weightedAreaSum += areaRatio * (DAMAGE_TYPE_AREA_FACTOR[dType] ?? 0.6);
+    }
+
+    scoredEntries.push({
+      detScore,
+      item: {
+        damageType: dType,
+        damageLabel: dMeta?.label || 'Hư hỏng mặt đường',
+        className: det?.class_name || det?.className || dType,
+        confidence: Number(clampedConf.toFixed(4)),
+        confidencePercent: Number((clampedConf * 100).toFixed(1)),
+      },
     });
   }
 
-  parsedDetections.sort((a, b) => b.confidence - a.confidence);
-  const totalDetectionsCount = parsedDetections.length;
-  const topDetections = parsedDetections.slice(0, 2);
-  const score = Number(topDetections.reduce((acc, item) => acc + item.confidence, 0).toFixed(4));
-  const scorePercent = Number((score * 100).toFixed(1));
-  const levelCode = classifyPriorityScore(score, totalDetectionsCount);
+  const rawVerifiedType = String(
+    reportOrAiResult?.corrected_damage_type ||
+      reportOrAiResult?.correctedDamageType ||
+      reportOrAiResult?.field_verified_damage_type ||
+      reportOrAiResult?.fieldVerifiedDamageType ||
+      '',
+  )
+    .trim()
+    .toUpperCase();
+  const normalizedVerifiedType = VERIFIED_DAMAGE_FALLBACK_SCORE[rawVerifiedType] ? rawVerifiedType : '';
 
   const fieldMeta = getFieldPriorityMeta(fieldPriority);
   const isFieldVerified = Boolean(fieldMeta);
+  const totalDetectionsCount = scoredEntries.length;
+
+  if (totalDetectionsCount === 0) {
+    if (normalizedVerifiedType) {
+      const fallbackPoints = Number(VERIFIED_DAMAGE_FALLBACK_SCORE[normalizedVerifiedType].toFixed(1));
+      const fallbackScore = Number((fallbackPoints / 100).toFixed(4));
+      const levelCode = classifyPriorityScore(fallbackScore, 1);
+      const aiMeta = PRIORITY_LEVEL_METADATA[levelCode] || null;
+      const effectiveMeta = fieldMeta || aiMeta;
+      const dMeta = getRoadDamageType(normalizedVerifiedType);
+      return {
+        score: fallbackScore,
+        scorePercent: fallbackPoints,
+        levelCode,
+        levelNumber: aiMeta?.levelNumber ?? null,
+        levelLabel: aiMeta?.label ?? 'Chưa xác định mức ưu tiên',
+        shortLabel: aiMeta?.shortLabel ?? 'Chưa xếp cấp',
+        thresholdText: aiMeta?.thresholdText ?? 'Chưa có đánh giá tự động',
+        formulaText: `Đánh giá nền theo loại hư hỏng đã xác minh (${normalizedVerifiedType} – ${dMeta?.label || normalizedVerifiedType}): ${fallbackPoints} điểm`,
+        technicalDescription: aiMeta?.technicalDescription ?? '',
+        citizenSummary: aiMeta?.citizenSummary ?? '',
+        color: effectiveMeta?.color ?? '#64748B',
+        backgroundColor: effectiveMeta?.backgroundColor ?? '#F1F5F9',
+        borderColor: effectiveMeta?.borderColor ?? '#CBD5E1',
+        topDetections: [],
+        totalDetectionsCount: 0,
+        distinctDamageTypes: [normalizedVerifiedType],
+        effectiveLevelCode: effectiveMeta?.code ?? 'unrated',
+        effectiveLevelNumber: effectiveMeta?.levelNumber ?? null,
+        effectiveLevelLabel: effectiveMeta?.label ?? 'Chưa xác định mức ưu tiên',
+        effectiveShortLabel: effectiveMeta?.shortLabel ?? 'Chưa xếp cấp',
+        isFieldVerified,
+      };
+    }
+
+    const effectiveMeta = fieldMeta || null;
+    return {
+      score: 0,
+      scorePercent: 0,
+      levelCode: 'unrated',
+      levelNumber: null,
+      levelLabel: 'Chưa xác định mức ưu tiên',
+      shortLabel: 'Chưa xếp cấp',
+      thresholdText: 'Chưa có đánh giá tự động',
+      formulaText: 'Chưa phát hiện hư hỏng rõ ràng trong ảnh',
+      technicalDescription: 'Chưa nhận dạng được hư hỏng từ ảnh; chờ kỹ sư thẩm định.',
+      citizenSummary: 'Phản ánh đã được tiếp nhận và chờ kiểm tra thực tế.',
+      color: effectiveMeta?.color ?? '#64748B',
+      backgroundColor: effectiveMeta?.backgroundColor ?? '#F1F5F9',
+      borderColor: effectiveMeta?.borderColor ?? '#CBD5E1',
+      topDetections: [],
+      totalDetectionsCount: 0,
+      distinctDamageTypes: [],
+      effectiveLevelCode: effectiveMeta?.code ?? 'unrated',
+      effectiveLevelNumber: effectiveMeta?.levelNumber ?? null,
+      effectiveLevelLabel: effectiveMeta?.label ?? 'Chưa xác định mức ưu tiên',
+      effectiveShortLabel: effectiveMeta?.shortLabel ?? 'Chưa xếp cấp',
+      isFieldVerified,
+    };
+  }
+
+  scoredEntries.sort((a, b) => b.detScore - a.detScore || b.item.confidence - a.item.confidence);
+  const topDetections = scoredEntries.slice(0, 3).map((entry) => entry.item);
+
+  const primaryPoints = scoredEntries[0].detScore;
+  const areaPoints = hasValidArea
+    ? Math.min(MAX_AREA_BONUS, AREA_BONUS_MULTIPLIER * Math.sqrt(Math.min(MAX_EFFECTIVE_AREA_RATIO, weightedAreaSum)))
+    : NEUTRAL_FALLBACK_AREA_BONUS;
+
+  let multiDetPoints = 0;
+  for (let i = 0; i < MULTI_DETECTION_WEIGHTS.length && i + 1 < scoredEntries.length; i += 1) {
+    multiDetPoints += scoredEntries[i + 1].detScore * MULTI_DETECTION_WEIGHTS[i];
+  }
+
+  const hasD40 = distinctDamageTypes.includes('D40');
+  const hasD20 = distinctDamageTypes.includes('D20');
+  const comboPoints =
+    hasD40 && hasD20
+      ? COMBO_D40_D20_BONUS
+      : distinctDamageTypes.length >= 2
+        ? COMBO_MULTI_TYPE_BONUS
+        : 0;
+
+  const multiPoints = Math.min(MAX_MULTI_BONUS, multiDetPoints + comboPoints);
+  let totalPoints = Math.min(100, primaryPoints + areaPoints + multiPoints);
+
+  if (normalizedVerifiedType) {
+    totalPoints = Math.max(totalPoints, VERIFIED_DAMAGE_FALLBACK_SCORE[normalizedVerifiedType]);
+  }
+
+  const scorePercent = Number(totalPoints.toFixed(1));
+  const score = Number((scorePercent / 100).toFixed(4));
+  const levelCode = classifyPriorityScore(score, totalDetectionsCount);
+
   const aiMeta = PRIORITY_LEVEL_METADATA[levelCode] || null;
   const effectiveMeta = fieldMeta || aiMeta;
 
-  const formulaText =
-    totalDetectionsCount > 0
-      ? `Phát hiện ${totalDetectionsCount} dấu hiệu hư hỏng trong ảnh`
-      : 'Chưa phát hiện hư hỏng rõ ràng trong ảnh';
+  const formulaText = `Phát hiện ${totalDetectionsCount} vùng hư hỏng • ${scorePercent} điểm`;
 
   return {
     score,

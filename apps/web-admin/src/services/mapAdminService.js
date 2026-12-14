@@ -55,6 +55,7 @@ const mapGeoJsonFeatureToMapItem = (feature) => {
     gps_accuracy: properties.gps_accuracy,
     note: properties.note,
     status: properties.status,
+    ai_status: properties.ai_status || null,
     damage_type: properties.damage_type,
     damage_label: properties.damage_label,
     road_name: properties.road_name || null,
@@ -65,6 +66,8 @@ const mapGeoJsonFeatureToMapItem = (feature) => {
     corrected_damage_type: properties.corrected_damage_type,
     is_ai_overridden: Boolean(properties.is_ai_overridden),
     confidence: properties.confidence,
+    field_priority: properties.field_priority || null,
+    priority_assessment: properties.priority_assessment || null,
     created_at: properties.created_at,
     updated_at: properties.updated_at,
   };

@@ -35,7 +35,18 @@ class Settings(BaseSettings):
         alias="AI_MODEL_PATH",
     )
     image_size: int = Field(default=960, ge=64, le=2048, alias="AI_IMAGE_SIZE")
+    secondary_image_size: int = Field(default=640, ge=0, le=2048, alias="AI_SECONDARY_IMAGE_SIZE")
     confidence_threshold: float = Field(default=0.20, ge=0.0, le=1.0, alias="AI_CONFIDENCE_THRESHOLD")
+    consensus_confidence_threshold: float = Field(
+        default=0.14, ge=0.0, le=1.0, alias="AI_CONSENSUS_CONFIDENCE_THRESHOLD"
+    )
+    consensus_iou_threshold: float = Field(
+        default=0.30, ge=0.0, le=1.0, alias="AI_CONSENSUS_IOU_THRESHOLD"
+    )
+    enable_flip_fallback: bool = Field(default=True, alias="AI_ENABLE_FLIP_FALLBACK")
+    flip_fallback_trigger_conf: float = Field(
+        default=0.35, ge=0.0, le=1.0, alias="AI_FLIP_FALLBACK_TRIGGER_CONF"
+    )
     iou_threshold: float = Field(default=0.35, ge=0.0, le=1.0, alias="AI_IOU_THRESHOLD")
     agnostic_nms: bool = Field(default=True, alias="AI_AGNOSTIC_NMS")
     containment_threshold: float = Field(default=0.70, ge=0.0, le=1.0, alias="AI_CONTAINMENT_THRESHOLD")

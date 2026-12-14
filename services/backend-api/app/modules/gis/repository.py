@@ -37,6 +37,8 @@ from app.modules.gis.schemas import (
     RoadRestrictionItem,
     RoadRestrictionUpdate,
 )
+from app.modules.reports.priority_calculator import compute_priority_assessment
+from app.modules.reports.repository_constants import parse_detections_json
 from app.modules.reports.schemas import ReportMapListResponse, ReportMapPoint
 
 SQL_STATUS_EXPRESSION = """
@@ -84,7 +86,10 @@ SELECT
     reports.location_recorded_at,
     reports.note,
     reports.ai_status,
+    reports.detections_json,
     reports.corrected_damage_type,
+    reports.field_verified_damage_type,
+    reports.field_priority,
     reports.is_ai_overridden,
     reports.created_at,
     reports.updated_at,
@@ -485,10 +490,26 @@ class GisRepository:
         )
         return effective_province, effective_address
 
+    def _compute_row_priority_assessment(self, row: sqlite3.Row):
+        row_keys = row.keys() if hasattr(row, "keys") else ()
+        raw_det_json = row["detections_json"] if "detections_json" in row_keys else None
+        ai_dict = parse_detections_json(raw_det_json)
+        field_priority = row["field_priority"] if "field_priority" in row_keys else None
+        verified_damage_type = (
+            (row["corrected_damage_type"] if "corrected_damage_type" in row_keys else None)
+            or (row["field_verified_damage_type"] if "field_verified_damage_type" in row_keys else None)
+        )
+        return field_priority, compute_priority_assessment(
+            ai_dict,
+            field_priority=field_priority,
+            verified_damage_type=verified_damage_type,
+        )
+
     def _row_to_feature(self, row: sqlite3.Row) -> ReportGeoJsonFeature:
         image_url = self.settings.build_public_upload_url(row["image_path"])
         thumbnail_url = self.settings.build_public_thumbnail_url(row["image_path"])
         effective_province, effective_address = self._resolve_row_province_and_address(row)
+        field_priority, priority_assessment = self._compute_row_priority_assessment(row)
         return ReportGeoJsonFeature(
             id=row["id"],
             geometry=GeoJsonPointGeometry(
@@ -515,6 +536,8 @@ class GisRepository:
                 corrected_damage_type=row["corrected_damage_type"],
                 is_ai_overridden=bool(row["is_ai_overridden"]),
                 confidence=float(row["primary_confidence"]) if row["primary_confidence"] is not None else None,
+                field_priority=field_priority,
+                priority_assessment=priority_assessment,
                 created_at=row["created_at"],
                 updated_at=row["updated_at"],
             ),
@@ -524,6 +547,7 @@ class GisRepository:
         image_url = self.settings.build_public_upload_url(row["image_path"])
         thumbnail_url = self.settings.build_public_thumbnail_url(row["image_path"])
         effective_province, effective_address = self._resolve_row_province_and_address(row)
+        field_priority, priority_assessment = self._compute_row_priority_assessment(row)
         return ReportMapPoint(
             id=row["id"],
             image_url=image_url,
@@ -543,6 +567,8 @@ class GisRepository:
             corrected_damage_type=row["corrected_damage_type"],
             is_ai_overridden=bool(row["is_ai_overridden"]),
             confidence=float(row["primary_confidence"]) if row["primary_confidence"] is not None else None,
+            field_priority=field_priority,
+            priority_assessment=priority_assessment,
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )

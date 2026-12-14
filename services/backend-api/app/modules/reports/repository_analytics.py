@@ -143,7 +143,15 @@ class ReportAnalyticsMixin:
                 ai_dict = parse_detections_json(row["detections_json"])
                 row_keys = row.keys() if hasattr(row, "keys") else ()
                 f_prio = row["field_priority"] if "field_priority" in row_keys else None
-                assessment = compute_priority_assessment(ai_dict, field_priority=f_prio)
+                verified_dmg = (
+                    (row["corrected_damage_type"] if "corrected_damage_type" in row_keys else None)
+                    or (row["field_verified_damage_type"] if "field_verified_damage_type" in row_keys else None)
+                )
+                assessment = compute_priority_assessment(
+                    ai_dict,
+                    field_priority=f_prio,
+                    verified_damage_type=verified_dmg,
+                )
                 if assessment.effective_level_code in PRIORITY_LEVEL_METADATA:
                     priority_counter[assessment.effective_level_code] += 1
             except Exception:

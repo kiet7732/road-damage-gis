@@ -254,6 +254,9 @@ export default function ReportDetailScreen({ route }: ReportDetailScreenProps) {
             <ReportDetailAiCard
               aiStatus={report.aiStatus}
               aiResult={report.aiResult}
+              fieldPriority={report.fieldPriority}
+              correctedDamageType={report.correctedDamageType}
+              priorityAssessment={report.priorityAssessment}
             />
 
             {report.note ? (

@@ -135,7 +135,7 @@ export default function TaskCard({ task, onPress, onClaim, scope = 'available' }
           >
             <Text style={[styles.damageChipText, { color: priorityAssessment.color, fontWeight: '800' }]}>
               {priorityAssessment.effectiveLevelLabel}
-              {priorityAssessment.scorePercent > 0 ? ` • ${priorityAssessment.scorePercent}%` : ''}
+              {priorityAssessment.scorePercent > 0 ? ` • ${Math.round(priorityAssessment.scorePercent)}đ` : ''}
             </Text>
           </View>
         ) : null}
