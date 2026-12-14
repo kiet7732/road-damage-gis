@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { FiUserPlus } from 'react-icons/fi';
+import { useNavigate } from 'react-router-dom';
 import PageHeader from '../../components/PageHeader';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { useToast } from '../../components/ToastProvider';
@@ -21,9 +22,11 @@ import UserFilterBar from '../../components/users/UserFilterBar';
 import UserTable from '../../components/users/UserTable';
 import UserCreateModal from '../../components/users/modals/UserCreateModal';
 import UserEditModal from '../../components/users/modals/UserEditModal';
+import UserReportHistoryModal from '../../components/users/modals/UserReportHistoryModal';
 import UserResetPasswordModal from '../../components/users/modals/UserResetPasswordModal';
 
 export default function UsersManagementPage() {
+  const navigate = useNavigate();
   const { user: currentUser, managedProvince, isProvinceOfficer } = useAuth();
   const { showToast } = useToast();
 
@@ -41,6 +44,7 @@ export default function UsersManagementPage() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isResetPwdModalOpen, setIsResetPwdModalOpen] = useState(false);
+  const [historyUser, setHistoryUser] = useState(null);
   const [selectedUser, setSelectedUser] = useState(null);
 
   // Form states
@@ -404,10 +408,23 @@ export default function UsersManagementPage() {
         page={page}
         setPage={setPage}
         currentUser={currentUser}
+        onViewReportHistory={(u) => setHistoryUser(u)}
         onEditUser={openEditModal}
         onResetPassword={openResetPwdModal}
         onToggleStatus={handleToggleStatus}
         onRetry={() => setReloadKey((prev) => prev + 1)}
+      />
+
+      {/* Modal: User Report / Inspection History */}
+      <UserReportHistoryModal
+        isOpen={Boolean(historyUser)}
+        onClose={() => setHistoryUser(null)}
+        selectedUser={historyUser}
+        onViewReportDetail={(reportId) => {
+          if (reportId) {
+            navigate(`/reports/${reportId}`);
+          }
+        }}
       />
 
       {/* Modal: Create User / Engineer */}

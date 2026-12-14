@@ -3,6 +3,7 @@ import {
   FiAlertCircle,
   FiRefreshCw,
   FiEdit2,
+  FiFileText,
   FiKey,
   FiLock,
   FiUnlock,
@@ -21,6 +22,7 @@ export default function UserTable({
   page,
   setPage,
   currentUser,
+  onViewReportHistory,
   onEditUser,
   onResetPassword,
   onToggleStatus,
@@ -165,6 +167,26 @@ export default function UserTable({
                     {/* Actions */}
                     <td style={{ ...styles.td, textAlign: 'right' }}>
                       <div style={styles.actionGroup}>
+                        {onViewReportHistory &&
+                        ['reporter', 'citizen', 'field_engineer', 'engineer'].includes(
+                          String(u.role || '').trim().toLowerCase(),
+                        ) ? (
+                          <button
+                            type="button"
+                            onClick={() => onViewReportHistory(u)}
+                            style={styles.iconActionBtn}
+                            title={
+                              ['field_engineer', 'engineer'].includes(
+                                String(u.role || '').trim().toLowerCase(),
+                              )
+                                ? 'Xem lịch sử kiểm tra & khảo sát của kỹ sư'
+                                : 'Xem lịch sử phản ánh đã gửi của người dùng'
+                            }
+                          >
+                            <FiFileText size={15} color="#0F766E" />
+                          </button>
+                        ) : null}
+
                         <button
                           type="button"
                           onClick={() => onEditUser(u)}
