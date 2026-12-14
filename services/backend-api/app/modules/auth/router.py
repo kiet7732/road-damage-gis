@@ -1,5 +1,7 @@
 import secrets
 import sqlite3
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -260,6 +262,81 @@ def register(
         )
 
 
+LOGIN_MAX_FAILED_ATTEMPTS = 8
+LOGIN_RATE_LIMIT_WINDOW_SECONDS = 300
+_LOGIN_FAILED_ATTEMPTS: dict[str, list[float]] = {}
+_LOGIN_RATE_LIMIT_LOCK = threading.Lock()
+
+
+def _extract_client_ip(request: Request | None) -> str:
+    if request is None:
+        return "unknown"
+    forwarded_for = request.headers.get("x-forwarded-for")
+    if forwarded_for:
+        first_ip = forwarded_for.split(",")[0].strip()
+        if first_ip:
+            return first_ip
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def _prune_attempts(timestamps: list[float], now: float) -> list[float]:
+    cutoff = now - LOGIN_RATE_LIMIT_WINDOW_SECONDS
+    return [ts for ts in timestamps if ts > cutoff]
+
+
+def _check_login_rate_limit(email: str, client_ip: str) -> None:
+    now = time.monotonic()
+    keys = (f"email:{email}", f"pair:{email}:{client_ip}")
+    with _LOGIN_RATE_LIMIT_LOCK:
+        for key in keys:
+            recent = _prune_attempts(_LOGIN_FAILED_ATTEMPTS.get(key, []), now)
+            if recent:
+                _LOGIN_FAILED_ATTEMPTS[key] = recent
+            else:
+                _LOGIN_FAILED_ATTEMPTS.pop(key, None)
+            if len(recent) >= LOGIN_MAX_FAILED_ATTEMPTS:
+                oldest = recent[0]
+                wait_seconds = max(1, int(LOGIN_RATE_LIMIT_WINDOW_SECONDS - (now - oldest)))
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=f"Bạn đã đăng nhập sai quá nhiều lần. Vui lòng thử lại sau {wait_seconds} giây.",
+                )
+
+
+def _record_failed_login(email: str, client_ip: str) -> None:
+    now = time.monotonic()
+    keys = (f"email:{email}", f"pair:{email}:{client_ip}")
+    with _LOGIN_RATE_LIMIT_LOCK:
+        if len(_LOGIN_FAILED_ATTEMPTS) > 5000:
+            stale_keys = [
+                k for k, vals in _LOGIN_FAILED_ATTEMPTS.items() if not _prune_attempts(vals, now)
+            ]
+            for k in stale_keys:
+                _LOGIN_FAILED_ATTEMPTS.pop(k, None)
+        for key in keys:
+            recent = _prune_attempts(_LOGIN_FAILED_ATTEMPTS.get(key, []), now)
+            recent.append(now)
+            _LOGIN_FAILED_ATTEMPTS[key] = recent
+
+
+def _clear_failed_login(email: str, client_ip: str | None = None) -> None:
+    with _LOGIN_RATE_LIMIT_LOCK:
+        _LOGIN_FAILED_ATTEMPTS.pop(f"email:{email}", None)
+        if client_ip is not None:
+            _LOGIN_FAILED_ATTEMPTS.pop(f"pair:{email}:{client_ip}", None)
+        else:
+            prefix = f"pair:{email}:"
+            for key in [k for k in _LOGIN_FAILED_ATTEMPTS if k.startswith(prefix)]:
+                _LOGIN_FAILED_ATTEMPTS.pop(key, None)
+
+
+def _reset_login_rate_limits() -> None:
+    with _LOGIN_RATE_LIMIT_LOCK:
+        _LOGIN_FAILED_ATTEMPTS.clear()
+
+
 @router.post("/login", response_model=AuthResponse)
 def login(
     payload: LoginRequest,
@@ -267,17 +344,22 @@ def login(
     settings: Settings = Depends(get_settings),
     request: Request = None,
 ) -> AuthResponse:
+    email = payload.email.strip().lower()
+    client_ip = _extract_client_ip(request)
+    _check_login_rate_limit(email, client_ip)
+
     with get_connection() as connection:
         repository = AuthRepository(connection)
-        row = repository.get_user_by_email(payload.email)
+        row = repository.get_user_by_email(email)
 
         if row is None or not verify_password(payload.password, row["password_hash"]):
+            _record_failed_login(email, client_ip)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Tài khoản hoặc mật khẩu không đúng.",
             )
 
-        if "is_active" in row.keys() and row["is_active"] == 0:
+        if "is_active" in row.keys() and row["is_active"] in (0, False):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Tài khoản của bạn đã bị tạm khóa. Vui lòng liên hệ quản trị viên.",
@@ -290,6 +372,8 @@ def login(
             response=response,
             settings=settings,
         )
+
+        _clear_failed_login(email, client_ip)
 
         return _build_auth_response(
             repository=repository,
@@ -421,8 +505,10 @@ def get_me(
 @router.post("/change-password")
 def change_password(
     payload: ChangePasswordRequest,
+    response: Response,
+    settings: Settings = Depends(get_settings),
     current_user: AuthUser = Depends(get_current_user),
-) -> dict[str, str]:
+) -> dict[str, object]:
     current_pwd = payload.resolved_current_password
     new_pwd = payload.resolved_new_password
 
@@ -453,14 +539,28 @@ def change_password(
                 detail="Mật khẩu hiện tại không chính xác.",
             )
 
+        now_utc = datetime.now(timezone.utc)
+        # Thu hồi toàn bộ access token cũ trên các thiết bị khác (trước giây hiện tại)
+        # và cấp lại cặp token + cookie mới cho phiên đang đổi mật khẩu.
+        revoked_before_iso = (now_utc - timedelta(seconds=1)).isoformat()
         new_hash = hash_password(new_pwd)
         repository.update_user_password(current_user.id, new_hash)
         repository.revoke_all_refresh_tokens_for_user(current_user.id)
+        repository.mark_user_auth_revoked(current_user.id, revoked_at=revoked_before_iso)
+        rotated = _build_auth_response(
+            repository=repository,
+            settings=settings,
+            user=current_user,
+            response=response,
+        )
 
-    return {"message": "Đổi mật khẩu thành công."}
+    return {
+        "message": "Đổi mật khẩu thành công.",
+        "accessToken": rotated.accessToken,
+        "refreshToken": rotated.refreshToken,
+    }
 
 
-_OTP_FAILED_ATTEMPTS: dict[str, int] = {}
 OTP_MAX_FAILED_ATTEMPTS = 5
 OTP_REQUEST_COOLDOWN_SECONDS = 45
 
@@ -470,11 +570,9 @@ def _record_failed_otp_attempt(repository: AuthRepository, email: str) -> None:
     if active_otp is None:
         return
     otp_id = str(active_otp["id"])
-    attempts = _OTP_FAILED_ATTEMPTS.get(otp_id, 0) + 1
-    _OTP_FAILED_ATTEMPTS[otp_id] = attempts
+    attempts = repository.increment_otp_failed_attempts(otp_id)
     if attempts >= OTP_MAX_FAILED_ATTEMPTS:
         repository.invalidate_all_otps_for_email(email)
-        _OTP_FAILED_ATTEMPTS.pop(otp_id, None)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Bạn đã nhập sai mã OTP quá nhiều lần. Mã cũ đã bị hủy, vui lòng yêu cầu mã mới.",
@@ -549,7 +647,7 @@ def request_password_reset_otp(
                 detail="Không tìm thấy tài khoản với email này trong hệ thống.",
             )
 
-        if "is_active" in user.keys() and not user["is_active"]:
+        if "is_active" in user.keys() and user["is_active"] in (0, False):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Tài khoản của bạn đã bị khóa hoặc tạm ngưng hoạt động. Vui lòng liên hệ quản trị viên.",
@@ -579,7 +677,7 @@ def request_password_reset_otp(
         ).isoformat()
 
         repository.invalidate_all_otps_for_email(email)
-        repository.create_password_reset_otp(
+        otp_id = repository.create_password_reset_otp(
             email=email,
             otp_code=otp_code,
             expires_at=expires_at,
@@ -594,14 +692,16 @@ def request_password_reset_otp(
             settings=settings,
         )
     except EmailDeliveryError as exc:
+        with get_connection() as rollback_connection:
+            AuthRepository(rollback_connection).delete_password_reset_otp(otp_id)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
 
     return ForgotPasswordResponse(
         success=True,
-        message=f"Mã xác nhận 6 chữ số đã được gửi tới hộp thư Gmail của bạn (Hiệu lực trong {expires_in_minutes} phút). Vui lòng kiểm tra hộp thư đến hoặc Spam.",
+        message=f"Mã xác nhận 6 chữ số đã được gửi tới hộp thư email của bạn (Hiệu lực trong {expires_in_minutes} phút). Vui lòng kiểm tra hộp thư đến hoặc Spam.",
         email=email,
         expiresIn=settings.otp_expire_seconds,
     )
@@ -658,13 +758,27 @@ def reset_password_with_otp(
                 detail="Không tìm thấy tài khoản để đặt lại mật khẩu.",
             )
 
+        if "is_active" in user.keys() and user["is_active"] in (0, False):
+            repository.invalidate_all_otps_for_email(email)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Tài khoản của bạn đã bị khóa hoặc tạm ngưng hoạt động. Vui lòng liên hệ quản trị viên.",
+            )
+
+        if user["role"] in ADMIN_ROLES:
+            repository.invalidate_all_otps_for_email(email)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Tài khoản Quản trị viên vui lòng liên hệ Ban quản trị để cấp lại mật khẩu.",
+            )
+
         now_iso = datetime.now(timezone.utc).isoformat()
         new_hash = hash_password(new_pwd)
         repository.update_user_password(user["id"], new_hash)
         repository.mark_password_reset_otp_used(otp_row["id"])
-        _OTP_FAILED_ATTEMPTS.pop(str(otp_row["id"]), None)
         repository.revoke_all_refresh_tokens_for_user(user["id"])
         repository.mark_user_auth_revoked(user["id"], revoked_at=now_iso)
+        _clear_failed_login(email)
 
     return {
         "success": True,

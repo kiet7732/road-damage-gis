@@ -404,6 +404,16 @@ apiClient.interceptors.request.use(
   (error) => Promise.reject(normalizeApiError(error)),
 );
 
+const isTransientRefreshError = (error: ApiClientError): boolean =>
+  error.code === 'NETWORK_ERROR' ||
+  error.code === 'TIMEOUT_ERROR' ||
+  error.code === 'SERVER_ERROR' ||
+  (typeof error.status === 'number' && error.status >= 500);
+
+const isAccountLockedError = (error: ApiClientError): boolean =>
+  error.status === 403 &&
+  (error.code === 'ACCOUNT_LOCKED' || /tạm khóa|bị khóa/i.test(error.message || ''));
+
 apiClient.interceptors.response.use(
   (response) => unwrapResponseData(response),
   async (error) => {
@@ -436,17 +446,27 @@ apiClient.interceptors.response.use(
           return apiClient.request(originalRequest);
         }
       } catch (refreshError) {
-        await handleAuthFailure(normalizeApiError(refreshError));
-        if (shouldEmitGlobalError(normalizedError, originalRequest)) {
-          emitApiError(normalizedError);
+        const normalizedRefreshError = normalizeApiError(refreshError);
+        if (!isTransientRefreshError(normalizedRefreshError)) {
+          await handleAuthFailure(normalizedRefreshError);
         }
-        return Promise.reject(normalizedError);
+        const errorToEmit = isTransientRefreshError(normalizedRefreshError)
+          ? normalizedRefreshError
+          : normalizedError;
+        if (shouldEmitGlobalError(errorToEmit, originalRequest)) {
+          emitApiError(errorToEmit);
+        }
+        return Promise.reject(errorToEmit);
       } finally {
         refreshPromise = null;
       }
     }
 
-    if (normalizedError.status === 401 && !isAuthLogoutInProgress) {
+    if (
+      !isAuthLogoutInProgress &&
+      !originalRequest?.skipAuth &&
+      (normalizedError.status === 401 || isAccountLockedError(normalizedError))
+    ) {
       await handleAuthFailure(normalizedError);
     }
 

@@ -73,6 +73,8 @@ const getRegisterErrors = ({
 
   if (!password) {
     nextErrors.password = 'Vui lòng nhập mật khẩu.';
+  } else if (!password.trim()) {
+    nextErrors.password = 'Mật khẩu không được chỉ chứa khoảng trắng.';
   } else if (password.length < 6) {
     nextErrors.password = 'Mật khẩu phải có ít nhất 6 ký tự.';
   }
@@ -111,6 +113,11 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }: Regist
   const phoneFieldRef = useRef<View | null>(null);
   const passwordFieldRef = useRef<View | null>(null);
   const confirmPasswordFieldRef = useRef<View | null>(null);
+  const emailInputRef = useRef<TextInput | null>(null);
+  const phoneInputRef = useRef<TextInput | null>(null);
+  const passwordInputRef = useRef<TextInput | null>(null);
+  const confirmPasswordInputRef = useRef<TextInput | null>(null);
+  const isMountedRef = useRef(true);
 
   const compact = width < 360 || height < 720;
   const shortScreen = height < 780;
@@ -121,17 +128,13 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }: Regist
   const titleSize = compact ? 18 : shortScreen ? 20 : 22;
   const titleLineHeight = compact ? 24 : shortScreen ? 26 : 28;
   const topInsetPadding = compact ? spacing.sm : spacing.md;
-  const isFormReady =
-    Object.keys(
-      getRegisterErrors({
-        fullName,
-        email,
-        phone,
-        password,
-        confirmPassword,
-        acceptTerms,
-      }),
-    ).length === 0;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const clearFieldError = (field: keyof RegisterErrors) => {
     setErrors((currentErrors) => ({
@@ -154,6 +157,18 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }: Regist
     setErrors(nextErrors);
     setSubmitError('');
 
+    if (nextErrors.fullName) {
+      scrollToField(fullNameFieldRef);
+    } else if (nextErrors.email) {
+      scrollToField(emailFieldRef);
+    } else if (nextErrors.phone) {
+      scrollToField(phoneFieldRef);
+    } else if (nextErrors.password) {
+      scrollToField(passwordFieldRef);
+    } else if (nextErrors.confirmPassword) {
+      scrollToField(confirmPasswordFieldRef);
+    }
+
     return Object.keys(nextErrors).length === 0;
   };
 
@@ -172,11 +187,15 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }: Regist
         password,
       });
 
+      if (!isMountedRef.current) return;
       onRegisterSuccess();
     } catch (error) {
+      if (!isMountedRef.current) return;
       setSubmitError(getRegisterErrorMessage(error));
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -288,9 +307,12 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }: Regist
                 error={errors.fullName}
                 placeholder="Nguyễn Văn A"
                 editable={!isSubmitting}
+                maxLength={120}
+                returnKeyType="next"
                 textContentType="name"
                 inputHeight={inputHeight}
                 onFocus={() => scrollToField(fullNameFieldRef)}
+                onSubmitEditing={() => emailInputRef.current?.focus()}
                 onChangeText={(value) => {
                   setFullName(value);
                   clearFieldError('fullName');
@@ -299,6 +321,7 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }: Regist
 
               <FormField
                 fieldRef={emailFieldRef}
+                inputRef={emailInputRef}
                 label="Email"
                 value={email}
                 error={errors.email}
@@ -307,9 +330,12 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }: Regist
                 autoComplete="email"
                 editable={!isSubmitting}
                 keyboardType="email-address"
+                maxLength={160}
+                returnKeyType="next"
                 textContentType="emailAddress"
                 inputHeight={inputHeight}
                 onFocus={() => scrollToField(emailFieldRef)}
+                onSubmitEditing={() => phoneInputRef.current?.focus()}
                 onChangeText={(value) => {
                   setEmail(value);
                   clearFieldError('email');
@@ -318,15 +344,19 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }: Regist
 
               <FormField
                 fieldRef={phoneFieldRef}
+                inputRef={phoneInputRef}
                 label="Số điện thoại"
                 value={phone}
                 error={errors.phone}
                 placeholder="0901234567"
                 editable={!isSubmitting}
                 keyboardType="phone-pad"
+                maxLength={20}
+                returnKeyType="next"
                 textContentType="telephoneNumber"
                 inputHeight={inputHeight}
                 onFocus={() => scrollToField(phoneFieldRef)}
+                onSubmitEditing={() => passwordInputRef.current?.focus()}
                 onChangeText={(value) => {
                   setPhone(value);
                   clearFieldError('phone');
@@ -335,6 +365,7 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }: Regist
 
               <FormField
                 fieldRef={passwordFieldRef}
+                inputRef={passwordInputRef}
                 label="Mật khẩu"
                 value={password}
                 error={errors.password}
@@ -342,10 +373,13 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }: Regist
                 autoCapitalize="none"
                 autoComplete="password"
                 editable={!isSubmitting}
+                maxLength={120}
+                returnKeyType="next"
                 secureTextEntry={!isPasswordVisible}
                 textContentType="newPassword"
                 inputHeight={inputHeight}
                 onFocus={() => scrollToField(passwordFieldRef)}
+                onSubmitEditing={() => confirmPasswordInputRef.current?.focus()}
                 rightIcon={isPasswordVisible ? 'eye-off-outline' : 'eye-outline'}
                 onRightIconPress={() => setIsPasswordVisible((currentValue) => !currentValue)}
                 onChangeText={(value) => {
@@ -356,12 +390,15 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }: Regist
 
               <FormField
                 fieldRef={confirmPasswordFieldRef}
+                inputRef={confirmPasswordInputRef}
                 label="Nhập lại mật khẩu"
                 value={confirmPassword}
                 error={errors.confirmPassword}
                 placeholder="Nhập lại mật khẩu"
                 autoCapitalize="none"
                 editable={!isSubmitting}
+                maxLength={120}
+                returnKeyType="done"
                 secureTextEntry={!isConfirmPasswordVisible}
                 textContentType="newPassword"
                 inputHeight={inputHeight}
@@ -413,7 +450,7 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }: Regist
 
             <AppButton
               accessibilityLabel="Tạo tài khoản người phản ánh"
-              disabled={isSubmitting || !isFormReady}
+              disabled={isSubmitting}
               icon={isSubmitting ? <ActivityIndicator color={colors.surface} /> : undefined}
               label={isSubmitting ? 'Đang tạo tài khoản...' : 'Tạo tài khoản'}
               onPress={handleRegister}
@@ -427,12 +464,15 @@ export default function RegisterScreen({ navigation, onRegisterSuccess }: Regist
 
 type FormFieldProps = {
   fieldRef?: React.RefObject<View | null>;
+  inputRef?: React.RefObject<TextInput | null>;
   label: string;
   value: string;
   error?: string;
   placeholder: string;
   editable: boolean;
   inputHeight?: number;
+  maxLength?: number;
+  returnKeyType?: 'next' | 'done';
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
   autoComplete?: 'email' | 'password';
   keyboardType?: 'default' | 'email-address' | 'phone-pad';
@@ -447,12 +487,15 @@ type FormFieldProps = {
 
 function FormField({
   fieldRef,
+  inputRef,
   label,
   value,
   error,
   placeholder,
   editable,
   inputHeight,
+  maxLength,
+  returnKeyType,
   autoCapitalize,
   autoComplete,
   keyboardType = 'default',
@@ -471,16 +514,19 @@ function FormField({
       </Text>
       <View style={[styles.inputRow, inputHeight ? { minHeight: inputHeight } : null, error ? styles.inputError : null]}>
         <TextInput
+          ref={inputRef}
           autoCapitalize={autoCapitalize}
           autoComplete={autoComplete}
+          blurOnSubmit={returnKeyType === 'done'}
           editable={editable}
           keyboardType={keyboardType}
+          maxLength={maxLength}
           onChangeText={onChangeText}
           onFocus={onFocus}
           onSubmitEditing={onSubmitEditing}
           placeholder={placeholder}
           placeholderTextColor={colors.textMuted}
-          returnKeyType={onSubmitEditing ? 'done' : 'next'}
+          returnKeyType={returnKeyType ?? (onSubmitEditing ? 'done' : 'next')}
           secureTextEntry={secureTextEntry}
           style={[styles.inputField, inputHeight ? { minHeight: inputHeight } : null]}
           textContentType={textContentType}

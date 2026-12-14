@@ -301,6 +301,39 @@ class AuthRepository:
         )
         self.connection.commit()
 
+    def delete_password_reset_otp(self, otp_id: str) -> None:
+        self.connection.execute(
+            """
+            DELETE FROM password_reset_otps
+            WHERE id = ?
+            """,
+            (otp_id,),
+        )
+        self.connection.commit()
+
+    def increment_otp_failed_attempts(self, otp_id: str) -> int:
+        self.connection.execute(
+            """
+            UPDATE password_reset_otps
+            SET failed_attempts = COALESCE(failed_attempts, 0) + 1
+            WHERE id = ?
+            """,
+            (otp_id,),
+        )
+        row = self.connection.execute(
+            """
+            SELECT failed_attempts
+            FROM password_reset_otps
+            WHERE id = ?
+            """,
+            (otp_id,),
+        ).fetchone()
+        self.connection.commit()
+        if row is None:
+            return 0
+        raw_value = row["failed_attempts"]
+        return int(raw_value or 0)
+
     @staticmethod
     def row_to_user(row: sqlite3.Row) -> AuthUser:
         keys = row.keys() if hasattr(row, "keys") else []

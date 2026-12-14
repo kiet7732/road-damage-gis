@@ -46,8 +46,8 @@ class AuthUser(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(min_length=3)
-    password: str = Field(min_length=6)
+    email: str = Field(min_length=3, max_length=160)
+    password: str = Field(min_length=6, max_length=120)
 
     @field_validator("email")
     @classmethod
@@ -58,6 +58,13 @@ class LoginRequest(BaseModel):
             raise ValueError("Email không hợp lệ.")
 
         return normalized
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Mật khẩu không được chỉ chứa khoảng trắng.")
+        return value
 
 
 class RegisterRequest(BaseModel):
@@ -101,26 +108,42 @@ class RegisterRequest(BaseModel):
 
         return normalized
 
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Mật khẩu không được chỉ chứa khoảng trắng.")
+        return value
+
 
 class ChangePasswordRequest(BaseModel):
-    currentPassword: str | None = Field(default=None, min_length=6, max_length=120)
-    current_password: str | None = Field(default=None, min_length=6, max_length=120)
+    currentPassword: str | None = Field(default=None, min_length=1, max_length=120)
+    current_password: str | None = Field(default=None, min_length=1, max_length=120)
     newPassword: str | None = Field(default=None, min_length=6, max_length=120)
     new_password: str | None = Field(default=None, min_length=6, max_length=120)
 
+    @model_validator(mode="after")
+    def validate_required_passwords(self) -> "ChangePasswordRequest":
+        current_val = self.currentPassword if self.currentPassword is not None else self.current_password
+        new_val = self.newPassword if self.newPassword is not None else self.new_password
+
+        if current_val is None or not current_val.strip():
+            raise ValueError("Mật khẩu hiện tại không được để trống.")
+        if new_val is None or not new_val.strip():
+            raise ValueError("Mật khẩu mới không được để trống.")
+        if len(new_val) < 6:
+            raise ValueError("Mật khẩu mới phải có tối thiểu 6 ký tự.")
+        return self
+
     @property
     def resolved_current_password(self) -> str:
-        val = self.currentPassword or self.current_password
-        if not val or not val.strip():
-            raise ValueError("Mật khẩu hiện tại không được để trống.")
-        return val.strip()
+        val = self.currentPassword if self.currentPassword is not None else self.current_password
+        return val or ""
 
     @property
     def resolved_new_password(self) -> str:
-        val = self.newPassword or self.new_password
-        if not val or not val.strip():
-            raise ValueError("Mật khẩu mới không được để trống.")
-        return val.strip()
+        val = self.newPassword if self.newPassword is not None else self.new_password
+        return val or ""
 
 
 class AuthResponse(BaseModel):
@@ -152,12 +175,18 @@ class VerifyOtpRequest(BaseModel):
     @field_validator("email")
     @classmethod
     def validate_email(cls, value: str) -> str:
-        return value.strip().lower()
+        normalized = value.strip().lower()
+        if not EMAIL_PATTERN.fullmatch(normalized):
+            raise ValueError("Email không hợp lệ.")
+        return normalized
 
     @field_validator("otp")
     @classmethod
     def validate_otp(cls, value: str) -> str:
-        return value.strip()
+        normalized = value.strip()
+        if not normalized.isdigit():
+            raise ValueError("Mã xác nhận (OTP) chỉ được chứa chữ số.")
+        return normalized
 
 
 class ResetPasswordRequest(BaseModel):
@@ -169,19 +198,32 @@ class ResetPasswordRequest(BaseModel):
     @field_validator("email")
     @classmethod
     def validate_email(cls, value: str) -> str:
-        return value.strip().lower()
+        normalized = value.strip().lower()
+        if not EMAIL_PATTERN.fullmatch(normalized):
+            raise ValueError("Email không hợp lệ.")
+        return normalized
 
     @field_validator("otp")
     @classmethod
     def validate_otp(cls, value: str) -> str:
-        return value.strip()
+        normalized = value.strip()
+        if not normalized.isdigit():
+            raise ValueError("Mã xác nhận (OTP) chỉ được chứa chữ số.")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_required_new_password(self) -> "ResetPasswordRequest":
+        val = self.newPassword if self.newPassword is not None else self.new_password
+        if val is None or not val.strip():
+            raise ValueError("Mật khẩu mới không được để trống.")
+        if len(val) < 6:
+            raise ValueError("Mật khẩu mới phải có tối thiểu 6 ký tự.")
+        return self
 
     @property
     def resolved_new_password(self) -> str:
-        val = self.newPassword or self.new_password
-        if not val or not val.strip():
-            raise ValueError("Mật khẩu mới không được để trống.")
-        return val.strip()
+        val = self.newPassword if self.newPassword is not None else self.new_password
+        return val or ""
 
 
 class ForgotPasswordResponse(BaseModel):

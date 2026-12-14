@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -15,13 +15,15 @@ import AppButton from './AppButton';
 import AppIcon from './AppIcon';
 import { colors, iconSize, radius, spacing, touchTarget } from '../theme';
 import {
-  getLoginErrorMessage,
+  getForgotPasswordErrorMessage,
   requestPasswordResetOtp,
   resetPasswordWithOtp,
   verifyPasswordResetOtp,
 } from '../authService';
 
 type Step = 'EMAIL' | 'OTP' | 'NEW_PASSWORD' | 'SUCCESS';
+
+const OTP_RESEND_COOLDOWN_SECONDS = 45;
 
 type Props = {
   visible: boolean;
@@ -47,7 +49,15 @@ export default function ForgotPasswordModal({
 
   // Timers
   const [timeLeft, setTimeLeft] = useState(300); // 5 phút
-  const [resendCooldown, setResendCooldown] = useState(60); // 60s cooldown
+  const [resendCooldown, setResendCooldown] = useState(OTP_RESEND_COOLDOWN_SECONDS);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (visible) {
@@ -58,14 +68,14 @@ export default function ForgotPasswordModal({
       setConfirmPassword('');
       setErrorMessage('');
       setTimeLeft(300);
-      setResendCooldown(60);
+      setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
       setIsSubmitting(false);
     }
   }, [visible, initialEmail]);
 
   useEffect(() => {
-    let timer: NodeJS.Timeout | null = null;
-    if (visible && step === 'OTP') {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    if (visible && (step === 'OTP' || step === 'NEW_PASSWORD')) {
       timer = setInterval(() => {
         setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
         setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
@@ -76,6 +86,13 @@ export default function ForgotPasswordModal({
     };
   }, [visible, step]);
 
+  const handleSafeClose = () => {
+    if (isSubmitting) {
+      return;
+    }
+    onClose();
+  };
+
   const formatTimer = (seconds: number): string => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
@@ -84,6 +101,7 @@ export default function ForgotPasswordModal({
 
   // STEP 1: Gửi mã OTP
   const handleRequestOtp = async () => {
+    if (isSubmitting) return;
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
       setErrorMessage('Vui lòng nhập địa chỉ email của bạn.');
@@ -99,13 +117,18 @@ export default function ForgotPasswordModal({
 
     try {
       const res = await requestPasswordResetOtp(trimmedEmail);
+      if (!isMountedRef.current) return;
+      setOtp('');
       setTimeLeft(res.expiresIn || 300);
-      setResendCooldown(60);
+      setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
       setStep('OTP');
     } catch (error) {
-      setErrorMessage(getLoginErrorMessage(error));
+      if (!isMountedRef.current) return;
+      setErrorMessage(getForgotPasswordErrorMessage(error));
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -117,20 +140,26 @@ export default function ForgotPasswordModal({
 
     try {
       const res = await requestPasswordResetOtp(email.trim());
+      if (!isMountedRef.current) return;
+      setOtp('');
       setTimeLeft(res.expiresIn || 300);
-      setResendCooldown(60);
+      setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
     } catch (error) {
-      setErrorMessage(getLoginErrorMessage(error));
+      if (!isMountedRef.current) return;
+      setErrorMessage(getForgotPasswordErrorMessage(error));
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 
   // STEP 2: Xác minh OTP
   const handleVerifyOtp = async () => {
-    const trimmedOtp = otp.trim();
-    if (trimmedOtp.length < 4) {
-      setErrorMessage('Vui lòng nhập đầy đủ mã xác nhận OTP.');
+    if (isSubmitting) return;
+    const sanitizedOtp = otp.replace(/[^0-9]/g, '');
+    if (sanitizedOtp.length !== 6) {
+      setErrorMessage('Vui lòng nhập đủ 6 chữ số mã xác nhận OTP.');
       return;
     }
     if (timeLeft <= 0) {
@@ -142,19 +171,32 @@ export default function ForgotPasswordModal({
     setErrorMessage('');
 
     try {
-      await verifyPasswordResetOtp(email.trim(), trimmedOtp);
+      await verifyPasswordResetOtp(email.trim(), sanitizedOtp);
+      if (!isMountedRef.current) return;
       setStep('NEW_PASSWORD');
     } catch (error) {
-      setErrorMessage(getLoginErrorMessage(error));
+      if (!isMountedRef.current) return;
+      setErrorMessage(getForgotPasswordErrorMessage(error));
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 
   // STEP 3: Đặt lại mật khẩu mới
   const handleResetPassword = async () => {
+    if (isSubmitting) return;
+    if (timeLeft <= 0) {
+      setErrorMessage('Mã xác nhận OTP đã hết hạn. Vui lòng quay lại để nhận mã mới.');
+      return;
+    }
     if (!newPassword || !confirmPassword) {
       setErrorMessage('Vui lòng nhập đầy đủ mật khẩu mới và xác nhận.');
+      return;
+    }
+    if (!newPassword.trim()) {
+      setErrorMessage('Mật khẩu mới không được chỉ chứa khoảng trắng.');
       return;
     }
     if (newPassword.length < 6) {
@@ -172,14 +214,18 @@ export default function ForgotPasswordModal({
     try {
       await resetPasswordWithOtp({
         email: email.trim(),
-        otp: otp.trim(),
-        newPassword: newPassword.trim(),
+        otp: otp.replace(/[^0-9]/g, ''),
+        newPassword,
       });
+      if (!isMountedRef.current) return;
       setStep('SUCCESS');
     } catch (error) {
-      setErrorMessage(getLoginErrorMessage(error));
+      if (!isMountedRef.current) return;
+      setErrorMessage(getForgotPasswordErrorMessage(error));
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -194,11 +240,11 @@ export default function ForgotPasswordModal({
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={handleSafeClose}
     >
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable style={styles.backdrop} onPress={handleSafeClose}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           style={styles.keyboardWrap}
         >
           <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
@@ -228,7 +274,7 @@ export default function ForgotPasswordModal({
                   {step === 'SUCCESS' && 'Thành công'}
                 </Text>
                 <Text style={styles.modalSubtitle}>
-                  {step === 'EMAIL' && 'Bước 1/3: Nhập địa chỉ Gmail nhận mã'}
+                  {step === 'EMAIL' && 'Bước 1/3: Nhập địa chỉ email nhận mã'}
                   {step === 'OTP' && 'Bước 2/3: Xác minh mã bảo mật'}
                   {step === 'NEW_PASSWORD' && 'Bước 3/3: Đặt lại mật khẩu'}
                   {step === 'SUCCESS' && 'Hoàn tất quy trình'}
@@ -237,9 +283,10 @@ export default function ForgotPasswordModal({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Đóng"
+                disabled={isSubmitting}
                 hitSlop={8}
-                onPress={onClose}
-                style={styles.closeBtn}
+                onPress={handleSafeClose}
+                style={[styles.closeBtn, isSubmitting && styles.disabledBtn]}
               >
                 <AppIcon name="close" size={20} color={colors.textMuted} containerSize={28} />
               </Pressable>
@@ -262,11 +309,11 @@ export default function ForgotPasswordModal({
               {step === 'EMAIL' && (
                 <View style={styles.stepContainer}>
                   <Text style={styles.stepDesc}>
-                    Nhập địa chỉ Gmail đã đăng ký trong hệ thống. Mã xác thực (OTP) 6 chữ số sẽ được gửi trực tiếp đến hộp thư Gmail của bạn để xác minh danh tính.
+                    Nhập địa chỉ email đã đăng ký trong hệ thống. Mã xác thực (OTP) 6 chữ số sẽ được gửi tới hộp thư email của bạn để xác minh danh tính.
                   </Text>
 
                   <View style={styles.inputGroup}>
-                    <Text style={styles.inputLabel}>Địa chỉ Gmail</Text>
+                    <Text style={styles.inputLabel}>Địa chỉ email</Text>
                     <View style={styles.inputBox}>
                       <AppIcon name="mail-outline" size={18} color={colors.textMuted} containerSize={24} />
                       <TextInput
@@ -275,12 +322,15 @@ export default function ForgotPasswordModal({
                         autoCorrect={false}
                         editable={!isSubmitting}
                         keyboardType="email-address"
+                        maxLength={160}
                         onChangeText={(t) => {
                           setEmail(t);
                           setErrorMessage('');
                         }}
+                        onSubmitEditing={handleRequestOtp}
                         placeholder="name@gmail.com"
                         placeholderTextColor={colors.textMuted}
+                        returnKeyType="done"
                         style={styles.textInput}
                         value={email}
                       />
@@ -305,7 +355,7 @@ export default function ForgotPasswordModal({
                   <Text style={styles.stepDesc}>
                     Mã xác thực 6 chữ số đã được gửi đến:{' '}
                     <Text style={styles.boldEmail}>{email}</Text>
-                    {'\n'}Vui lòng kiểm tra hộp thư đến (Inbox) hoặc Spam/Thư rác trong Gmail và nhập mã bên dưới.
+                    {'\n'}Vui lòng kiểm tra hộp thư đến (Inbox) hoặc Spam/Thư rác và nhập mã bên dưới.
                   </Text>
 
                   {/* Countdown Timer Card */}
@@ -332,7 +382,7 @@ export default function ForgotPasswordModal({
                       keyboardType="number-pad"
                       maxLength={6}
                       onChangeText={(t) => {
-                        setOtp(t);
+                        setOtp(t.replace(/[^0-9]/g, '').slice(0, 6));
                         setErrorMessage('');
                       }}
                       placeholder="• • • • • •"
@@ -356,12 +406,14 @@ export default function ForgotPasswordModal({
                       >
                         {resendCooldown > 0
                           ? `Gửi lại mã sau (${resendCooldown}s)`
-                          : '🔄 Gửi lại mã xác nhận'}
+                          : 'Gửi lại mã xác nhận'}
                       </Text>
                     </Pressable>
 
                     <Pressable
+                      disabled={isSubmitting}
                       onPress={() => {
+                        setOtp('');
                         setStep('EMAIL');
                         setErrorMessage('');
                       }}
@@ -374,7 +426,7 @@ export default function ForgotPasswordModal({
                   <View style={styles.actionWrap}>
                     <AppButton
                       accessibilityLabel="Xác minh mã"
-                      disabled={isSubmitting || otp.trim().length < 4 || timeLeft === 0}
+                      disabled={isSubmitting || otp.length !== 6 || timeLeft === 0}
                       icon={isSubmitting ? <ActivityIndicator color="#FFFFFF" size="small" /> : undefined}
                       label={isSubmitting ? 'ĐANG KIỂM TRA...' : 'XÁC NHẬN MÃ'}
                       onPress={handleVerifyOtp}
@@ -390,6 +442,20 @@ export default function ForgotPasswordModal({
                     Mã xác thực chính xác! Vui lòng tạo mật khẩu mới cho tài khoản (tối thiểu 6 ký tự).
                   </Text>
 
+                  <View style={[styles.timerCard, timeLeft === 0 && styles.timerCardExpired]}>
+                    <AppIcon
+                      name={timeLeft > 0 ? 'time-outline' : 'alert-circle-outline'}
+                      size={18}
+                      color={timeLeft > 0 ? colors.primary : colors.danger}
+                      containerSize={22}
+                    />
+                    <Text style={[styles.timerText, timeLeft === 0 && styles.timerTextExpired]}>
+                      {timeLeft > 0
+                        ? `Phiên xác thực còn hiệu lực: ${formatTimer(timeLeft)}`
+                        : 'Mã xác nhận đã hết hạn. Vui lòng quay lại để nhận mã mới.'}
+                    </Text>
+                  </View>
+
                   <View style={styles.inputGroup}>
                     <Text style={styles.inputLabel}>Mật khẩu mới</Text>
                     <View style={styles.inputBox}>
@@ -398,6 +464,7 @@ export default function ForgotPasswordModal({
                         autoCapitalize="none"
                         autoComplete="new-password"
                         editable={!isSubmitting}
+                        maxLength={120}
                         onChangeText={(t) => {
                           setNewPassword(t);
                           setErrorMessage('');
@@ -431,12 +498,15 @@ export default function ForgotPasswordModal({
                         autoCapitalize="none"
                         autoComplete="new-password"
                         editable={!isSubmitting}
+                        maxLength={120}
                         onChangeText={(t) => {
                           setConfirmPassword(t);
                           setErrorMessage('');
                         }}
+                        onSubmitEditing={handleResetPassword}
                         placeholder="Nhập lại mật khẩu mới"
                         placeholderTextColor={colors.textMuted}
+                        returnKeyType="done"
                         secureTextEntry={!isPasswordVisible}
                         style={styles.textInput}
                         value={confirmPassword}
@@ -444,10 +514,23 @@ export default function ForgotPasswordModal({
                     </View>
                   </View>
 
+                  <View style={styles.resendRow}>
+                    <Pressable
+                      disabled={isSubmitting}
+                      onPress={() => {
+                        setStep('OTP');
+                        setErrorMessage('');
+                      }}
+                      style={styles.resendBtn}
+                    >
+                      <Text style={styles.resendBtnText}>Quay lại nhập / gửi lại OTP</Text>
+                    </Pressable>
+                  </View>
+
                   <View style={styles.actionWrap}>
                     <AppButton
                       accessibilityLabel="Đặt lại mật khẩu"
-                      disabled={isSubmitting || !newPassword || !confirmPassword}
+                      disabled={isSubmitting || timeLeft === 0 || !newPassword || !confirmPassword}
                       icon={isSubmitting ? <ActivityIndicator color="#FFFFFF" size="small" /> : undefined}
                       label={isSubmitting ? 'ĐANG LƯU MẬT KHẨU...' : 'ĐẶT LẠI MẬT KHẨU'}
                       onPress={handleResetPassword}
@@ -538,6 +621,9 @@ const styles = StyleSheet.create({
   closeBtn: {
     padding: 4,
     alignSelf: 'flex-start',
+  },
+  disabledBtn: {
+    opacity: 0.4,
   },
   errorBanner: {
     flexDirection: 'row',

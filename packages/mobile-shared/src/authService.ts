@@ -208,8 +208,12 @@ export const getLoginErrorMessage = (error: unknown): string => {
       );
     }
 
+    if (error.status === 429) {
+      return error.message || 'Bạn đã thử quá nhiều lần. Vui lòng chờ một lát rồi thử lại.';
+    }
+
     if (error.status === 422) {
-      return 'Thông tin đăng nhập không hợp lệ. Vui lòng kiểm tra lại email và mật khẩu.';
+      return error.message || 'Thông tin đăng nhập không hợp lệ. Vui lòng kiểm tra lại email và mật khẩu.';
     }
 
     if (error.status && error.status >= 500) {
@@ -220,6 +224,47 @@ export const getLoginErrorMessage = (error: unknown): string => {
   }
 
   return error instanceof Error ? error.message : 'Không thể đăng nhập lúc này. Vui lòng thử lại.';
+};
+
+export const getForgotPasswordErrorMessage = (error: unknown): string => {
+  if (error instanceof ApiClientError) {
+    if (error.code === 'NETWORK_ERROR') {
+      return 'Không thể kết nối tới hệ thống. Vui lòng kiểm tra kết nối mạng và thử lại.';
+    }
+
+    if (error.code === 'TIMEOUT_ERROR') {
+      return 'Máy chủ phản hồi chậm. Vui lòng thử lại sau ít phút.';
+    }
+
+    if (error.status === 404) {
+      return error.message || 'Không tìm thấy tài khoản với địa chỉ email này.';
+    }
+
+    if (error.status === 403) {
+      return (
+        error.message ||
+        'Tài khoản của bạn đã bị khóa hoặc tạm ngưng hoạt động. Vui lòng liên hệ quản trị viên.'
+      );
+    }
+
+    if (error.status === 429) {
+      return error.message || 'Bạn thao tác quá nhanh hoặc nhập sai quá nhiều lần. Vui lòng thử lại sau.';
+    }
+
+    if (error.status === 422) {
+      return error.message || 'Dữ liệu nhập không hợp lệ. Vui lòng kiểm tra lại email, mã OTP và mật khẩu mới.';
+    }
+
+    if (error.status && error.status >= 500) {
+      return error.message || 'Dịch vụ khôi phục mật khẩu đang tạm gián đoạn. Vui lòng thử lại sau.';
+    }
+
+    return error.message || 'Không thể xử lý yêu cầu khôi phục mật khẩu lúc này. Vui lòng thử lại.';
+  }
+
+  return error instanceof Error
+    ? error.message
+    : 'Không thể xử lý yêu cầu khôi phục mật khẩu lúc này. Vui lòng thử lại.';
 };
 
 export const getRegisterErrorMessage = (error: unknown): string => {
@@ -270,6 +315,28 @@ export const login = async (
     : null;
 
   if (disallowedMessage) {
+    if (response.refreshToken || response.accessToken) {
+      const revokeHeaders: Record<string, string> = {
+        [MOBILE_APP_AUTH_CONTEXT_HEADER]: MOBILE_APP_AUTH_CONTEXT_VALUE,
+      };
+      if (response.accessToken) {
+        revokeHeaders.Authorization = `Bearer ${response.accessToken}`;
+      }
+      try {
+        await api.post(
+          '/auth/logout',
+          response.refreshToken ? { refreshToken: response.refreshToken } : {},
+          {
+            skipAuth: true,
+            suppressGlobalError: true,
+            timeout: 3000,
+            headers: revokeHeaders,
+          },
+        );
+      } catch {
+        // Không chặn thông báo sai vai trò nếu thu hồi phiên thất bại tạm thời.
+      }
+    }
     await clearMobileAuthSession();
     throw new ApiClientError({
       message: disallowedMessage,
@@ -508,19 +575,30 @@ export type ChangeMobilePasswordPayload = {
 
 export const changeMobilePassword = async (
   payload: ChangeMobilePasswordPayload,
-): Promise<{ message: string }> => {
-  return api.post(
+): Promise<{ message: string; accessToken?: string; refreshToken?: string }> => {
+  const response = await api.post<
+    { message: string; accessToken?: string; refreshToken?: string },
+    ChangeMobilePasswordPayload
+  >(
     '/auth/change-password',
     {
       currentPassword: payload.currentPassword,
       newPassword: payload.newPassword,
     },
     {
+      suppressGlobalError: true,
       headers: {
         [MOBILE_APP_AUTH_CONTEXT_HEADER]: MOBILE_APP_AUTH_CONTEXT_VALUE,
       },
     },
   );
+  if (response?.accessToken) {
+    await mobileSecureTokenStorage.setAccessToken(response.accessToken);
+  }
+  if (response?.refreshToken) {
+    await mobileSecureTokenStorage.setRefreshToken(response.refreshToken);
+  }
+  return response;
 };
 
 export type ForgotPasswordOtpResponse = {
@@ -537,6 +615,8 @@ export const requestPasswordResetOtp = async (
     '/auth/forgot-password/request-otp',
     { email: email.trim().toLowerCase() },
     {
+      skipAuth: true,
+      suppressGlobalError: true,
       headers: {
         [MOBILE_APP_AUTH_CONTEXT_HEADER]: MOBILE_APP_AUTH_CONTEXT_VALUE,
       },
@@ -552,6 +632,8 @@ export const verifyPasswordResetOtp = async (
     '/auth/forgot-password/verify-otp',
     { email: email.trim().toLowerCase(), otp: otp.trim() },
     {
+      skipAuth: true,
+      suppressGlobalError: true,
       headers: {
         [MOBILE_APP_AUTH_CONTEXT_HEADER]: MOBILE_APP_AUTH_CONTEXT_VALUE,
       },
@@ -576,6 +658,8 @@ export const resetPasswordWithOtp = async (
       newPassword: payload.newPassword,
     },
     {
+      skipAuth: true,
+      suppressGlobalError: true,
       headers: {
         [MOBILE_APP_AUTH_CONTEXT_HEADER]: MOBILE_APP_AUTH_CONTEXT_VALUE,
       },

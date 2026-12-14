@@ -72,7 +72,7 @@ def get_current_user(
             detail="Người dùng không tồn tại hoặc đã bị vô hiệu hóa.",
         )
 
-    if "is_active" in row.keys() and row["is_active"] == 0:
+    if "is_active" in row.keys() and row["is_active"] in (0, False):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Tài khoản đã bị tạm khóa bởi Quản trị viên.",

@@ -93,6 +93,22 @@ export const defaultRefreshTokenHandler = async (): Promise<string | null> => {
     return accessToken;
   } catch (refreshErr) {
     console.warn('[RefreshToken] Native refresh failed:', refreshErr);
+    if (
+      refreshErr &&
+      typeof refreshErr === 'object' &&
+      ('code' in refreshErr || 'status' in refreshErr)
+    ) {
+      const code = (refreshErr as { code?: string }).code;
+      const status = (refreshErr as { status?: number }).status;
+      if (
+        code === 'NETWORK_ERROR' ||
+        code === 'TIMEOUT_ERROR' ||
+        code === 'SERVER_ERROR' ||
+        (typeof status === 'number' && status >= 500)
+      ) {
+        throw refreshErr;
+      }
+    }
     return null;
   }
 };

@@ -9,6 +9,7 @@ import { UI_COLORS } from './src/constants/statusColors';
 import { configureWebApiClient } from './src/services/configureApiClient';
 import {
   bootstrapAdminSession,
+  clearAdminClientState,
   logoutAdmin,
 } from './src/services/authService';
 import './src/styles/responsive.css';
@@ -26,11 +27,9 @@ export default function App() {
 
   useEffect(() => {
     configureWebApiClient(() => {
+      clearAdminClientState();
       setIsAuthenticated(false);
       setAuthBootstrapError('');
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('rd_admin_session');
-      }
     });
 
     if (!hasSessionHint && authBootstrapAttempt === 0) {
