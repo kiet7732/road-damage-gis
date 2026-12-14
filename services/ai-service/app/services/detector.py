@@ -1,6 +1,7 @@
 import asyncio
 from io import BytesIO
 import logging
+import math
 from pathlib import Path
 import threading
 from time import perf_counter
@@ -43,6 +44,21 @@ class RoadDamageDetector:
         self._model: YOLO | None = None
         self._model_path: Path = settings.resolved_model_path
         self._model_lock = threading.Lock()
+        self._predict_lock = threading.Lock()
+
+    def _run_predict_locked(self, source: Image.Image) -> list[Any]:
+        assert self._model is not None
+        with self._predict_lock:
+            return self._model.predict(
+                source=source,
+                imgsz=self.settings.image_size,
+                conf=self.settings.confidence_threshold,
+                iou=self.settings.iou_threshold,
+                agnostic_nms=self.settings.agnostic_nms,
+                max_det=max(self.settings.max_detections * 4, 20),
+                device=self.settings.yolo_device,
+                verbose=False,
+            )
 
     @property
     def model_loaded(self) -> bool:
@@ -69,16 +85,7 @@ class RoadDamageDetector:
         assert self._model is not None
         dummy = Image.new("RGB", (64, 64), (0, 0, 0))
         try:
-            self._model.predict(
-                source=dummy,
-                imgsz=self.settings.image_size,
-                conf=self.settings.confidence_threshold,
-                iou=self.settings.iou_threshold,
-                agnostic_nms=self.settings.agnostic_nms,
-                max_det=max(self.settings.max_detections * 4, 20),
-                device=self.settings.yolo_device,
-                verbose=False,
-            )
+            self._run_predict_locked(dummy)
             logger.info(
                 "AI model warmed up (imgsz=%s, conf=%s, iou=%s, agnostic_nms=%s, max_det=%s, device=%s).",
                 self.settings.image_size,
@@ -103,17 +110,7 @@ class RoadDamageDetector:
 
             try:
                 results = await asyncio.wait_for(
-                    run_in_threadpool(
-                        self._model.predict,
-                        source=image,
-                        imgsz=self.settings.image_size,
-                        conf=self.settings.confidence_threshold,
-                        iou=self.settings.iou_threshold,
-                        agnostic_nms=self.settings.agnostic_nms,
-                        max_det=max(self.settings.max_detections * 4, 20),
-                        device=self.settings.yolo_device,
-                        verbose=False,
-                    ),
+                    run_in_threadpool(self._run_predict_locked, image),
                     timeout=self.settings.inference_timeout_seconds,
                 )
             except (asyncio.TimeoutError, TimeoutError) as exc:
@@ -333,14 +330,31 @@ class RoadDamageDetector:
 
         filtered: list[DamageDetection] = []
         for det in detections:
-            area = self._box_area(det.bbox)
+            coords = (det.bbox.x1, det.bbox.y1, det.bbox.x2, det.bbox.y2, det.confidence)
+            if not all(math.isfinite(v) for v in coords):
+                continue
+
+            x1, y1, x2, y2 = det.bbox.x1, det.bbox.y1, det.bbox.x2, det.bbox.y2
+            if image_width > 0 and image_height > 0:
+                x1 = min(max(x1, 0.0), float(image_width))
+                x2 = min(max(x2, 0.0), float(image_width))
+                y1 = min(max(y1, 0.0), float(image_height))
+                y2 = min(max(y2, 0.0), float(image_height))
+
+            clamped_bbox = BoundingBox(
+                x1=round(x1, 2),
+                y1=round(y1, 2),
+                x2=round(x2, 2),
+                y2=round(y2, 2),
+            )
+            area = self._box_area(clamped_bbox)
             if area <= 0.0:
                 continue
             if det.confidence < min_conf:
                 continue
             if image_area > 0.0 and min_area_ratio > 0.0 and (area / image_area) < min_area_ratio:
                 continue
-            filtered.append(det)
+            filtered.append(det.model_copy(update={"bbox": clamped_bbox}))
 
         if not filtered:
             return []
@@ -363,6 +377,18 @@ class RoadDamageDetector:
                 iou = (inter / union) if union > 0.0 else 0.0
                 min_area = min(existing_area, cand_area)
                 containment = (inter / min_area) if min_area > 0.0 else 0.0
+
+                # Preserve clear pothole (D40) located inside a much larger crack zone (D00/D10/D20)
+                is_clear_pothole_in_large_crack = (
+                    cand.damage_type == "D40"
+                    and existing.damage_type != "D40"
+                    and cand.confidence >= 0.30
+                    and existing_area >= cand_area * 2.0
+                    and iou < iou_thresh
+                )
+                if is_clear_pothole_in_large_crack:
+                    continue
+
                 if iou >= iou_thresh or containment >= containment_thresh:
                     suppressed = True
                     break
