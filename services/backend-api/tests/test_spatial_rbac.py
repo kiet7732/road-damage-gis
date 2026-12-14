@@ -741,6 +741,60 @@ class SpatialRbacTests(unittest.TestCase):
         self.assertEqual(resp_del_dn.status_code, 200, resp_del_dn.text)
         self.assertEqual(client.delete(f"/api/admin/reports/{dn_rep_id}").status_code, 404)
 
+    def test_ac11_user_report_history_for_reporter_and_engineer(self) -> None:
+        """AC-11: GET /api/admin/users/{user_id}/reports trả lịch sử báo cáo đúng cho cả role reporter và field_engineer."""
+        from app.database import get_connection
+        from app.modules.auth.security import hash_password
+
+        with get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO users (id, full_name, email, password_hash, role, managed_province, is_active, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+                """,
+                ("usr-rep-hist", "Nguyen Citizen", "citizen.hist@roadgis.local", hash_password("Pass@123"), "reporter", None),
+            )
+            conn.execute(
+                """
+                INSERT INTO users (id, full_name, email, password_hash, role, managed_province, is_active, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+                """,
+                ("usr-eng-hist", "Tran Engineer", "eng.hist@roadgis.local", hash_password("Pass@123"), "field_engineer", "TP. Hồ Chí Minh"),
+            )
+            conn.commit()
+
+        rep_id = self._insert_report(
+            province="TP. Hồ Chí Minh",
+            district="Quận 1",
+            ward="Phường Bến Nghé",
+            latitude=10.776,
+            longitude=106.701,
+        )
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE reports SET user_id = ?, assigned_engineer_id = ? WHERE id = ?",
+                ("usr-rep-hist", "usr-eng-hist", rep_id),
+            )
+            conn.commit()
+
+        app.dependency_overrides[get_current_user] = lambda: self.super_admin
+        app.dependency_overrides[get_admin_user] = lambda: self.super_admin
+        client = TestClient(app)
+
+        res_rep = client.get("/api/admin/users/usr-rep-hist/reports")
+        self.assertEqual(res_rep.status_code, 200, res_rep.text)
+        body_rep = res_rep.json()
+        self.assertEqual(body_rep["history_mode"], "reporter")
+        self.assertEqual(body_rep["total"], 1)
+        self.assertEqual(body_rep["items"][0]["id"], rep_id)
+
+        res_eng = client.get("/api/admin/users/usr-eng-hist/reports")
+        self.assertEqual(res_eng.status_code, 200, res_eng.text)
+        body_eng = res_eng.json()
+        self.assertEqual(body_eng["history_mode"], "field_engineer")
+        self.assertEqual(body_eng["total"], 1)
+        self.assertEqual(body_eng["items"][0]["id"], rep_id)
+
 
 if __name__ == "__main__":
     unittest.main()

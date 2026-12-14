@@ -115,3 +115,15 @@ export async function resetUserPassword(userId, newPassword) {
     newPassword,
   });
 }
+
+export async function fetchUserReportHistory(
+  userId,
+  { page = 1, pageSize = 10 } = {},
+) {
+  return api.get(`/admin/users/${encodeURIComponent(userId)}/reports`, {
+    params: {
+      page,
+      page_size: pageSize,
+    },
+  });
+}

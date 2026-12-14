@@ -25,10 +25,13 @@ from app.modules.auth.schemas import AuthUser
 from app.modules.auth.security import hash_password
 from app.provinces_data import (
     PROVINCE_DISTRICT_HIERARCHY,
+    build_province_sql_clause,
     get_province_sql_variants,
     is_supported_canonical_province,
     normalize_province_name,
 )
+from app.modules.reports.repository import ReportRepository
+from app.modules.reports.repository_constants import SQL_REPORT_SELECT
 
 
 router = APIRouter(prefix="/admin/users", tags=["admin-users"])
@@ -637,3 +640,89 @@ def reset_user_password(
         connection.commit()
 
         return {"message": "Mật khẩu đã được đặt lại thành công.", "userId": user_id}
+
+
+@router.get("/{user_id}/reports")
+def list_user_report_history(
+    user_id: str,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=50),
+    current_user: AuthUser = Depends(get_admin_user),
+) -> dict[str, Any]:
+    _require_user_management_role(current_user)
+
+    with get_connection() as connection:
+        user_row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not user_row:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Không tìm thấy người dùng.",
+            )
+
+        target_role = (user_row["role"] or "").strip().lower()
+        target_user_item = _row_to_user_item(user_row)
+
+        if target_role in ("reporter", "citizen"):
+            history_mode = "reporter"
+            where_clauses = ["reports.user_id = ?"]
+            params: list[Any] = [user_id]
+        elif target_role in ("field_engineer", "engineer"):
+            if is_user_province_restricted(current_user):
+                _ensure_province_user_access(current_user, user_row)
+            history_mode = "field_engineer"
+            where_clauses = [
+                "(reports.assigned_engineer_id = ? OR reports.claimed_by_engineer_id = ? "
+                "OR EXISTS (SELECT 1 FROM report_engineer_actions rea WHERE rea.report_id = reports.id AND rea.engineer_id = ?))"
+            ]
+            params = [user_id, user_id, user_id]
+        else:
+            return {
+                "user": target_user_item.model_dump(),
+                "history_mode": "unsupported",
+                "items": [],
+                "total": 0,
+                "page": page,
+                "page_size": page_size,
+            }
+
+        if is_user_province_restricted(current_user):
+            managed_prov = get_user_managed_province(current_user)
+            if not managed_prov:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Tài khoản Quản trị viên cấp tỉnh chưa được gán vùng quản lý.",
+                )
+            prov_clause, prov_params = build_province_sql_clause(managed_prov, "reports")
+            if prov_clause:
+                where_clauses.append(prov_clause)
+                params.extend(prov_params)
+
+        where_sql = f"WHERE {' AND '.join(where_clauses)}"
+        total_row = connection.execute(
+            f"SELECT COUNT(*) AS total FROM reports {where_sql}",
+            tuple(params),
+        ).fetchone()
+        total = int(total_row["total"] if total_row else 0)
+
+        offset = (page - 1) * page_size
+        rows = connection.execute(
+            f"""
+            {SQL_REPORT_SELECT}
+            {where_sql}
+            ORDER BY reports.created_at DESC
+            LIMIT ? OFFSET ?
+            """,
+            tuple([*params, page_size, offset]),
+        ).fetchall()
+
+        repo = ReportRepository(connection)
+        items = [repo._row_to_report(r, include_admin_fields=True).model_dump() for r in rows]
+
+        return {
+            "user": target_user_item.model_dump(),
+            "history_mode": history_mode,
+            "items": items,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+        }
