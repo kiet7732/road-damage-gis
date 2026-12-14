@@ -27,13 +27,13 @@ export default function ReportImageInspector({ report }) {
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const detections = Array.isArray(report?.ai_result?.detections) ? report.ai_result.detections : [];
-  const topDetections = useMemo(
-    () =>
-      [...detections]
-        .sort((a, b) => (Number(b?.confidence) || 0) - (Number(a?.confidence) || 0))
-        .slice(0, 3),
-    [detections],
-  );
+  const topDetections = useMemo(() => {
+    const sorted = [...detections].sort(
+      (a, b) => (Number(b?.confidence) || 0) - (Number(a?.confidence) || 0),
+    );
+    const confident = sorted.filter((item) => (Number(item?.confidence) || 0) >= 0.15);
+    return (confident.length > 0 ? confident : sorted).slice(0, 3);
+  }, [detections]);
   const imageWidth = Number(report?.ai_result?.image_width);
   const imageHeight = Number(report?.ai_result?.image_height);
 
@@ -60,7 +60,7 @@ export default function ReportImageInspector({ report }) {
       return [];
     }
 
-    return detections
+    return topDetections
       .map((detection, index) => {
         const bbox = detection?.bbox;
         if (!bbox) {
@@ -87,7 +87,7 @@ export default function ReportImageInspector({ report }) {
         };
       })
       .filter(Boolean);
-  }, [canDrawBoxes, detections, effectiveHeight, effectiveWidth]);
+  }, [canDrawBoxes, topDetections, effectiveHeight, effectiveWidth]);
 
   const rawImageUrl = report?.image_url ? getReportImageUrl(report.image_url) : '';
   const imageUrl = useMemo(() => {

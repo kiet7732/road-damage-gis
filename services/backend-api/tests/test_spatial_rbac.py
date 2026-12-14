@@ -712,6 +712,13 @@ class SpatialRbacTests(unittest.TestCase):
                 "UPDATE reports SET image_path = ? WHERE id = ?",
                 (f"reports/{hcm_rep_id}.jpg", hcm_rep_id),
             )
+            conn.execute(
+                """
+                INSERT INTO user_notifications (user_id, notification_type, title, message, metadata_json, is_read, created_at)
+                VALUES (?, ?, ?, ?, ?, 0, '2026-01-01T00:00:00Z')
+                """,
+                ("usr-notif-check", "report_status_updated", "Test", "Body", f'{{"report_id": "{hcm_rep_id}"}}'),
+            )
             conn.commit()
 
         client = TestClient(app)
@@ -732,6 +739,12 @@ class SpatialRbacTests(unittest.TestCase):
         self.assertTrue(resp_del_hcm.json().get("success"))
         self.assertFalse(img_file.exists())
         self.assertFalse(thumb_file.exists())
+        with get_connection() as conn:
+            leftover_notif = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM user_notifications WHERE metadata_json LIKE ?",
+                (f"%{hcm_rep_id}%",),
+            ).fetchone()
+            self.assertEqual(int(leftover_notif["cnt"]), 0)
         self.assertEqual(client.get(f"/api/admin/reports/{hcm_rep_id}").status_code, 404)
 
         # 4. Admin hệ thống xóa báo cáo ở Đồng Nai -> 200 OK; xóa lại lần 2 -> 404
