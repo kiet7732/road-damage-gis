@@ -38,6 +38,7 @@ export default function RoadRestrictionsOverlay({
   onClose,
   restrictions = [],
   loading = false,
+  nowMs = Date.now(),
   onSelectRestriction,
   onEditRestriction,
   onToggleStatus,
@@ -47,9 +48,14 @@ export default function RoadRestrictionsOverlay({
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState('active'); // 'active' | 'all'
 
+  const effectiveActiveCount = useMemo(
+    () => restrictions.filter((r) => getRestrictionStatusMeta(r, nowMs).isEffective).length,
+    [restrictions, nowMs],
+  );
+
   const filteredItems = useMemo(() => {
     return restrictions.filter((item) => {
-      if (activeTab === 'active' && !getRestrictionStatusMeta(item).isEffective) {
+      if (activeTab === 'active' && !getRestrictionStatusMeta(item, nowMs).isEffective) {
         return false;
       }
       if (!searchTerm.trim()) {
@@ -63,7 +69,7 @@ export default function RoadRestrictionsOverlay({
         item.reason?.toLowerCase().includes(s)
       );
     });
-  }, [restrictions, activeTab, searchTerm]);
+  }, [restrictions, activeTab, searchTerm, nowMs]);
 
   if (!isOpen) return null;
 
@@ -119,7 +125,7 @@ export default function RoadRestrictionsOverlay({
               ...(activeTab === 'active' ? styles.activeTab : {}),
             }}
           >
-            Đang hiệu lực ({restrictions.filter((r) => r.is_active).length})
+            Đang hiệu lực ({effectiveActiveCount})
           </button>
           <button
             type="button"

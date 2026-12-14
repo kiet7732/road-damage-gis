@@ -34,18 +34,27 @@ export default function MapFilterPanel({
   onReload,
 }) {
   const handleStatusChange = (val) => {
-    if (onStatusChange) onStatusChange(val);
-    if (onChange) onChange((prev) => ({ ...prev, status: val }));
+    if (onStatusChange) {
+      onStatusChange(val);
+    } else if (onChange) {
+      onChange((prev) => ({ ...prev, status: val }));
+    }
   };
 
   const handleDamageTypeChange = (val) => {
-    if (onDamageTypeChange) onDamageTypeChange(val);
-    if (onChange) onChange((prev) => ({ ...prev, damageType: val }));
+    if (onDamageTypeChange) {
+      onDamageTypeChange(val);
+    } else if (onChange) {
+      onChange((prev) => ({ ...prev, damageType: val }));
+    }
   };
 
   const handlePeriodChange = (val) => {
-    if (onPeriodChange) onPeriodChange(val);
-    if (onChange) onChange((prev) => ({ ...prev, periodDays: val }));
+    if (onPeriodChange) {
+      onPeriodChange(val);
+    } else if (onChange) {
+      onChange((prev) => ({ ...prev, periodDays: val }));
+    }
   };
 
   const handleClose = onClosePanel || onClose;

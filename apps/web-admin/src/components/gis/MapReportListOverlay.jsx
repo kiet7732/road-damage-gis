@@ -1,7 +1,10 @@
+import { useEffect, useState } from 'react';
 import { FiClock, FiMapPin, FiX } from 'react-icons/fi';
 import StatusBadge from '../StatusBadge';
 import { formatCoordinate, formatDateTime } from '../../utils/formatters';
 import { getEffectiveDamageTypeLabel } from '../../utils/reportDamage';
+
+const PAGE_STEP = 24;
 
 export default function MapReportListOverlay({
   isOpen,
@@ -11,7 +14,18 @@ export default function MapReportListOverlay({
   activeSelectedReport,
   onFocusReport,
 }) {
+  const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
+
+  useEffect(() => {
+    if (isOpen) {
+      setVisibleCount(PAGE_STEP);
+    }
+  }, [isOpen, mapItems.length]);
+
   if (!isOpen) return null;
+
+  const visibleItems = mapItems.slice(0, visibleCount);
+  const remainingCount = Math.max(0, mapItems.length - visibleItems.length);
 
   return (
     <div style={styles.reportListOverlay}>
@@ -36,39 +50,50 @@ export default function MapReportListOverlay({
         {mapItems.length === 0 ? (
           <div style={styles.reportListEmpty}>Chưa có phản ánh nào trong vùng đang xem.</div>
         ) : (
-          mapItems.slice(0, 24).map((report) => (
-            <button
-              key={report.id}
-              type="button"
-              onClick={() => {
-                onFocusReport(report);
-                onClose();
-              }}
-              style={{
-                ...styles.reportListItem,
-                ...(activeSelectedReport?.id === report.id ? styles.reportListItemActive : null),
-              }}
-            >
-              <div style={styles.reportListItemTop}>
-                <span style={styles.reportListItemTitle}>
-                  {report.damage_label || getEffectiveDamageTypeLabel(report)}
-                </span>
-                <StatusBadge status={report.status} size="sm" />
-              </div>
-              <div style={styles.reportListItemMeta}>
-                <span style={styles.reportListItemMetaItem}>
-                  <FiMapPin size={12} />
-                  <span>{formatCoordinate(report.latitude, report.longitude)}</span>
-                </span>
-                {report.created_at ? (
-                  <span style={styles.reportListItemMetaItem}>
-                    <FiClock size={12} />
-                    <span>{formatDateTime(report.created_at)}</span>
+          <>
+            {visibleItems.map((report) => (
+              <button
+                key={report.id}
+                type="button"
+                onClick={() => {
+                  onFocusReport(report);
+                  onClose();
+                }}
+                style={{
+                  ...styles.reportListItem,
+                  ...(activeSelectedReport?.id === report.id ? styles.reportListItemActive : null),
+                }}
+              >
+                <div style={styles.reportListItemTop}>
+                  <span style={styles.reportListItemTitle}>
+                    {report.damage_label || getEffectiveDamageTypeLabel(report)}
                   </span>
-                ) : null}
-              </div>
-            </button>
-          ))
+                  <StatusBadge status={report.status} size="sm" />
+                </div>
+                <div style={styles.reportListItemMeta}>
+                  <span style={styles.reportListItemMetaItem}>
+                    <FiMapPin size={12} />
+                    <span>{formatCoordinate(report.latitude, report.longitude)}</span>
+                  </span>
+                  {report.created_at ? (
+                    <span style={styles.reportListItemMetaItem}>
+                      <FiClock size={12} />
+                      <span>{formatDateTime(report.created_at)}</span>
+                    </span>
+                  ) : null}
+                </div>
+              </button>
+            ))}
+            {remainingCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + PAGE_STEP)}
+                style={styles.loadMoreButton}
+              >
+                Hiển thị thêm ({remainingCount} phản ánh còn lại)
+              </button>
+            ) : null}
+          </>
         )}
       </div>
     </div>
@@ -173,5 +198,17 @@ const styles = {
     display: 'inline-flex',
     alignItems: 'center',
     gap: 4,
+  },
+  loadMoreButton: {
+    width: '100%',
+    padding: '10px 12px',
+    borderRadius: 10,
+    border: '1px solid #CBD5E1',
+    background: '#F8FAFC',
+    color: '#0F172A',
+    fontSize: 12,
+    fontWeight: 700,
+    cursor: 'pointer',
+    textAlign: 'center',
   },
 };

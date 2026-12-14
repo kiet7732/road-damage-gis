@@ -163,8 +163,13 @@ export default function RoadRestrictionModal({
       setErrorMessage('Vui lòng nhập lý do hạn chế');
       return;
     }
-    if (!Number.isFinite(effStartLat) || !Number.isFinite(effEndLat)) {
-      setErrorMessage('Thiếu tọa độ Điểm đầu hoặc Điểm cuối');
+    if (
+      !Number.isFinite(effStartLat) ||
+      !Number.isFinite(effStartLng) ||
+      !Number.isFinite(effEndLat) ||
+      !Number.isFinite(effEndLng)
+    ) {
+      setErrorMessage('Thiếu tọa độ Điểm đầu hoặc Điểm cuối hợp lệ');
       return;
     }
     if (startDate && endDate && new Date(startDate).getTime() > new Date(endDate).getTime()) {

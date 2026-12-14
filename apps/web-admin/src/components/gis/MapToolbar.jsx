@@ -3,6 +3,7 @@ import { UI_COLORS } from '../../constants/statusColors';
 
 export default function MapToolbar({
   onToggleReportList,
+  isReportListOpen = false,
   onToggleRestrictionOverlay,
   isRestrictionsOverlayOpen = false,
   restrictionsCount = 0,
@@ -48,6 +49,9 @@ export default function MapToolbar({
           style={{
             ...styles.secondaryMapButton,
             ...(isCompact ? styles.compactButton : {}),
+            ...(isReportListOpen
+              ? { backgroundColor: '#eff6ff', color: UI_COLORS.primary, borderColor: '#93c5fd' }
+              : {}),
           }}
           title="Mở danh sách phản ánh trên bản đồ"
         >

@@ -125,6 +125,7 @@ export default function RestrictionsManagementPage() {
   }, []);
 
   const mapRef = useRef(null);
+  const loadReqSeqRef = useRef(0);
   const lastAutoFittedProvinceRef = useRef('');
   const didFocusInitialItemRef = useRef(false);
   const picker = useRoadRestrictionPicker();
@@ -136,6 +137,7 @@ export default function RestrictionsManagementPage() {
   }, [isProvinceOfficer, managedProvince]);
 
   const loadRestrictions = useCallback(async () => {
+    const seq = ++loadReqSeqRef.current;
     setLoading(true);
     setErrorMessage('');
     try {
@@ -143,11 +145,15 @@ export default function RestrictionsManagementPage() {
       const result = await fetchRoadRestrictions({
         province: effectiveProvince || undefined,
       });
+      if (seq !== loadReqSeqRef.current) return;
       setRestrictions(result.items || []);
     } catch (err) {
+      if (seq !== loadReqSeqRef.current) return;
       setErrorMessage(getMapErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (seq === loadReqSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [isProvinceOfficer, managedProvince, provinceFilter]);
 
@@ -325,6 +331,28 @@ export default function RestrictionsManagementPage() {
     }
   }, []);
 
+  const computeMultiRestrictionEnvelope = useCallback((items) => {
+    const allPts = (Array.isArray(items) ? items : [])
+      .map(computeRestrictionBounds)
+      .filter(Boolean)
+      .flat();
+    if (!allPts.length) return null;
+    let minLat = allPts[0][0];
+    let maxLat = allPts[0][0];
+    let minLng = allPts[0][1];
+    let maxLng = allPts[0][1];
+    for (const [lat, lng] of allPts) {
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      if (lng < minLng) minLng = lng;
+      if (lng > maxLng) maxLng = lng;
+    }
+    return [
+      [minLat, minLng],
+      [maxLat, maxLng],
+    ];
+  }, []);
+
   // Auto-focus when ?restrictionId=... is present or fit to restrictions when no boundary is active
   useEffect(() => {
     if (loading) return;
@@ -337,25 +365,19 @@ export default function RestrictionsManagementPage() {
       }
     }
     if (!activeBoundaryProvince && !didFocusInitialItemRef.current && restrictions.length > 0) {
-      const allPts = restrictions
-        .map(computeRestrictionBounds)
-        .filter(Boolean)
-        .flat();
-      if (allPts.length) {
+      const envelope = computeMultiRestrictionEnvelope(restrictions);
+      if (envelope) {
         didFocusInitialItemRef.current = true;
-        setFitBounds(allPts);
+        setFitBounds(envelope);
       }
     }
-  }, [loading, initialSelectedId, restrictions, activeBoundaryProvince, focusOnRestriction]);
+  }, [loading, initialSelectedId, restrictions, activeBoundaryProvince, focusOnRestriction, computeMultiRestrictionEnvelope]);
 
   const handleFitOverview = useCallback(() => {
     if (filteredRestrictions.length > 0) {
-      const allPts = filteredRestrictions
-        .map(computeRestrictionBounds)
-        .filter(Boolean)
-        .flat();
-      if (allPts.length) {
-        setFitBounds(allPts);
+      const envelope = computeMultiRestrictionEnvelope(filteredRestrictions);
+      if (envelope) {
+        setFitBounds(envelope);
         return;
       }
     }

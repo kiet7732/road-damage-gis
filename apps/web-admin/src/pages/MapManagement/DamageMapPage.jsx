@@ -289,8 +289,10 @@ export default function DamageMapPage() {
   }, [data?.items, isRepairedStatus]);
   const [useServerDBSCAN, setUseServerDBSCAN] = useState(false);
   const [serverClusters, setServerClusters] = useState(null);
+  const [dbscanRefreshNonce, setDbscanRefreshNonce] = useState(0);
   const [showDamageMarkers, setShowDamageMarkers] = useState(true);
   const [showRoadRestrictions, setShowRoadRestrictions] = useState(true);
+  const restrictionsReqSeqRef = useRef(0);
 
   const visibleServerClusters = useMemo(() => {
     if (!Array.isArray(serverClusters)) {
@@ -355,6 +357,7 @@ export default function DamageMapPage() {
   }, [
     useServerDBSCAN,
     showDamageMarkers,
+    dbscanRefreshNonce,
     filters.status,
     filters.damageType,
     filters.periodDays,
@@ -366,16 +369,21 @@ export default function DamageMapPage() {
 
   // Tải danh sách các đoạn tuyến đường hạn chế lưu thông
   const loadRoadRestrictions = useCallback(async () => {
+    const seq = ++restrictionsReqSeqRef.current;
     try {
       setLoadingRestrictions(true);
       const res = await fetchRoadRestrictions({
         province: adminFilters.province || managedProvince || undefined,
       });
+      if (seq !== restrictionsReqSeqRef.current) return;
       setRoadRestrictions(res.items || []);
     } catch (e) {
+      if (seq !== restrictionsReqSeqRef.current) return;
       console.error('Failed to load road restrictions:', e);
     } finally {
-      setLoadingRestrictions(false);
+      if (seq === restrictionsReqSeqRef.current) {
+        setLoadingRestrictions(false);
+      }
     }
   }, [adminFilters.province, managedProvince]);
 
@@ -677,12 +685,14 @@ export default function DamageMapPage() {
   }, [fitResultsNonce, resultBounds]);
 
   const focusReportOnMap = useCallback((report) => {
-    if (!report?.id || typeof report.latitude !== 'number' || typeof report.longitude !== 'number') {
+    const lat = Number(report?.latitude);
+    const lng = Number(report?.longitude);
+    if (!report?.id || !Number.isFinite(lat) || !Number.isFinite(lng)) {
       return;
     }
 
     setShowDamageMarkers(true);
-    setSelectedReport(report);
+    setSelectedReport({ ...report, latitude: lat, longitude: lng });
     setFocusNonce((value) => value + 1);
   }, []);
 
@@ -726,13 +736,19 @@ export default function DamageMapPage() {
         isSoftRefreshingRef.current = true;
 
         try {
-          await reload('refresh');
+          await Promise.all([
+            reload('refresh'),
+            loadRoadRestrictions(),
+          ]);
+          if (useServerDBSCAN) {
+            setDbscanRefreshNonce((n) => n + 1);
+          }
         } finally {
           isSoftRefreshingRef.current = false;
         }
       }, MAP_REALTIME_REFRESH_DEBOUNCE_MS);
     },
-    [reload],
+    [reload, loadRoadRestrictions, useServerDBSCAN],
   );
 
   useEffect(
@@ -831,9 +847,10 @@ export default function DamageMapPage() {
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
-        if (restrictionPicker.isModalOpen) {
-          restrictionPicker.closeModal();
-        } else if (restrictionPicker.isPickingActive) {
+        if (restrictionPicker.isModalOpen || pendingDeleteRestrictionId) {
+          return;
+        }
+        if (restrictionPicker.isPickingActive) {
           handleCancelRoadSelection();
         } else if (isRestrictionsOverlayOpen) {
           setIsRestrictionsOverlayOpen(false);
@@ -853,6 +870,7 @@ export default function DamageMapPage() {
     isMapPanelOpen,
     isReportListOpen,
     selectedReport,
+    pendingDeleteRestrictionId,
     restrictionPicker.isPickingActive,
     restrictionPicker.isModalOpen,
     isRestrictionsOverlayOpen,
@@ -885,6 +903,7 @@ export default function DamageMapPage() {
               setIsRestrictionsOverlayOpen(false);
               setIsMapPanelOpen(false);
             }}
+            isReportListOpen={isReportListOpen}
             onToggleRestrictionOverlay={() => {
               setIsRestrictionsOverlayOpen((value) => !value);
               setIsReportListOpen(false);
@@ -949,7 +968,7 @@ export default function DamageMapPage() {
             selectedReportId={showDamageMarkers ? (activeSelectedReport?.id ?? null) : null}
             fitBoundsTarget={fitBoundsRequest}
             focusTarget={
-              activeSelectedReport
+              showDamageMarkers && activeSelectedReport
                 ? { ...activeSelectedReport, zoom: SELECTED_REPORT_FOCUS_ZOOM, nonce: focusNonce }
                 : null
             }
@@ -1035,6 +1054,7 @@ export default function DamageMapPage() {
                 onClose={() => setIsRestrictionsOverlayOpen(false)}
                 restrictions={roadRestrictions}
                 loading={loadingRestrictions}
+                nowMs={restrictionNowMs}
                 onSelectRestriction={handleSelectRestrictionOnMap}
                 onEditRestriction={(restr) => {
                   setIsRestrictionsOverlayOpen(false);
