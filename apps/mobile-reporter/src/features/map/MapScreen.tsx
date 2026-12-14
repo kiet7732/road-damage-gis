@@ -189,10 +189,11 @@ export default function MapScreen({ navigation }: MapScreenProps) {
         return;
       }
 
+      const errorMessage = error instanceof Error ? error.message : getReportHistoryErrorMessage(error);
+      setReportsError(errorMessage);
       if (reportsRef.current.length === 0) {
         setMapData(null);
         setReports([]);
-        setReportsError(error instanceof Error ? error.message : getReportHistoryErrorMessage(error));
       }
     } finally {
       if (isMountedRef.current && latestReportRequestIdRef.current === requestId) {

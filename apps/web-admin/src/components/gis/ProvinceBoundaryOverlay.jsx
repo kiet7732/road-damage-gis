@@ -237,9 +237,13 @@ export function ProvinceBoundaryBadge({
             ...badgeStyles.wardToggleBtn,
             ...(showWardBoundaries ? badgeStyles.wardToggleBtnActive : null),
           }}
-          title="Bật/tắt đường phân vùng 168 Phường / Xã / Đặc khu theo NQ 1685/NQ-UBTVQH15"
+          title="Bật/tắt đường phân vùng ranh giới Xã / Phường / Đặc khu"
         >
-          {showWardBoundaries ? 'Ẩn ranh Xã/Phường' : 'Ranh Xã/Phường (168)'}
+          {showWardBoundaries
+            ? 'Ẩn ranh Xã/Phường'
+            : provinceBoundary.ward_count
+            ? `Ranh Xã/Phường (${provinceBoundary.ward_count})`
+            : 'Ranh Xã/Phường'}
         </button>
       ) : null}
       {onFitProvinceBoundary ? (

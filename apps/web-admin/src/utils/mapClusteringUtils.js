@@ -6,7 +6,7 @@ export const MIN_ZOOM = 6;
 export const MAX_ZOOM = 18;
 export const MIN_VISIBLE_ZOOM = 6;
 export const VIEWPORT_DEBOUNCE_MS = 550;
-export const CLUSTER_STATUS_ORDER = ['pending', 'processing', 'repaired'];
+export const CLUSTER_STATUS_ORDER = ['pending', 'processing', 'new'];
 export const COLLISION_THRESHOLD_PX = 38;
 export const DETAIL_ZOOM = 16;
 
@@ -140,9 +140,13 @@ export function buildScreenClusters(points, zoom) {
 
   if (zoom >= DETAIL_ZOOM) {
     const coordCounts = new Map();
-    return points.map((point) => {
+    const expanded = [];
+    for (const point of points) {
       const latVal = Number(point.latitude);
       const lngVal = Number(point.longitude);
+      if (!Number.isFinite(latVal) || !Number.isFinite(lngVal)) {
+        continue;
+      }
       const key = `${latVal.toFixed(6)}:${lngVal.toFixed(6)}`;
       const index = coordCounts.get(key) || 0;
       coordCounts.set(key, index + 1);
@@ -156,7 +160,7 @@ export function buildScreenClusters(points, zoom) {
         lng += Math.cos(angle) * offset;
       }
 
-      return {
+      expanded.push({
         type: 'point',
         id: point.id,
         latitude: lat,
@@ -165,8 +169,9 @@ export function buildScreenClusters(points, zoom) {
         damage_type: point.damage_type,
         count: 1,
         items: [point],
-      };
-    });
+      });
+    }
+    return expanded;
   }
 
   const clusters = [];

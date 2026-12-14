@@ -227,8 +227,10 @@ function WebGisMap({
           }
 
           const point = cluster.items?.[0] || cluster;
-          const ptLat = point?.latitude !== null && point?.latitude !== undefined && point?.latitude !== '' ? Number(point.latitude) : NaN;
-          const ptLng = point?.longitude !== null && point?.longitude !== undefined && point?.longitude !== '' ? Number(point.longitude) : NaN;
+          const rawLat = cluster?.latitude ?? point?.latitude;
+          const rawLng = cluster?.longitude ?? point?.longitude;
+          const ptLat = rawLat !== null && rawLat !== undefined && rawLat !== '' ? Number(rawLat) : NaN;
+          const ptLng = rawLng !== null && rawLng !== undefined && rawLng !== '' ? Number(rawLng) : NaN;
           if (!Number.isFinite(ptLat) || !Number.isFinite(ptLng)) {
             return null;
           }

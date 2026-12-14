@@ -98,7 +98,9 @@ export default function ClusterMarker({ cluster, onOpenDetail, onSelectPoint }) 
                 type="button"
                 onClick={() => {
                   onSelectPoint?.(item);
-                  map.setView([item.latitude || cluster.latitude, item.longitude || cluster.longitude], Math.max(map.getZoom(), 16), {
+                  const targetLat = toFiniteCoord(item?.latitude) ?? clusterLat;
+                  const targetLng = toFiniteCoord(item?.longitude) ?? clusterLng;
+                  map.setView([targetLat, targetLng], Math.max(map.getZoom(), 16), {
                     animate: true,
                   });
                 }}

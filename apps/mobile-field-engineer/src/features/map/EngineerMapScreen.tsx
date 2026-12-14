@@ -55,11 +55,18 @@ const FIELD_STATE_ORDER = [
 
 function calculateTasksBounds(taskList: EngineerTask[]): MapRegion | null {
   if (!taskList || taskList.length === 0) return null;
-  let minLat = taskList[0].gps.latitude;
-  let maxLat = taskList[0].gps.latitude;
-  let minLng = taskList[0].gps.longitude;
-  let maxLng = taskList[0].gps.longitude;
-  for (const t of taskList) {
+  const validTasks = taskList.filter(
+    (t) =>
+      Number.isFinite(t?.gps?.latitude) &&
+      Number.isFinite(t?.gps?.longitude) &&
+      !(t.gps.latitude === 0 && t.gps.longitude === 0),
+  );
+  if (validTasks.length === 0) return null;
+  let minLat = validTasks[0].gps.latitude;
+  let maxLat = validTasks[0].gps.latitude;
+  let minLng = validTasks[0].gps.longitude;
+  let maxLng = validTasks[0].gps.longitude;
+  for (const t of validTasks) {
     if (t.gps.latitude < minLat) minLat = t.gps.latitude;
     if (t.gps.latitude > maxLat) maxLat = t.gps.latitude;
     if (t.gps.longitude < minLng) minLng = t.gps.longitude;
@@ -199,29 +206,33 @@ export default function EngineerMapScreen({ navigation }: Props) {
     let loc = userLocation;
     if (!loc) {
       loc = await getOrLoadUserLocation();
+      if (!isMountedRef.current) return;
       if (loc) {
         setUserLocation(loc);
         setCachedUserLocation(loc);
       }
     }
 
-    if (loc) {
-      if (provinceBbox && !isPointWithinBBox(loc.latitude, loc.longitude, provinceBbox)) {
-        const provRegion = bboxToMapRegion(provinceBbox);
-        setRegionNotice(`Vị trí GPS hiện tại nằm ngoài vùng phụ trách (${assignedProvince || 'khu vực'}).`);
-        setRegion(provRegion);
-        mapRef.current?.animateToRegion(provRegion, 650);
-        return;
-      }
-      setRegionNotice('');
-      const focusRegion: MapRegion = {
-        latitude: loc.latitude,
-        longitude: loc.longitude,
-        ...USER_REGION_DELTA,
-      };
-      setRegion(focusRegion);
-      mapRef.current?.animateToRegion(focusRegion, 650);
+    if (!loc) {
+      setRegionNotice('Không lấy được vị trí GPS hiện tại. Vui lòng bật định vị và thử lại.');
+      return;
     }
+
+    if (provinceBbox && !isPointWithinBBox(loc.latitude, loc.longitude, provinceBbox)) {
+      const provRegion = bboxToMapRegion(provinceBbox);
+      setRegionNotice(`Vị trí GPS hiện tại nằm ngoài vùng phụ trách (${assignedProvince || 'khu vực'}).`);
+      setRegion(provRegion);
+      mapRef.current?.animateToRegion(provRegion, 650);
+      return;
+    }
+    setRegionNotice('');
+    const focusRegion: MapRegion = {
+      latitude: loc.latitude,
+      longitude: loc.longitude,
+      ...USER_REGION_DELTA,
+    };
+    setRegion(focusRegion);
+    mapRef.current?.animateToRegion(focusRegion, 650);
   }, [userLocation, provinceBbox, assignedProvince]);
 
   const handleMapPanDrag = useCallback(() => {

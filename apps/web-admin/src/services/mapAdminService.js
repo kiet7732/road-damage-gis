@@ -49,6 +49,7 @@ const mapGeoJsonFeatureToMapItem = (feature) => {
   return {
     id: properties.id,
     image_url: properties.image_url,
+    thumbnail_url: properties.thumbnail_url || null,
     latitude,
     longitude,
     gps_accuracy: properties.gps_accuracy,
@@ -279,7 +280,7 @@ export async function fetchRoadRestrictions(params = {}) {
   if (typeof params.isActive === 'boolean') query.is_active = params.isActive;
   if (params.restrictionType) query.restriction_type = params.restrictionType;
 
-  const response = await api.get('/gis/road-restrictions', { query });
+  const response = await api.get('/gis/road-restrictions', { params: query });
   return {
     total: response?.total || 0,
     items: Array.isArray(response?.items) ? response.items : [],

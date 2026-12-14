@@ -129,11 +129,20 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
     var markersMap = {};
     var restrictionLayers = [];
     var boundaryLayers = [];
-    var hasFittedProvinceBoundary = false;
+    var lastFittedProvinceKey = null;
     var userLocationMarker = null;
     var isUserInteracting = false;
     var isMapReady = false;
     var svgBoundaryRenderer = L.svg({ padding: 0.5 });
+
+    function escapeHtml(raw) {
+      return String(raw == null ? '' : raw)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
 
     map = L.map('map', {
       zoomControl: false,
@@ -202,11 +211,13 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
       var currentIds = {};
       for (var i = 0; i < reportsData.length; i++) {
         var r = reportsData[i];
+        if (!r || !isFinite(r.lat) || !isFinite(r.lng)) continue;
         currentIds[r.id] = true;
         var isSelected = (r.id === selectedId);
         var icon = createMarkerIcon(r.damageColor, isSelected ? r.selectedBorderColor : r.markerBorderColor, isSelected);
 
         if (markersMap[r.id]) {
+          markersMap[r.id].setLatLng([r.lat, r.lng]);
           markersMap[r.id].setIcon(icon);
           markersMap[r.id].setZIndexOffset(isSelected ? 1000 : 1);
         } else {
@@ -256,8 +267,8 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
           lineCap: 'round',
           lineJoin: 'round'
         }).addTo(map);
-        var label = '<b>Khu vực hạn chế: ' + String(item.road_name || '') + '</b>' +
-          (item.reason ? '<br/>' + String(item.reason) : '') +
+        var label = '<b>Khu vực hạn chế: ' + escapeHtml(item.road_name || '') + '</b>' +
+          (item.reason ? '<br/>' + escapeHtml(item.reason) : '') +
           '<br/><span style="color:#DC2626;font-weight:600;">Không thể gửi báo cáo tại tuyến đường này</span>';
         line.bindPopup(label);
         restrictionLayers.push(halo, line);
@@ -294,7 +305,7 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
       if (!payload || !payload.boundary) {
         map.setMaxBounds(null);
         map.setMinZoom(4);
-        hasFittedProvinceBoundary = false;
+        lastFittedProvinceKey = null;
         return;
       }
 
@@ -361,8 +372,9 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
           map.setMinZoom(4);
         }
 
-        if (!hasFittedProvinceBoundary) {
-          hasFittedProvinceBoundary = true;
+        var provinceKey = String((payload.boundary && payload.boundary.province) || '') + ':' + payload.bbox.join(',');
+        if (lastFittedProvinceKey !== provinceKey) {
+          lastFittedProvinceKey = provinceKey;
           isUserInteracting = false;
           map.fitBounds(b.pad(0.05), { animate: false });
         }
@@ -421,21 +433,36 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
     );
 
     const serializedReports = useMemo(() => {
-      return reports.map((r) => {
-        const presentation = getMarkerPresentation(r, getMarkerTone);
-        return {
-          id: r.id,
-          lat: r.gps.latitude,
-          lng: r.gps.longitude,
-          damageColor: presentation.damageColor,
-          markerBorderColor: presentation.markerBorderColor,
-          selectedBorderColor: presentation.selectedBorderColor,
-        };
-      });
+      return reports
+        .filter(
+          (r) =>
+            r &&
+            Number.isFinite(r.gps?.latitude) &&
+            Number.isFinite(r.gps?.longitude) &&
+            !(r.gps.latitude === 0 && r.gps.longitude === 0),
+        )
+        .map((r) => {
+          const presentation = getMarkerPresentation(r, getMarkerTone);
+          return {
+            id: r.id,
+            lat: r.gps.latitude,
+            lng: r.gps.longitude,
+            damageColor: presentation.damageColor,
+            markerBorderColor: presentation.markerBorderColor,
+            selectedBorderColor: presentation.selectedBorderColor,
+          };
+        });
     }, [reports, getMarkerTone]);
 
     useImperativeHandle(ref, () => ({
       animateToRegion: (nextRegion: MapRegion, duration = 650) => {
+        if (
+          !nextRegion ||
+          !Number.isFinite(nextRegion.latitude) ||
+          !Number.isFinite(nextRegion.longitude)
+        ) {
+          return;
+        }
         const zoom = getZoomFromRegion(nextRegion);
         webViewRef.current?.injectJavaScript(
           `if (window.flyToRegion) { window.flyToRegion(${nextRegion.latitude}, ${nextRegion.longitude}, ${zoom}, ${duration}); } true;`,

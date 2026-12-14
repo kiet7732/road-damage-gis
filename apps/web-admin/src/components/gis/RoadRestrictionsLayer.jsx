@@ -190,7 +190,17 @@ export function RoadRestrictionsLayer({
 
   const previewLatLngs = useMemo(() => {
     if (Array.isArray(routePreview?.coordinates) && routePreview.coordinates.length >= 2) {
-      return routePreview.coordinates.map(([lng, lat]) => [Number(lat), Number(lng)]);
+      const validPts = routePreview.coordinates
+        .map((pt) => {
+          if (!Array.isArray(pt) || pt.length < 2) return null;
+          const lng = toValidCoordNumber(pt[0]);
+          const lat = toValidCoordNumber(pt[1]);
+          return isValidLatLngPair(lat, lng) ? [lat, lng] : null;
+        })
+        .filter(Boolean);
+      if (validPts.length >= 2) {
+        return validPts;
+      }
     }
     if (startLatLng && endLatLng) {
       return [startLatLng, endLatLng];

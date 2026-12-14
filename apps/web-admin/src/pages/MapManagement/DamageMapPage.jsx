@@ -340,6 +340,10 @@ export default function DamageMapPage() {
         if (!isCancelled) {
           setServerClusters(null);
           setUseServerDBSCAN(false);
+          setRestrictionNotice({
+            type: 'error',
+            message: getMapErrorMessage(err) || 'Không thể tải cụm điểm DBSCAN, đã chuyển về gom cụm cục bộ.',
+          });
         }
       }
     }
@@ -528,20 +532,24 @@ export default function DamageMapPage() {
 
     const filterKey = `${adminFilters.province || ''}:${adminFilters.district || ''}:${adminFilters.ward || ''}:${adminFilters.roadName || ''}`;
 
-    if (data?.items && data.items.length > 0 && resultBounds) {
-      const signature = `${filterKey}:${data.items.length}:${data.bbox?.join(',')}`;
+    if (mapItems.length > 0 && resultBounds) {
+      const signature = `${filterKey}:${mapItems.length}:${data?.bbox?.join(',')}`;
       if (lastAutoFitSignatureRef.current !== signature) {
         lastAutoFitSignatureRef.current = signature;
-        if (data.items.length === 1) {
-          const single = data.items[0];
+        if (mapItems.length === 1) {
+          const single = mapItems[0];
+          const sLat = Number(single?.latitude);
+          const sLng = Number(single?.longitude);
           setSelectedReport(single);
-          setFitBoundsRequest({
-            bounds: {
-              southWest: { lat: single.latitude - 0.003, lng: single.longitude - 0.003 },
-              northEast: { lat: single.latitude + 0.003, lng: single.longitude + 0.003 },
-            },
-            nonce: Date.now(),
-          });
+          if (Number.isFinite(sLat) && Number.isFinite(sLng)) {
+            setFitBoundsRequest({
+              bounds: {
+                southWest: { lat: sLat - 0.003, lng: sLng - 0.003 },
+                northEast: { lat: sLat + 0.003, lng: sLng + 0.003 },
+              },
+              nonce: Date.now(),
+            });
+          }
         } else {
           setFitBoundsRequest({
             bounds: resultBounds,
@@ -549,7 +557,7 @@ export default function DamageMapPage() {
           });
         }
       }
-    } else if (data?.items && data.items.length === 0 && adminFilters.district) {
+    } else if (data?.items && mapItems.length === 0 && adminFilters.district) {
       const center = DISTRICT_CENTERS[adminFilters.district];
       if (center) {
         const step = 0.025;
@@ -566,7 +574,7 @@ export default function DamageMapPage() {
         }
       }
     }
-  }, [adminFilters, data, resultBounds]);
+  }, [adminFilters, data, mapItems, resultBounds, managedProvince]);
 
   const handleResetAllFilters = useCallback(() => {
     setFilters(DEFAULT_FILTERS);
