@@ -8,19 +8,23 @@ import {
   FiEye,
   FiMapPin,
   FiSearch,
+  FiTrash2,
   FiUserCheck,
   FiX,
 } from 'react-icons/fi';
 import AdministrativeFilterBar from '../gis/AdministrativeFilterBar';
+import ConfirmDialog from '../ConfirmDialog';
 import EmptyState from '../EmptyState';
 import Panel from '../Panel';
 import { TableSkeleton } from '../Skeleton';
 import StatusBadge from '../StatusBadge';
+import { useToast } from '../ToastProvider';
 import WebButton from '../WebButton';
 import { UI_COLORS } from '../../constants/statusColors';
 import useAsyncData from '../../hooks/useAsyncData';
 import { useAuth } from '../../hooks/useAuth';
 import {
+  deleteAdminReport,
   fetchAdminReports,
   getReportImageUrl,
   getReportListErrorMessage,
@@ -34,7 +38,8 @@ export default function NoDamageReportsView({
   onProvinceChange,
 } = {}) {
   const navigate = useNavigate();
-  const { managedProvince, managedDistrict, canAccessProvince } = useAuth();
+  const { showToast } = useToast();
+  const { managedProvince, managedDistrict, isSuperAdmin, isProvinceOfficer, canAccessProvince } = useAuth();
 
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
@@ -47,8 +52,10 @@ export default function NoDamageReportsView({
   }));
   const [page, setPage] = useState(1);
 
-  // Photo lightbox modal state
+  // Photo lightbox & delete confirmation modal state
   const [lightboxImageUrl, setLightboxImageUrl] = useState(null);
+  const [pendingDeleteReport, setPendingDeleteReport] = useState(null);
+  const [isDeletingReport, setIsDeletingReport] = useState(false);
 
   useEffect(() => {
     const targetProvince = managedProvince || selectedProvince || '';
@@ -132,6 +139,28 @@ export default function NoDamageReportsView({
     setPage(1);
     if (!managedProvince && (newFilters?.province || '') !== (selectedProvince || '')) {
       onProvinceChange?.(newFilters?.province || '');
+    }
+  };
+
+  const handleConfirmDeleteReport = async () => {
+    if (!pendingDeleteReport?.id || isDeletingReport) {
+      return;
+    }
+    setIsDeletingReport(true);
+    try {
+      await deleteAdminReport(pendingDeleteReport.id);
+      const deletedId = pendingDeleteReport.id;
+      setPendingDeleteReport(null);
+      showToast(`Đã xóa phản ánh #${String(deletedId).slice(0, 8)} thành công.`);
+      if (items.length <= 1 && page > 1) {
+        setPage((current) => Math.max(1, current - 1));
+      } else {
+        void reload('refresh');
+      }
+    } catch (requestError) {
+      showToast(getReportListErrorMessage(requestError), 'error');
+    } finally {
+      setIsDeletingReport(false);
     }
   };
 
@@ -390,6 +419,23 @@ export default function NoDamageReportsView({
                               <FiEye size={14} style={{ marginRight: 4 }} />
                               Chi tiết
                             </WebButton>
+
+                            {(isSuperAdmin || isProvinceOfficer) && canManageReport ? (
+                              <WebButton
+                                variant="secondary"
+                                size="sm"
+                                style={{
+                                  color: '#DC2626',
+                                  borderColor: '#FECACA',
+                                  background: '#FEF2F2',
+                                }}
+                                onClick={() => setPendingDeleteReport(report)}
+                                title="Xóa vĩnh viễn phản ánh này"
+                              >
+                                <FiTrash2 size={14} style={{ marginRight: 4 }} />
+                                Xóa
+                              </WebButton>
+                            ) : null}
                           </div>
                         </td>
                       </tr>
@@ -424,6 +470,26 @@ export default function NoDamageReportsView({
           </>
         )}
       </Panel>
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteReport)}
+        title="Xác nhận xóa phản ánh"
+        message={
+          pendingDeleteReport
+            ? `Bạn có chắc chắn muốn xóa vĩnh viễn phản ánh #${String(pendingDeleteReport.id || '').slice(0, 8)}${pendingDeleteReport.formatted_address ? ` (${pendingDeleteReport.formatted_address})` : ''}? Toàn bộ ảnh hiện trường và lịch sử khảo sát liên quan sẽ bị xóa và không thể khôi phục.`
+            : ''
+        }
+        confirmLabel="Xóa phản ánh"
+        cancelLabel="Hủy"
+        tone="danger"
+        isProcessing={isDeletingReport}
+        onConfirm={handleConfirmDeleteReport}
+        onCancel={() => {
+          if (!isDeletingReport) {
+            setPendingDeleteReport(null);
+          }
+        }}
+      />
 
       {/* Lightbox phóng to ảnh */}
       {lightboxImageUrl ? (

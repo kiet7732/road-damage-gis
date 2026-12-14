@@ -680,6 +680,67 @@ class SpatialRbacTests(unittest.TestCase):
         # Nhưng "Quận 1" vẫn không được khớp nhầm sang "Quận 10"
         self.assertEqual(client.get("/api/admin/reports", params={"district": "Quận 10"}).status_code, 403)
 
+    def test_ac10_delete_report_rbac_and_file_cleanup(self) -> None:
+        """AC-10: Chỉ Admin hệ thống và Quản lý vùng (trong tỉnh phụ trách) được xóa phản ánh; chặn district_officer và tỉnh khác."""
+        from app.database import get_connection
+
+        hcm_rep_id = self._insert_report(
+            province="TP. Hồ Chí Minh",
+            district="Quận 1",
+            ward="Phường Bến Nghé",
+            latitude=10.776,
+            longitude=106.700,
+        )
+        dn_rep_id = self._insert_report(
+            province="Đồng Nai",
+            district="Thành phố Biên Hòa",
+            ward="Phường Trảng Dài",
+            latitude=10.957,
+            longitude=106.842,
+        )
+
+        # Tạo file ảnh giả lập để kiểm tra dọn đĩa sau khi xóa
+        settings = get_settings()
+        img_file = settings.resolved_upload_dir / f"{hcm_rep_id}.jpg"
+        thumb_dir = settings.resolved_upload_dir / "thumbs"
+        thumb_dir.mkdir(parents=True, exist_ok=True)
+        thumb_file = thumb_dir / f"{hcm_rep_id}.jpg"
+        img_file.write_bytes(b"fake-jpg")
+        thumb_file.write_bytes(b"fake-thumb")
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE reports SET image_path = ? WHERE id = ?",
+                (f"reports/{hcm_rep_id}.jpg", hcm_rep_id),
+            )
+            conn.commit()
+
+        client = TestClient(app)
+
+        # 1. Cán bộ cấp quận (district_officer) -> 403 Forbidden
+        app.dependency_overrides[get_current_user] = lambda: self.officer_q1
+        app.dependency_overrides[get_admin_user] = lambda: self.officer_q1
+        self.assertEqual(client.delete(f"/api/admin/reports/{hcm_rep_id}").status_code, 403)
+
+        # 2. Quản lý cấp tỉnh TP.HCM cố xóa báo cáo Đồng Nai -> 403 Forbidden
+        app.dependency_overrides[get_current_user] = lambda: self.province_officer_bd
+        app.dependency_overrides[get_admin_user] = lambda: self.province_officer_bd
+        self.assertEqual(client.delete(f"/api/admin/reports/{dn_rep_id}").status_code, 403)
+
+        # 3. Quản lý cấp tỉnh TP.HCM xóa báo cáo trong vùng TP.HCM -> 200 OK và dọn file
+        resp_del_hcm = client.delete(f"/api/admin/reports/{hcm_rep_id}")
+        self.assertEqual(resp_del_hcm.status_code, 200, resp_del_hcm.text)
+        self.assertTrue(resp_del_hcm.json().get("success"))
+        self.assertFalse(img_file.exists())
+        self.assertFalse(thumb_file.exists())
+        self.assertEqual(client.get(f"/api/admin/reports/{hcm_rep_id}").status_code, 404)
+
+        # 4. Admin hệ thống xóa báo cáo ở Đồng Nai -> 200 OK; xóa lại lần 2 -> 404
+        app.dependency_overrides[get_current_user] = lambda: self.super_admin
+        app.dependency_overrides[get_admin_user] = lambda: self.super_admin
+        resp_del_dn = client.delete(f"/api/admin/reports/{dn_rep_id}")
+        self.assertEqual(resp_del_dn.status_code, 200, resp_del_dn.text)
+        self.assertEqual(client.delete(f"/api/admin/reports/{dn_rep_id}").status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

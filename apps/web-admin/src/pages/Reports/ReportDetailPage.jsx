@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
+import { FiTrash2 } from 'react-icons/fi';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiClientError } from '../../../../../packages/api-client/src';
 import { UI_COLORS } from '../../constants/statusColors';
 import { formatDateTime, getStatusLabel } from '../../utils/formatters';
 import { getEffectiveDamageType } from '../../utils/reportDamage';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import EmptyState from '../../components/EmptyState';
 import PageHeader from '../../components/PageHeader';
 import Panel from '../../components/Panel';
@@ -13,6 +15,7 @@ import Skeleton from '../../components/Skeleton';
 import { useToast } from '../../components/ToastProvider';
 import useAsyncData from '../../hooks/useAsyncData';
 import { useAuth } from '../../hooks/useAuth';
+import { deleteAdminReport } from '../../services/reportAdminService';
 import {
   assignReportEngineer,
   fetchAdminReportDetail,
@@ -36,7 +39,7 @@ export default function ReportDetailPage() {
   const { reportId } = useParams();
   const navigate = useNavigate();
   const { showToast } = useToast();
-  const { managedProvince, canAccessProvince } = useAuth();
+  const { managedProvince, isSuperAdmin, isProvinceOfficer, canAccessProvince } = useAuth();
   const [reportState, setReportState] = useState(null);
   const [statusDraft, setStatusDraft] = useState('pending');
   const [adminNoteDraft, setAdminNoteDraft] = useState('');
@@ -47,6 +50,8 @@ export default function ReportDetailPage() {
   const [isAssigningEngineer, setIsAssigningEngineer] = useState(false);
   const [isRevokingEngineer, setIsRevokingEngineer] = useState(false);
   const [selectedPhoto, setSelectedPhoto] = useState(null);
+  const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
+  const [isDeletingReport, setIsDeletingReport] = useState(false);
 
   const {
     data: report,
@@ -300,9 +305,32 @@ export default function ReportDetailPage() {
     return null;
   }
 
-  const isMutatingAny = isUpdatingStatus || isUpdatingDamageType || isAssigningEngineer || isRevokingEngineer;
+  const isMutatingAny =
+    isUpdatingStatus ||
+    isUpdatingDamageType ||
+    isAssigningEngineer ||
+    isRevokingEngineer ||
+    isDeletingReport;
   const reportRegionLabel = activeReport.province || managedProvince || 'Chưa xác định';
   const isWithinManagedRegion = canAccessProvince(activeReport.province);
+  const canDeleteCurrentReport = Boolean((isSuperAdmin || isProvinceOfficer) && isWithinManagedRegion);
+
+  const handleConfirmDeleteReport = async () => {
+    if (!reportId || isMutatingAny || !canDeleteCurrentReport) {
+      return;
+    }
+    setIsDeletingReport(true);
+    try {
+      await deleteAdminReport(reportId);
+      setIsDeleteConfirmOpen(false);
+      showToast(`Đã xóa phản ánh #${String(reportId).slice(0, 8)} thành công.`);
+      navigate('/reports', { replace: true });
+    } catch (requestError) {
+      showToast(getReportDetailErrorMessage(requestError), 'error');
+    } finally {
+      setIsDeletingReport(false);
+    }
+  };
 
   const handleUpdateStatus = async () => {
     if (!reportId || !statusDraft || isMutatingAny || !isWithinManagedRegion) {
@@ -398,6 +426,18 @@ export default function ReportDetailPage() {
             <span style={styles.regionChip}>
               📍 Vùng: <strong>{reportRegionLabel}</strong>
             </span>
+            {canDeleteCurrentReport ? (
+              <button
+                type="button"
+                onClick={() => setIsDeleteConfirmOpen(true)}
+                disabled={isMutatingAny}
+                style={styles.deleteButton}
+                title="Xóa vĩnh viễn phản ánh này"
+              >
+                <FiTrash2 size={15} />
+                <span>Xóa phản ánh</span>
+              </button>
+            ) : null}
             <Link to="/reports" style={styles.backLink}>
               Quay lại danh sách
             </Link>
@@ -468,6 +508,21 @@ export default function ReportDetailPage() {
         selectedPhoto={selectedPhoto}
         onClose={() => setSelectedPhoto(null)}
       />
+      <ConfirmDialog
+        isOpen={isDeleteConfirmOpen}
+        title="Xác nhận xóa phản ánh"
+        message={`Bạn có chắc chắn muốn xóa vĩnh viễn phản ánh #${String(activeReport.id || '').slice(0, 8)}${activeReport.formatted_address ? ` (${activeReport.formatted_address})` : ''}? Toàn bộ ảnh hiện trường và lịch sử khảo sát liên quan sẽ bị xóa và không thể khôi phục.`}
+        confirmLabel="Xóa phản ánh"
+        cancelLabel="Hủy"
+        tone="danger"
+        isProcessing={isDeletingReport}
+        onConfirm={handleConfirmDeleteReport}
+        onCancel={() => {
+          if (!isDeletingReport) {
+            setIsDeleteConfirmOpen(false);
+          }
+        }}
+      />
     </section>
   );
 }
@@ -520,6 +575,20 @@ const styles = {
     alignItems: 'center',
     gap: 12,
     flexWrap: 'wrap',
+  },
+  deleteButton: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+    padding: '7px 12px',
+    borderRadius: 10,
+    border: '1px solid #FECACA',
+    background: '#FEF2F2',
+    color: '#DC2626',
+    fontSize: 13,
+    fontWeight: 700,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
   },
   regionChip: {
     display: 'inline-flex',

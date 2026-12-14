@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { FiDownload, FiEye, FiMapPin, FiRefreshCw, FiSearch, FiUserCheck } from 'react-icons/fi';
+import { FiDownload, FiEye, FiMapPin, FiRefreshCw, FiSearch, FiTrash2, FiUserCheck } from 'react-icons/fi';
 import { DAMAGE_TYPES, DAMAGE_TYPE_COLORS, UI_COLORS } from '../constants/statusColors';
 import { formatLocalDateYmd } from '../constants/statisticsConstants';
 import { exportReports, getReportImageUrl } from '../services/reportAdminService';
@@ -52,6 +52,8 @@ export default function ReportTable({
   onRetry,
   onViewDetail,
   canApproveReport,
+  canDeleteReport,
+  onDeleteReport,
   manualReviewMode = false,
 }) {
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -450,6 +452,22 @@ export default function ReportTable({
                             <FiEye size={16} aria-hidden="true" />
                             Xem chi tiết
                           </WebButton>
+                          {onDeleteReport && (!canDeleteReport || canDeleteReport(report)) ? (
+                            <WebButton
+                              variant="secondary"
+                              onClick={() => onDeleteReport(report)}
+                              style={{
+                                ...styles.actionButton,
+                                color: '#DC2626',
+                                borderColor: '#FECACA',
+                                background: '#FEF2F2',
+                              }}
+                              title="Xóa vĩnh viễn phản ánh này"
+                            >
+                              <FiTrash2 size={15} aria-hidden="true" />
+                              Xóa
+                            </WebButton>
+                          ) : null}
                         </div>
                       </td>
                     </tr>

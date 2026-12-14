@@ -1,5 +1,6 @@
 import { ApiClientError, api, getApiBaseURL } from '../../../../packages/api-client/src';
 import { DAMAGE_TYPES } from '../constants/statusColors';
+import { clearMapAdminCaches } from './mapAdminService';
 import { formatLocalDateYmd } from '../constants/statisticsConstants';
 import { escapeCsvField, sanitizeSpreadsheetCell } from '../utils/exportSanitizer';
 import {
@@ -128,6 +129,15 @@ export async function fetchAdminReports({
     pageSize: safePageSize,
     totalPages: Math.max(1, Math.ceil(total / safePageSize)),
   };
+}
+
+export async function deleteAdminReport(reportId) {
+  if (!reportId) {
+    throw new Error('Mã phản ánh không hợp lệ.');
+  }
+  const response = await api.delete(`/admin/reports/${encodeURIComponent(reportId)}`);
+  clearMapAdminCaches();
+  return response;
 }
 
 const STATUS_DISPLAY_MAP = {

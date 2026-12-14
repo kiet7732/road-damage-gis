@@ -317,6 +317,52 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
         self.connection.commit()
         return self.get_report(report_id, include_admin_fields=True)
 
+    def delete_report(self, report_id: str) -> dict[str, Any] | None:
+        row = self.connection.execute(
+            "SELECT id, image_path FROM reports WHERE id = ?",
+            (report_id,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        image_path = row["image_path"]
+        attachment_paths: list[str] = []
+        action_rows = self.connection.execute(
+            """
+            SELECT action_payload_json
+            FROM report_engineer_actions
+            WHERE report_id = ? AND action_type = 'survey_attachment'
+            """,
+            (report_id,),
+        ).fetchall()
+        for action_row in action_rows:
+            raw_payload = action_row["action_payload_json"]
+            payload_obj: Any = raw_payload
+            if isinstance(raw_payload, str) and raw_payload.strip():
+                try:
+                    payload_obj = json.loads(raw_payload)
+                except ValueError:
+                    payload_obj = None
+            if isinstance(payload_obj, dict):
+                candidate = payload_obj.get("file_path") or payload_obj.get("file_url")
+                if isinstance(candidate, str) and candidate.strip():
+                    attachment_paths.append(candidate.strip())
+
+        self.connection.execute(
+            "DELETE FROM report_engineer_actions WHERE report_id = ?",
+            (report_id,),
+        )
+        self.connection.execute(
+            "DELETE FROM reports WHERE id = ?",
+            (report_id,),
+        )
+        self.connection.commit()
+        return {
+            "report_id": report_id,
+            "image_path": image_path,
+            "attachment_paths": attachment_paths,
+        }
+
     def list_reports(
         self,
         *,
