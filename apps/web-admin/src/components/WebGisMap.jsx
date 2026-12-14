@@ -1,16 +1,17 @@
 import 'leaflet/dist/leaflet.css';
 
 import { Fragment, memo, useEffect, useMemo, useState } from 'react';
-import { MapContainer, Marker, TileLayer, ZoomControl } from 'react-leaflet';
+import { CircleMarker, MapContainer, Marker, Polyline, TileLayer, ZoomControl } from 'react-leaflet';
 import { UI_COLORS } from '../constants/statusColors';
 import { getEffectiveDamageType } from '../utils/reportDamage';
 import {
   DEFAULT_ZOOM,
   MIN_ZOOM,
   MAX_ZOOM,
-  MIN_VISIBLE_ZOOM,
+  DETAIL_ZOOM,
   buildScreenClusters,
   createPointIcon,
+  normalizeServerClustersForViewport,
 } from '../utils/mapClusteringUtils';
 import {
   MapViewportBridge,
@@ -85,64 +86,9 @@ function WebGisMap({
       return [];
     }
 
-    // 1. Nếu đang bật phân cụm mật độ DBSCAN từ server và có dữ liệu (tự động rã thành điểm lẻ khi zoom >= 16):
-    if (Array.isArray(serverClusters) && serverClusters.length > 0 && activeZoom < 16) {
-      const result = [];
-      serverClusters.forEach((sc, idx) => {
-        if (sc.cluster_id !== null && sc.cluster_id !== undefined && sc.count > 1) {
-          const rawLat = sc.center_latitude ?? sc.centroid_geojson?.coordinates?.[1];
-          const rawLng = sc.center_longitude ?? sc.centroid_geojson?.coordinates?.[0];
-          const lat = rawLat !== null && rawLat !== undefined && rawLat !== '' ? Number(rawLat) : NaN;
-          const lng = rawLng !== null && rawLng !== undefined && rawLng !== '' ? Number(rawLng) : NaN;
-          if (Number.isFinite(lat) && Number.isFinite(lng)) {
-            result.push({
-              type: 'cluster',
-              id: `dbscan-cluster-${sc.cluster_id ?? idx}`,
-              latitude: lat,
-              longitude: lng,
-              count: sc.count,
-              items: Array.isArray(sc.items) && sc.items.length > 0 ? sc.items : Array(sc.count).fill({ status: 'pending' }),
-              isServerCluster: true,
-            });
-          }
-        } else if (Array.isArray(sc.items) && sc.items.length === 1) {
-          const single = sc.items[0];
-          const sLat = single?.latitude !== null && single?.latitude !== undefined && single?.latitude !== '' ? Number(single.latitude) : NaN;
-          const sLng = single?.longitude !== null && single?.longitude !== undefined && single?.longitude !== '' ? Number(single.longitude) : NaN;
-          if (Number.isFinite(sLat) && Number.isFinite(sLng)) {
-            result.push({
-              type: 'point',
-              id: single.id,
-              latitude: sLat,
-              longitude: sLng,
-              status: single.status,
-              damage_type: single.damage_type,
-              created_at: single.created_at,
-              count: 1,
-              items: [single],
-            });
-          }
-        } else if (Array.isArray(sc.noise_points)) {
-          sc.noise_points.forEach((np) => {
-            const npLat = np?.latitude !== null && np?.latitude !== undefined && np?.latitude !== '' ? Number(np.latitude) : NaN;
-            const npLng = np?.longitude !== null && np?.longitude !== undefined && np?.longitude !== '' ? Number(np.longitude) : NaN;
-            if (Number.isFinite(npLat) && Number.isFinite(npLng)) {
-              result.push({
-                type: 'point',
-                id: np.id,
-                latitude: npLat,
-                longitude: npLng,
-                status: np.status,
-                damage_type: np.damage_type,
-                created_at: np.created_at,
-                count: 1,
-                items: [np],
-              });
-            }
-          });
-        }
-      });
-      return result;
+    // 1. Nếu đang bật phân cụm mật độ DBSCAN từ server và có dữ liệu (tự động rã thành điểm lẻ khi zoom >= DETAIL_ZOOM):
+    if (Array.isArray(serverClusters) && serverClusters.length > 0 && activeZoom < DETAIL_ZOOM) {
+      return normalizeServerClustersForViewport(serverClusters, activeZoom);
     }
 
     // 2. Thuật toán gom cụm thông minh theo khoảng cách pixel màn hình trên toàn bộ danh sách điểm:
@@ -235,20 +181,55 @@ function WebGisMap({
             return null;
           }
           const damageType = getEffectiveDamageType(point);
+          const hasSpiderLeg =
+            Boolean(cluster.isSpiderfied) &&
+            Number.isFinite(cluster.originLatitude) &&
+            Number.isFinite(cluster.originLongitude);
+
           return (
-            <Marker
-              key={point.id}
-              position={[ptLat, ptLng]}
-              icon={createPointIcon(point.status, damageType, point.id === selectedReportId)}
-              eventHandlers={{
-                click: (e) => {
-                  onSelectPoint?.(point);
-                  if (e?.target?._map) {
-                    e.target._map.panTo([ptLat, ptLng], { animate: true, duration: 0.35 });
-                  }
-                },
-              }}
-            />
+            <Fragment key={point.id}>
+              {hasSpiderLeg ? (
+                <Fragment>
+                  <Polyline
+                    positions={[
+                      [cluster.originLatitude, cluster.originLongitude],
+                      [ptLat, ptLng],
+                    ]}
+                    pathOptions={{
+                      color: '#64748B',
+                      weight: 1.5,
+                      opacity: 0.72,
+                      dashArray: '3 3',
+                      interactive: false,
+                    }}
+                  />
+                  <CircleMarker
+                    center={[cluster.originLatitude, cluster.originLongitude]}
+                    radius={3}
+                    pathOptions={{
+                      color: '#334155',
+                      weight: 1,
+                      fillColor: '#FFFFFF',
+                      fillOpacity: 0.95,
+                      interactive: false,
+                    }}
+                  />
+                </Fragment>
+              ) : null}
+              <Marker
+                position={[ptLat, ptLng]}
+                icon={createPointIcon(point.status, damageType, point.id === selectedReportId)}
+                zIndexOffset={point.id === selectedReportId ? 900 : 10}
+                eventHandlers={{
+                  click: (e) => {
+                    onSelectPoint?.(point);
+                    if (e?.target?._map) {
+                      e.target._map.panTo([ptLat, ptLng], { animate: true, duration: 0.35 });
+                    }
+                  },
+                }}
+              />
+            </Fragment>
           );
         })}
       </MapContainer>
