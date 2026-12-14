@@ -731,6 +731,17 @@ class AiDamageFlowIsolationTests(unittest.TestCase):
         app.dependency_overrides[get_engineer_user] = lambda: eng_user
         uploaded_paths = []
         try:
+            # 0. Chưa nhận kiểm tra điểm -> phải bị chặn 409
+            res_unclaimed = client.post(
+                f"/api/engineer/reports/{report_id}/survey-attachments",
+                files={"files": ("empty.jpg", b"", "image/jpeg")},
+            )
+            self.assertEqual(res_unclaimed.status_code, 409)
+
+            # Nhận kiểm tra trước khi tải ảnh khảo sát
+            res_claim = client.post(f"/api/engineer/reports/{report_id}/claim")
+            self.assertEqual(res_claim.status_code, 200)
+
             # 1. File rỗng -> 400
             res_empty = client.post(
                 f"/api/engineer/reports/{report_id}/survey-attachments",

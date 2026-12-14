@@ -116,6 +116,13 @@ class CreateAdminUserRequest(BaseModel):
             raise ValueError("Số điện thoại không hợp lệ (VD: 0912345678).")
         return clean
 
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Mật khẩu không được chỉ chứa khoảng trắng.")
+        return value
+
     @field_validator("role")
     @classmethod
     def validate_role(cls, value: str) -> str:
@@ -168,6 +175,13 @@ class UpdateAdminUserRequest(BaseModel):
 
 class ResetUserPasswordRequest(BaseModel):
     newPassword: str = Field(min_length=6, max_length=120)
+
+    @field_validator("newPassword")
+    @classmethod
+    def validate_new_password(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Mật khẩu mới không được chỉ chứa khoảng trắng.")
+        return value
 
 
 class ToggleUserStatusRequest(BaseModel):

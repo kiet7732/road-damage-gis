@@ -293,24 +293,24 @@ def get_report(
 
 
 def _validate_optional_date_range(from_date: str | None, to_date: str | None) -> None:
-    if not (from_date and from_date.strip() and to_date and to_date.strip()):
-        return
-
-    def _parse_bound(raw: str, *, end_of_day: bool) -> datetime | None:
+    def _parse_bound(raw: str, *, end_of_day: bool, field_name: str) -> datetime:
         text = raw.strip()
         normalized = f"{text[:-1]}+00:00" if text.endswith("Z") else text
         try:
             parsed = datetime.fromisoformat(normalized)
-        except ValueError:
-            return None
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"{field_name} không đúng định dạng ngày/giờ ISO-8601.",
+            ) from exc
         if end_of_day and len(text) == 10 and "T" not in text and " " not in text:
             parsed = parsed.replace(hour=23, minute=59, second=59, microsecond=999999)
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return parsed.astimezone(timezone.utc)
 
-    start_dt = _parse_bound(from_date, end_of_day=False)
-    end_dt = _parse_bound(to_date, end_of_day=True)
+    start_dt = _parse_bound(from_date, end_of_day=False, field_name="from_date") if (from_date and from_date.strip()) else None
+    end_dt = _parse_bound(to_date, end_of_day=True, field_name="to_date") if (to_date and to_date.strip()) else None
     if start_dt is not None and end_dt is not None and start_dt > end_dt:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -320,8 +320,8 @@ def _validate_optional_date_range(from_date: str | None, to_date: str | None) ->
 
 @router.get("/admin/reports", response_model=AdminReportListResponse)
 def list_admin_reports(
-    limit: int = 10,
-    offset: int = 0,
+    limit: int = Query(default=10, ge=1, le=5000),
+    offset: int = Query(default=0, ge=0),
     status: str | None = None,
     status_filter: str | None = None,
     damage_type: str | None = None,
@@ -496,11 +496,17 @@ def update_admin_report_status(
             action_description="thao tác trên",
         )
 
+        resolved_admin_note = (
+            ((payload.admin_note or "").strip() or None)
+            if "admin_note" in payload.model_fields_set
+            else existing_report.admin_note
+        )
+        now_iso = datetime.now(timezone.utc).isoformat()
         updated_report = repository.update_report_status(
             report_id,
             status=payload.status,
-            admin_note=(payload.admin_note or "").strip() or None,
-            updated_at=datetime.now(timezone.utc).isoformat(),
+            admin_note=resolved_admin_note,
+            updated_at=now_iso,
             include_admin_fields=True,
         )
 
@@ -522,6 +528,23 @@ def update_admin_report_status(
                 report_id=report_id,
                 extra_metadata={"status": updated_report.status},
             )
+            if updated_report.status in {"repaired", "rejected"}:
+                affected_engineers = {
+                    eng_id
+                    for eng_id in (existing_report.assigned_engineer_id, existing_report.claimed_by_engineer_id)
+                    if eng_id and eng_id != existing_report.user_id
+                }
+                for eng_id in affected_engineers:
+                    _create_report_notification(
+                        connection,
+                        settings,
+                        user_id=eng_id,
+                        notification_type="report_status_updated",
+                        title=f"Hồ sơ đã đóng: {next_label}",
+                        message=f"Phản ánh tại {_report_location_label(existing_report)} đã được Quản trị viên chuyển sang trạng thái {next_label}.",
+                        report_id=report_id,
+                        extra_metadata={"status": updated_report.status},
+                    )
 
     if updated_report is None:
         raise HTTPException(
@@ -764,19 +787,6 @@ def check_in_engineer_report(
             detail="Tọa độ hoặc độ chính xác GPS check-in không hợp lệ.",
         )
     engineer_province = get_user_managed_province(current_user)
-    if payload.is_mocked:
-        with get_connection() as connection:
-            ReportRepository(connection).log_rejected_check_in(
-                report_id=report_id,
-                engineer_id=current_user.id,
-                reason="mock_location_detected",
-                payload=payload.model_dump(),
-            )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Phát hiện tọa độ giả lập (Mock Location). Yêu cầu tắt các ứng dụng can thiệp GPS.",
-        )
-
     with get_connection() as connection:
         repo = ReportRepository(connection)
         existing_engineer_report = repo.get_engineer_report(
@@ -788,6 +798,45 @@ def check_in_engineer_report(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phản ánh trong vùng phụ trách.")
         if (existing_engineer_report.status or "").strip().lower() in {"repaired", "rejected"}:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Báo cáo đã đóng, không thể check-in.")
+        if existing_engineer_report.survey_completed_at:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Báo cáo đã hoàn tất khảo sát, không thể check-in lại.")
+
+        if payload.is_mocked:
+            repo.log_rejected_check_in(
+                report_id=report_id,
+                engineer_id=current_user.id,
+                reason="mock_location_detected",
+                payload=payload.model_dump(),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Phát hiện tọa độ giả lập (Mock Location). Yêu cầu tắt các ứng dụng can thiệp GPS.",
+            )
+
+        if payload.location_recorded_at and payload.location_recorded_at.strip():
+            raw_recorded = payload.location_recorded_at.strip()
+            try:
+                recorded_dt = datetime.fromisoformat(raw_recorded.replace("Z", "+00:00"))
+                if recorded_dt.tzinfo is None:
+                    recorded_dt = recorded_dt.replace(tzinfo=timezone.utc)
+                age_seconds = (datetime.now(timezone.utc) - recorded_dt.astimezone(timezone.utc)).total_seconds()
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Thời gian ghi nhận GPS check-in không hợp lệ.",
+                ) from exc
+            if age_seconds > 120 or age_seconds < -30:
+                repo.log_rejected_check_in(
+                    report_id=report_id,
+                    engineer_id=current_user.id,
+                    reason="stale_gps_timestamp",
+                    payload={**payload.model_dump(), "gps_age_seconds": round(age_seconds, 1)},
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Tọa độ GPS check-in đã quá cũ (> 120 giây) hoặc thời gian thiết bị không hợp lệ. Vui lòng cập nhật lại vị trí.",
+                )
+
         server_distance = repo.calculate_report_distance(
             report_id=report_id,
             latitude=payload.latitude,
@@ -836,11 +885,6 @@ def check_in_engineer_report(
         )
     if report is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Bạn chưa giữ quyền kiểm tra cho điểm này.")
-    if report.field_checkin_quality == "invalid":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Vị trí check-in chưa hợp lệ hoặc GPS chưa đủ chính xác.",
-        )
     return report
 
 
@@ -853,24 +897,37 @@ def update_engineer_survey(
     engineer_province = get_user_managed_province(current_user)
     if payload.submit and not (payload.verified_damage_type and payload.severity and payload.priority):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Gửi khảo sát hoàn chỉnh cần đủ loại hư hỏng, mức độ và ưu tiên.")
+    clean_note = (
+        re.sub(r"\s+", " ", re.sub(r"[\u0000-\u001F\u007F]", " ", payload.note or "")).strip()[:1000] or None
+        if "note" in payload.model_fields_set
+        else None
+    )
     with get_connection() as connection:
-        report = ReportRepository(connection).get_engineer_report(
+        repo = ReportRepository(connection)
+        report = repo.get_engineer_report(
             report_id,
             engineer_id=current_user.id,
             engineer_province=engineer_province,
         )
         if report is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phản ánh.")
+        if (report.status or "").strip().lower() in {"repaired", "rejected"}:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Báo cáo đã đóng, không thể cập nhật khảo sát.")
+        if report.claimed_by_engineer_id != current_user.id:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Bạn không còn giữ quyền kiểm tra cho điểm này.")
+        if report.survey_completed_at:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Khảo sát cho phản ánh này đã được nộp hoàn tất.")
         if payload.submit and not report.field_checked_in_at:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Bạn cần check-in hiện trường trước khi gửi khảo sát hoàn chỉnh.")
-        updated = ReportRepository(connection).update_engineer_survey(
+        updated = repo.update_engineer_survey(
             report_id,
             engineer_id=current_user.id,
             engineer_province=engineer_province,
             verified_damage_type=payload.verified_damage_type,
             severity=(payload.severity or "").strip() or None,
             priority=(payload.priority or "").strip() or None,
-            note=(payload.note or "").strip() or None,
+            note=clean_note,
+            update_note="note" in payload.model_fields_set,
             submit=payload.submit,
             updated_at=datetime.now(timezone.utc).isoformat(),
         )
@@ -920,6 +977,10 @@ async def upload_engineer_survey_attachments(
             )
             if report is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phản ánh.")
+            if (report.status or "").strip().lower() in {"repaired", "rejected"}:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Báo cáo đã đóng, không thể tải thêm ảnh khảo sát.")
+            if report.claimed_by_engineer_id != current_user.id and report.assigned_engineer_id != current_user.id:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Bạn cần nhận kiểm tra điểm này trước khi tải ảnh khảo sát.")
 
             # Xác thực và chuẩn bị toàn bộ ảnh trong batch trước khi ghi đĩa hoặc chèn DB
             for file in files:
@@ -1060,11 +1121,7 @@ def assign_engineer_to_report(
 
         report_province = (
             normalize_province_name(existing_report.province)
-            or infer_province_from_address(
-                existing_report.formatted_address,
-                existing_report.district,
-                existing_report.province,
-            )
+            or infer_province_from_address(existing_report.formatted_address)
             or infer_province_from_coordinates(existing_report.latitude, existing_report.longitude)
         )
         if report_province and eng_province.lower() != report_province.lower():

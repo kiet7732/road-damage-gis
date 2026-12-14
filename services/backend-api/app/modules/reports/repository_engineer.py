@@ -305,6 +305,10 @@ class ReportEngineerMixin:
                 field_checked_in_at = CASE WHEN ? = 1 THEN NULL ELSE field_checked_in_at END,
                 survey_started_at = CASE WHEN ? = 1 THEN NULL ELSE survey_started_at END,
                 survey_completed_at = CASE WHEN ? = 1 THEN NULL ELSE survey_completed_at END,
+                field_verified_damage_type = CASE WHEN ? = 1 THEN NULL ELSE field_verified_damage_type END,
+                field_severity = CASE WHEN ? = 1 THEN NULL ELSE field_severity END,
+                field_priority = CASE WHEN ? = 1 THEN NULL ELSE field_priority END,
+                field_note = CASE WHEN ? = 1 THEN NULL ELSE field_note END,
                 updated_at = ?
             WHERE id = ?
               AND {self._sql_non_terminal_report_clause("")}
@@ -323,12 +327,28 @@ class ReportEngineerMixin:
                 reset_flag,
                 reset_flag,
                 reset_flag,
+                reset_flag,
+                reset_flag,
+                reset_flag,
+                reset_flag,
                 updated_at,
                 report_id,
             ),
         )
         if cursor.rowcount <= 0:
             return None
+        if had_other_engineer and (previous_claimer or previous_assignee):
+            self._insert_engineer_action(
+                report_id=report_id,
+                engineer_id=actor_id,
+                action_type="admin_revoke",
+                payload={
+                    "previous_engineer_id": previous_claimer,
+                    "previous_assigned_engineer_id": previous_assignee,
+                    "reason": "reassigned",
+                },
+                created_at=updated_at,
+            )
         self._insert_engineer_action(
             report_id=report_id,
             engineer_id=actor_id,
@@ -371,6 +391,10 @@ class ReportEngineerMixin:
                 field_checked_in_at = NULL,
                 survey_started_at = NULL,
                 survey_completed_at = NULL,
+                field_verified_damage_type = NULL,
+                field_severity = NULL,
+                field_priority = NULL,
+                field_note = NULL,
                 updated_at = ?
             WHERE id = ?
             """,
@@ -613,7 +637,7 @@ class ReportEngineerMixin:
                 UPDATE reports
                 SET claimed_by_engineer_id = COALESCE(claimed_by_engineer_id, ?),
                     claimed_at = COALESCE(claimed_at, ?),
-                    claim_status = COALESCE(NULLIF(claim_status, ''), ?),
+                    claim_status = ?,
                     claim_source = COALESCE(NULLIF(claim_source, ''), ?),
                     field_checked_in_geom = ST_SetSRID(ST_MakePoint(?, ?), 4326),
                     field_checked_in_accuracy = ?,
@@ -623,6 +647,7 @@ class ReportEngineerMixin:
                     survey_started_at = COALESCE(survey_started_at, ?),
                     updated_at = ?
                 WHERE id = ?
+                  AND survey_completed_at IS NULL
                   AND {access_clause}
                   AND (
                         claimed_by_engineer_id = ? OR
@@ -654,7 +679,7 @@ class ReportEngineerMixin:
                 UPDATE reports
                 SET claimed_by_engineer_id = COALESCE(claimed_by_engineer_id, ?),
                     claimed_at = COALESCE(claimed_at, ?),
-                    claim_status = COALESCE(NULLIF(claim_status, ''), ?),
+                    claim_status = ?,
                     claim_source = COALESCE(NULLIF(claim_source, ''), ?),
                     field_checked_in_latitude = ?,
                     field_checked_in_longitude = ?,
@@ -665,6 +690,7 @@ class ReportEngineerMixin:
                     survey_started_at = COALESCE(survey_started_at, ?),
                     updated_at = ?
                 WHERE id = ?
+                  AND survey_completed_at IS NULL
                   AND {access_clause}
                   AND (
                         claimed_by_engineer_id = ? OR
@@ -726,10 +752,10 @@ class ReportEngineerMixin:
         severity: str | None,
         priority: str | None,
         note: str | None,
+        update_note: bool = False,
         submit: bool,
         updated_at: str,
     ) -> EngineerReportResponse | None:
-        next_status = FIELD_STATUS_SURVEY_COMPLETED if submit else FIELD_STATUS_IN_PROGRESS
         prov_where = ""
         prov_params: list[object] = []
         if engineer_province and engineer_province.strip():
@@ -740,19 +766,28 @@ class ReportEngineerMixin:
             if prov_clause:
                 prov_where = f" AND {prov_clause}"
 
+        note_sql = "field_note = ?," if update_note else "field_note = COALESCE(?, field_note),"
         cursor = self.connection.execute(
             f"""
             UPDATE reports
             SET field_verified_damage_type = COALESCE(?, field_verified_damage_type),
                 field_severity = COALESCE(?, field_severity),
                 field_priority = COALESCE(?, field_priority),
-                field_note = COALESCE(?, field_note),
-                field_status = ?,
-                survey_started_at = COALESCE(survey_started_at, ?),
+                {note_sql}
+                field_status = CASE
+                    WHEN ? = 1 THEN ?
+                    WHEN field_checked_in_at IS NOT NULL THEN ?
+                    ELSE field_status
+                END,
+                survey_started_at = CASE
+                    WHEN field_checked_in_at IS NOT NULL THEN COALESCE(survey_started_at, ?)
+                    ELSE survey_started_at
+                END,
                 survey_completed_at = CASE WHEN ? = 1 THEN ? ELSE survey_completed_at END,
                 updated_at = ?
             WHERE id = ?
               AND claimed_by_engineer_id = ?
+              AND survey_completed_at IS NULL
               AND {self._sql_non_terminal_report_clause("")}
               {prov_where}
             """,
@@ -761,7 +796,9 @@ class ReportEngineerMixin:
                 severity,
                 priority,
                 note,
-                next_status,
+                1 if submit else 0,
+                FIELD_STATUS_SURVEY_COMPLETED,
+                FIELD_STATUS_IN_PROGRESS,
                 updated_at,
                 1 if submit else 0,
                 updated_at,
@@ -898,35 +935,38 @@ class ReportEngineerMixin:
             (CLAIM_STATUS_ACTIVE,),
         ).fetchall()
 
-        expired_ids = [
-            str(row["id"])
+        expired_pairs = [
+            (str(row["id"]), str(row["claim_expires_at"]))
             for row in rows
             if (exp_dt := self._parse_iso_utc(row["claim_expires_at"])) is not None and exp_dt < current_dt
         ]
-        if not expired_ids:
+        if not expired_pairs:
             return 0
 
-        placeholders = ", ".join("?" for _ in expired_ids)
-        cursor = self.connection.execute(
-            f"""
-            UPDATE reports
-            SET claimed_by_engineer_id = NULL,
-                claimed_at = NULL,
-                claim_expires_at = NULL,
-                claim_status = ?,
-                field_status = ?,
-                updated_at = ?
-            WHERE id IN ({placeholders})
-              AND field_checked_in_at IS NULL
-              AND survey_started_at IS NULL
-              AND survey_completed_at IS NULL
-              AND LOWER(TRIM(COALESCE(claim_status, ''))) = ?
-            """,
-            (CLAIM_STATUS_EXPIRED, FIELD_STATUS_AVAILABLE, updated_at, *expired_ids, CLAIM_STATUS_ACTIVE),
-        )
-        if cursor.rowcount > 0:
+        total_updated = 0
+        for exp_id, exp_ts in expired_pairs:
+            cursor = self.connection.execute(
+                """
+                UPDATE reports
+                SET claimed_by_engineer_id = NULL,
+                    claimed_at = NULL,
+                    claim_expires_at = NULL,
+                    claim_status = ?,
+                    field_status = ?,
+                    updated_at = ?
+                WHERE id = ?
+                  AND claim_expires_at = ?
+                  AND field_checked_in_at IS NULL
+                  AND survey_started_at IS NULL
+                  AND survey_completed_at IS NULL
+                  AND LOWER(TRIM(COALESCE(claim_status, ''))) = ?
+                """,
+                (CLAIM_STATUS_EXPIRED, FIELD_STATUS_AVAILABLE, updated_at, exp_id, exp_ts, CLAIM_STATUS_ACTIVE),
+            )
+            total_updated += int(cursor.rowcount)
+        if total_updated > 0:
             self.connection.commit()
-        return int(cursor.rowcount)
+        return total_updated
 
     def _row_to_engineer_report(
         self,
