@@ -133,7 +133,12 @@ function WebGisMap({
         />
         <MapResizeBridge triggerKey={layoutTrigger} />
         <MapFocusBridge focusTarget={focusTarget} fitBoundsTarget={fitBoundsTarget} />
-        <ZoomLevelIndicator activeZoom={activeZoom} totalCount={showDamageMarkers ? safeItems.length : 0} />
+        <ZoomLevelIndicator
+          activeZoom={activeZoom}
+          items={safeItems}
+          totalCount={showDamageMarkers ? safeItems.length : 0}
+          hidden={isSelectingRoad}
+        />
         <RoadSelectionMapBridge isSelecting={isSelectingRoad && !endPoint} onMapClick={onRoadPointSelected} />
 
         <RoadRestrictionsLayer

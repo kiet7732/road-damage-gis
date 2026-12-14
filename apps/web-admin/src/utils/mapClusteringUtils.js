@@ -4,7 +4,7 @@ import { DAMAGE_TYPES, getStatusColor } from '../constants/statusColors';
 export const DEFAULT_ZOOM = 12;
 export const MIN_ZOOM = 6;
 export const MAX_ZOOM = 18;
-export const MIN_VISIBLE_ZOOM = 9;
+export const MIN_VISIBLE_ZOOM = 8;
 export const VIEWPORT_DEBOUNCE_MS = 550;
 export const CLUSTER_STATUS_ORDER = ['pending', 'processing', 'new', 'repaired', 'rejected'];
 export const COLLISION_THRESHOLD_PX = 46;
@@ -171,15 +171,22 @@ export const createClusterIcon = (count, dominantStatus, options = {}) => {
   const isServerCluster = Boolean(options?.isServerCluster);
   const statusCounts = options?.statusCounts || null;
 
-  const sizeTier = safeCount >= 50 ? 'lg' : safeCount >= 10 ? 'md' : 'sm';
-  const outerSize = sizeTier === 'lg' ? 42 : sizeTier === 'md' ? 36 : 30;
-  const innerSize = sizeTier === 'lg' ? 31 : sizeTier === 'md' ? 26 : 22;
-  const fontSize = sizeTier === 'lg' ? 12 : sizeTier === 'md' ? 11.5 : 11;
+  const displayLabel = safeCount > 999 ? '999+' : String(safeCount);
+  const sizeTier = safeCount >= 100 ? 'xl' : safeCount >= 50 ? 'lg' : safeCount >= 10 ? 'md' : 'sm';
+  const outerSize = sizeTier === 'xl' ? 44 : sizeTier === 'lg' ? 40 : sizeTier === 'md' ? 36 : 30;
+  const innerSize = sizeTier === 'xl' ? 34 : sizeTier === 'lg' ? 30 : sizeTier === 'md' ? 26 : 22;
+  const fontSize =
+    displayLabel.length >= 4
+      ? 9.5
+      : displayLabel.length === 3
+        ? 10.5
+        : sizeTier === 'lg'
+          ? 11.5
+          : 11;
 
   const countsSig = statusCounts
     ? CLUSTER_STATUS_ORDER.map((s) => `${s}:${statusCounts[s] || 0}`).join('|')
     : '';
-  const displayLabel = safeCount > 999 ? '999+' : String(safeCount);
   const cacheKey = `${displayLabel}:${normalizedStatus}:${sizeTier}:${isServerCluster ? 1 : 0}:${countsSig}`;
   const cached = clusterIconCache.get(cacheKey);
   if (cached) {

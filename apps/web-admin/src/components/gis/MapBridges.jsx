@@ -1,3 +1,4 @@
+import L from 'leaflet';
 import { useEffect, useRef } from 'react';
 import { useMap, useMapEvents } from 'react-leaflet';
 import { FiCompass } from 'react-icons/fi';
@@ -239,22 +240,84 @@ export function MapFocusBridge({ focusTarget, fitBoundsTarget }) {
   return null;
 }
 
-export function ZoomLevelIndicator({ activeZoom, totalCount }) {
+export function ZoomLevelIndicator({ activeZoom, items = [], totalCount = 0, hidden = false }) {
   const map = useMap();
-  if (activeZoom >= MIN_VISIBLE_ZOOM || totalCount === 0) {
+  const badgeRef = useRef(null);
+
+  useEffect(() => {
+    const el = badgeRef.current;
+    if (!el) return;
+    L.DomEvent.disableClickPropagation(el);
+    L.DomEvent.disableScrollPropagation(el);
+  }, [activeZoom, totalCount, hidden]);
+
+  if (hidden || activeZoom >= MIN_VISIBLE_ZOOM || totalCount === 0) {
     return null;
   }
 
+  const handleZoomToData = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const validCoords = (Array.isArray(items) ? items : [])
+      .map((item) => [Number(item?.latitude), Number(item?.longitude)])
+      .filter(([lat, lng]) => Number.isFinite(lat) && Number.isFinite(lng));
+
+    if (validCoords.length === 1) {
+      map.setView(validCoords[0], 13, { animate: true });
+      return;
+    }
+
+    if (validCoords.length > 1) {
+      const bounds = L.latLngBounds(validCoords);
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, {
+          padding: [56, 56],
+          maxZoom: 13,
+          animate: true,
+        });
+        // Đảm bảo nếu các điểm trải rất rộng trên nhiều tỉnh vẫn phóng đủ gần để hiện cụm điểm
+        window.setTimeout(() => {
+          try {
+            if (map.getZoom() < MIN_VISIBLE_ZOOM) {
+              map.setView(bounds.getCenter(), Math.max(MIN_VISIBLE_ZOOM + 1, 10), { animate: true });
+            }
+          } catch {
+            // Bỏ qua nếu map đã unmount
+          }
+        }, 380);
+        return;
+      }
+    }
+
+    map.setZoom(12, { animate: true });
+  };
+
+  const stopBubble = (event) => {
+    event.stopPropagation();
+  };
+
   return (
     <div style={styles.zoomHintContainer}>
-      <div style={styles.zoomHintBadge}>
+      <div
+        ref={badgeRef}
+        style={styles.zoomHintBadge}
+        onClick={stopBubble}
+        onMouseDown={stopBubble}
+        onDoubleClick={stopBubble}
+        onTouchStart={stopBubble}
+      >
         <FiCompass size={14} color={UI_COLORS.primary} style={{ flexShrink: 0 }} />
-        <span>Góc nhìn xa (Zoom {Math.round(activeZoom)}) · Đã ẩn {totalCount} vị trí hư hỏng</span>
+        <span style={styles.zoomHintText}>
+          Góc nhìn xa (Zoom {Math.round(activeZoom)}) · Đã ẩn {totalCount} vị trí hư hỏng
+        </span>
         <button
           type="button"
-          onClick={() => map.setZoom(13, { animate: true })}
+          onClick={handleZoomToData}
+          onMouseDown={stopBubble}
+          onDoubleClick={stopBubble}
           style={styles.zoomResetButton}
-          title="Phóng to bản đồ về mức hiển thị chi tiết (Zoom 13)"
+          title="Phóng to đến khu vực có vị trí hư hỏng"
         >
           Phóng to
         </button>
@@ -266,19 +329,22 @@ export function ZoomLevelIndicator({ activeZoom, totalCount }) {
 const styles = {
   zoomHintContainer: {
     position: 'absolute',
-    bottom: 24,
+    top: 14,
     left: '50%',
     transform: 'translateX(-50%)',
-    zIndex: 500,
+    zIndex: 650,
+    maxWidth: 'calc(100% - 32px)',
     pointerEvents: 'none',
   },
   zoomHintBadge: {
     display: 'inline-flex',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
     gap: 8,
     padding: '7px 14px',
     borderRadius: 999,
-    background: 'rgba(255, 255, 255, 0.95)',
+    background: 'rgba(255, 255, 255, 0.96)',
     border: `1px solid ${UI_COLORS.border}`,
     boxShadow: '0 8px 24px rgba(15, 23, 42, 0.16)',
     backdropFilter: 'blur(8px)',
@@ -286,10 +352,14 @@ const styles = {
     fontWeight: 700,
     color: UI_COLORS.textNavy,
     pointerEvents: 'auto',
+    maxWidth: '100%',
+  },
+  zoomHintText: {
+    lineHeight: 1.35,
   },
   zoomResetButton: {
-    marginLeft: 4,
-    padding: '3px 10px',
+    marginLeft: 2,
+    padding: '4px 11px',
     borderRadius: 999,
     border: 'none',
     background: UI_COLORS.primary,
@@ -297,6 +367,7 @@ const styles = {
     fontSize: 11,
     fontWeight: 800,
     cursor: 'pointer',
+    whiteSpace: 'nowrap',
     transition: 'opacity 0.15s ease',
   },
 };
