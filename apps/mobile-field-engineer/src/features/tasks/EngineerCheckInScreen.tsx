@@ -78,7 +78,7 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
         if (
           lastKnown?.coords &&
           isValidGpsCoordinates(lastKnown.coords.latitude, lastKnown.coords.longitude) &&
-          lastKnownAgeMs >= 0 &&
+          lastKnownAgeMs >= -30_000 &&
           lastKnownAgeMs <= 120_000
         ) {
           hasUsablePosition = true;
@@ -102,7 +102,10 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
           isValidGpsCoordinates(location.coords.latitude, location.coords.longitude)
         ) {
           hasUsablePosition = true;
-          livePositionCapturedAtRef.current = Date.now();
+          livePositionCapturedAtRef.current =
+            typeof location.timestamp === 'number' && Number.isFinite(location.timestamp)
+              ? location.timestamp
+              : Date.now();
           setLivePosition(
             buildLivePositionState(location.coords, Boolean(location.mocked), activeTask.gps),
           );
@@ -215,8 +218,8 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
     }
 
     const positionAgeMs = Date.now() - livePositionCapturedAtRef.current;
-    if (!livePositionCapturedAtRef.current || positionAgeMs > 90_000) {
-      const msg = 'Tọa độ GPS vừa đo đã quá 90 giây. Hệ thống đang làm mới vị trí thực tế, vui lòng chờ giây lát rồi bấm Check-in lại.';
+    if (!livePositionCapturedAtRef.current || positionAgeMs > 120_000 || positionAgeMs < -30_000) {
+      const msg = 'Tọa độ GPS vừa đo đã quá 120 giây hoặc đồng hồ thiết bị bị lệch. Hệ thống đang làm mới vị trí thực tế, vui lòng chờ giây lát rồi bấm Check-in lại.';
       setError(msg);
       Alert.alert('Cần làm mới tọa độ GPS', msg);
       void refreshCurrentLocation(activeTask);
@@ -233,6 +236,7 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
         source: livePosition.isMocked ? 'mock_gps' : 'gps_live',
         isMocked: livePosition.isMocked,
         distanceMeters: livePosition.distanceMeters,
+        locationRecordedAt: new Date(livePositionCapturedAtRef.current).toISOString(),
       });
       if (!isMountedRef.current) return;
       setTask(updatedTask);

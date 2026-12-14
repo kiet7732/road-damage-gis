@@ -48,6 +48,8 @@ export default function ConfirmReportScreen({ navigation, route }: ConfirmReport
   const submitLockRef = useRef(false);
   const hasSubmittedRef = useRef(false);
   const hasDeletedTempPhotoRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const [hasSubmitted, setHasSubmitted] = useState(false);
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const photoUri = route.params?.photoUri ?? '';
@@ -80,7 +82,14 @@ export default function ConfirmReportScreen({ navigation, route }: ConfirmReport
     return '';
   }, [gps, photoUri, restrictedCheck]);
 
-  const canSubmit = !validationMessage && !isSubmitting;
+  const canSubmit = !validationMessage && !isSubmitting && !hasSubmitted;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isValidGps(gps) || !gps) {
@@ -138,7 +147,13 @@ export default function ConfirmReportScreen({ navigation, route }: ConfirmReport
       }
     }
 
-    const unsubscribeBeforeRemove = navigation.addListener('beforeRemove', () => {
+    const unsubscribeBeforeRemove = navigation.addListener('beforeRemove', (event) => {
+      if (submitLockRef.current && !hasSubmittedRef.current) {
+        if ('preventDefault' in event && typeof event.preventDefault === 'function') {
+          event.preventDefault();
+        }
+        return;
+      }
       deleteTempPhotoIfNeeded();
     });
 
@@ -339,7 +354,7 @@ export default function ConfirmReportScreen({ navigation, route }: ConfirmReport
   }
 
   async function handleSubmit() {
-    if (submitLockRef.current) {
+    if (submitLockRef.current || hasSubmittedRef.current) {
       return;
     }
 
@@ -366,7 +381,11 @@ export default function ConfirmReportScreen({ navigation, route }: ConfirmReport
           previewToken: previewResult?.previewToken ?? null,
         },
         {
-          onUploadProgress: setUploadProgress,
+          onUploadProgress: (progress) => {
+            if (isMountedRef.current) {
+              setUploadProgress(progress);
+            }
+          },
         },
       );
 
@@ -374,28 +393,41 @@ export default function ConfirmReportScreen({ navigation, route }: ConfirmReport
       clearAsyncDataCache('report_history');
       clearAsyncDataCache('nearby_unrepaired_reports');
 
+      if (!isMountedRef.current) {
+        return;
+      }
+      setHasSubmitted(true);
+
       const successContent = buildSubmitSuccessContent(createdReport);
 
-      Alert.alert(successContent.title, successContent.message, [
-        ...(createdReport.aiStatus === 'manual_review_required'
-          ? [
-              {
-                text: 'Xem mục kiểm tra thêm',
-                onPress: navigateToManualReviewReports,
-              },
-            ]
-          : [
-              {
-                text: 'Xem lịch sử',
-                onPress: navigateToHistoryAfterSubmit,
-              },
-            ]),
-        {
-          text: 'Xem chi tiết',
-          onPress: () => navigateToDetailAfterSubmit(createdReport.id),
-        },
-      ]);
+      Alert.alert(
+        successContent.title,
+        successContent.message,
+        [
+          ...(createdReport.aiStatus === 'manual_review_required'
+            ? [
+                {
+                  text: 'Xem mục kiểm tra thêm',
+                  onPress: navigateToManualReviewReports,
+                },
+              ]
+            : [
+                {
+                  text: 'Xem lịch sử',
+                  onPress: navigateToHistoryAfterSubmit,
+                },
+              ]),
+          {
+            text: 'Xem chi tiết',
+            onPress: () => navigateToDetailAfterSubmit(createdReport.id),
+          },
+        ],
+        { cancelable: false },
+      );
     } catch (error) {
+      if (!isMountedRef.current) {
+        return;
+      }
       const msg = getSubmitReportErrorMessage(error);
       if (isRestrictedAreaSubmitError(error)) {
         setRestrictedCheck({
@@ -408,8 +440,12 @@ export default function ConfirmReportScreen({ navigation, route }: ConfirmReport
         Alert.alert('Không gửi được phản ánh', msg);
       }
     } finally {
-      submitLockRef.current = false;
-      setIsSubmitting(false);
+      if (!hasSubmittedRef.current) {
+        submitLockRef.current = false;
+      }
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   }
 

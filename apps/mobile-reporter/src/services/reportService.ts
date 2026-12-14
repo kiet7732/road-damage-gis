@@ -499,7 +499,7 @@ export const getReportDetailErrorMessage = (error: unknown): string => {
 
 export const isRestrictedAreaSubmitError = (error: unknown): boolean =>
   error instanceof ApiClientError &&
-  (error.code === 'RESTRICTED_AREA_REPORT_BLOCKED' || error.status === 403);
+  error.code === 'RESTRICTED_AREA_REPORT_BLOCKED';
 
 export const getSubmitReportErrorMessage = (error: unknown): string => {
   if (isRestrictedAreaSubmitError(error) && error instanceof ApiClientError) {

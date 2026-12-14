@@ -118,14 +118,21 @@ export default function EngineerProfileScreen({ navigation, onLogout }: Props) {
   );
 
   const handleChangePassword = async () => {
+    if (isSubmittingPwd) {
+      return;
+    }
     setPwdError('');
     setPwdSuccess('');
 
-    if (!currentPassword) {
+    if (!currentPassword || !currentPassword.trim()) {
       setPwdError('Vui lòng nhập mật khẩu hiện tại.');
       return;
     }
-    if (!newPassword || newPassword.length < 6) {
+    if (!newPassword || !newPassword.trim()) {
+      setPwdError('Mật khẩu mới không được chỉ chứa khoảng trắng.');
+      return;
+    }
+    if (newPassword.length < 6) {
       setPwdError('Mật khẩu mới phải có tối thiểu 6 ký tự.');
       return;
     }
@@ -141,6 +148,7 @@ export default function EngineerProfileScreen({ navigation, onLogout }: Props) {
     setIsSubmittingPwd(true);
     try {
       await changeMobilePassword({ currentPassword, newPassword });
+      if (!isMountedRef.current) return;
       setPwdSuccess('Đổi mật khẩu thành công!');
       setCurrentPassword('');
       setNewPassword('');
@@ -155,9 +163,12 @@ export default function EngineerProfileScreen({ navigation, onLogout }: Props) {
         }
       }, 1500);
     } catch (err: any) {
+      if (!isMountedRef.current) return;
       setPwdError(err?.message || 'Có lỗi xảy ra khi đổi mật khẩu.');
     } finally {
-      setIsSubmittingPwd(false);
+      if (isMountedRef.current) {
+        setIsSubmittingPwd(false);
+      }
     }
   };
 

@@ -5,7 +5,7 @@ import * as Location from 'expo-location';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppButton from '../../components/AppButton';
 import AppIcon from '../../components/AppIcon';
@@ -30,6 +30,7 @@ type CameraScreenProps = NativeStackScreenProps<RootStackParamList, 'CameraScree
 export default function CameraScreen({ navigation }: CameraScreenProps) {
   const cameraRef = useRef<CameraView | null>(null);
   const isMountedRef = useRef(true);
+  const captureLockRef = useRef(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [gps, setGps] = useState<GpsLocation | null>(null);
   const [gpsError, setGpsError] = useState('');
@@ -39,10 +40,19 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
   const [restrictedWarning, setRestrictedWarning] = useState('');
 
   useEffect(() => {
+    isMountedRef.current = true;
     requestGpsLocation();
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && isMountedRef.current) {
+        void requestCameraPermission();
+        void requestGpsLocation();
+      }
+    });
 
     return () => {
       isMountedRef.current = false;
+      appStateSub.remove();
     };
   }, []);
 
@@ -175,7 +185,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
   }
 
   async function handleCapture() {
-    if (isCapturing) {
+    if (captureLockRef.current || isCapturing) {
       return;
     }
 
@@ -191,25 +201,8 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
       return;
     }
 
-    try {
-      const checkResult = await checkRestrictedZone({
-        latitude: gps.latitude,
-        longitude: gps.longitude,
-        notifyIfRestricted: true,
-      });
-      if (checkResult.is_restricted) {
-        const msg =
-          checkResult.message ||
-          'Không thể gửi báo cáo vì vị trí hiện tại nằm trong vùng hạn chế.';
-        if (isMountedRef.current) {
-          setRestrictedWarning(msg);
-        }
-        Alert.alert('Không thể gửi báo cáo', msg);
-        return;
-      }
-    } catch {
-      // Fall back to authoritative check on ConfirmReportScreen / POST /reports.
-    }
+    captureLockRef.current = true;
+    setIsCapturing(true);
 
     let rawCapturedUri: string | null = null;
     let optimizedCapturedUri: string | null = null;
@@ -233,7 +226,25 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
     };
 
     try {
-      setIsCapturing(true);
+      try {
+        const checkResult = await checkRestrictedZone({
+          latitude: gps.latitude,
+          longitude: gps.longitude,
+          notifyIfRestricted: true,
+        });
+        if (checkResult.is_restricted) {
+          const msg =
+            checkResult.message ||
+            'Không thể gửi báo cáo vì vị trí hiện tại nằm trong vùng hạn chế.';
+          if (isMountedRef.current) {
+            setRestrictedWarning(msg);
+          }
+          Alert.alert('Không thể gửi báo cáo', msg);
+          return;
+        }
+      } catch {
+        // Fall back to authoritative check on ConfirmReportScreen / POST /reports.
+      }
 
       const photo = await cameraRef.current?.takePictureAsync({
         quality: 0.85,
@@ -372,6 +383,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
       }
       setCameraError('Không xử lý được ảnh chụp. Vui lòng thử lại.');
     } finally {
+      captureLockRef.current = false;
       if (isMountedRef.current) {
         setIsCapturing(false);
       }

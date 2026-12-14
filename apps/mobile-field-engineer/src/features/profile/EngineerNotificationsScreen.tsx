@@ -1,6 +1,6 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -23,8 +23,21 @@ export default function EngineerNotificationsScreen({ navigation }: Props) {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const isMountedRef = useRef(true);
+  const latestRequestIdRef = useRef(0);
+  const openingIdRef = useRef<number | null>(null);
+  const markingAllRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadNotifications = useCallback(async (refresh = false) => {
+    const requestId = latestRequestIdRef.current + 1;
+    latestRequestIdRef.current = requestId;
     if (refresh) {
       setIsRefreshing(true);
     } else {
@@ -33,13 +46,17 @@ export default function EngineerNotificationsScreen({ navigation }: Props) {
     setError('');
     try {
       const result = await fetchEngineerNotifications(50);
+      if (!isMountedRef.current || latestRequestIdRef.current !== requestId) return;
       setItems(result.items);
       setUnreadCount(result.unread_count);
     } catch (loadErr) {
+      if (!isMountedRef.current || latestRequestIdRef.current !== requestId) return;
       setError(loadErr instanceof Error ? loadErr.message : 'Không tải được danh sách thông báo.');
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (isMountedRef.current && latestRequestIdRef.current === requestId) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, []);
 
@@ -50,29 +67,46 @@ export default function EngineerNotificationsScreen({ navigation }: Props) {
   );
 
   const handleOpenNotification = async (item: EngineerNotificationItem) => {
-    if (!item.is_read) {
-      try {
-        await markEngineerNotificationAsRead(item.id);
-        setItems((prev) => prev.map((entry) => (entry.id === item.id ? { ...entry, is_read: true } : entry)));
-        setUnreadCount((prev) => Math.max(0, prev - 1));
-      } catch {
-        // Ignore transient mark-read failure before navigation.
-      }
+    if (openingIdRef.current === item.id) {
+      return;
     }
+    openingIdRef.current = item.id;
+    try {
+      if (!item.is_read) {
+        try {
+          await markEngineerNotificationAsRead(item.id);
+          if (isMountedRef.current) {
+            setItems((prev) => prev.map((entry) => (entry.id === item.id ? { ...entry, is_read: true } : entry)));
+            setUnreadCount((prev) => Math.max(0, prev - 1));
+          }
+        } catch {
+          // Ignore transient mark-read failure before navigation.
+        }
+      }
 
-    const reportId = item.metadata?.report_id;
-    if (typeof reportId === 'string' && reportId.trim()) {
-      navigation.navigate('EngineerTaskDetail', { reportId });
+      const reportId = item.metadata?.report_id;
+      if (isMountedRef.current && typeof reportId === 'string' && reportId.trim()) {
+        navigation.navigate('EngineerTaskDetail', { reportId });
+      }
+    } finally {
+      openingIdRef.current = null;
     }
   };
 
   const handleMarkAllRead = async () => {
+    if (markingAllRef.current) {
+      return;
+    }
+    markingAllRef.current = true;
     try {
       await markAllEngineerNotificationsAsRead();
+      if (!isMountedRef.current) return;
       setItems((prev) => prev.map((entry) => ({ ...entry, is_read: true })));
       setUnreadCount(0);
     } catch {
       // Ignore transient mark-all-read error.
+    } finally {
+      markingAllRef.current = false;
     }
   };
 
