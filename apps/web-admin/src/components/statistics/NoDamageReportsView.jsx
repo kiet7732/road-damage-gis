@@ -29,7 +29,10 @@ import { formatAccuracy, formatCoordinate, formatDateTime } from '../../utils/fo
 
 const PAGE_SIZE = 10;
 
-export default function NoDamageReportsView() {
+export default function NoDamageReportsView({
+  selectedProvince = '',
+  onProvinceChange,
+} = {}) {
   const navigate = useNavigate();
   const { managedProvince, managedDistrict, canAccessProvince } = useAuth();
 
@@ -37,7 +40,7 @@ export default function NoDamageReportsView() {
   const [appliedSearch, setAppliedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [adminFilters, setAdminFilters] = useState(() => ({
-    province: managedProvince || '',
+    province: managedProvince || selectedProvince || '',
     district: managedDistrict || '',
     ward: '',
     roadName: '',
@@ -48,13 +51,15 @@ export default function NoDamageReportsView() {
   const [lightboxImageUrl, setLightboxImageUrl] = useState(null);
 
   useEffect(() => {
-    if (managedProvince && adminFilters.province !== managedProvince) {
+    const targetProvince = managedProvince || selectedProvince || '';
+    if (targetProvince !== adminFilters.province && (managedProvince || selectedProvince !== undefined)) {
       setAdminFilters((current) => ({
         ...current,
-        province: managedProvince,
+        province: targetProvince,
+        ...(managedDistrict ? { district: managedDistrict } : { district: '', ward: '', roadName: '' }),
       }));
     }
-  }, [managedProvince, adminFilters.province]);
+  }, [managedProvince, managedDistrict, selectedProvince]);
 
   useEffect(() => {
     if (managedDistrict && adminFilters.district !== managedDistrict) {
@@ -125,6 +130,9 @@ export default function NoDamageReportsView() {
   const handleAdminFiltersChange = (newFilters) => {
     setAdminFilters(newFilters);
     setPage(1);
+    if (!managedProvince && (newFilters?.province || '') !== (selectedProvince || '')) {
+      onProvinceChange?.(newFilters?.province || '');
+    }
   };
 
   const activeScopeLabel = managedProvince

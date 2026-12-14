@@ -9,6 +9,7 @@ import {
 import Panel from '../Panel';
 import WebButton from '../WebButton';
 import { ALL_DISTRICTS, PRESETS } from '../../constants/statisticsConstants';
+import { PROVINCE_OPTIONS } from '../../constants/userConstants';
 import { UI_COLORS } from '../../constants/statusColors';
 
 export default function StatisticsFilterBar({
@@ -20,6 +21,8 @@ export default function StatisticsFilterBar({
   setCustomToDate,
   dateRangeError = '',
   activeProvince = '',
+  onProvinceChange,
+  managedProvince = '',
   districtOptions = ALL_DISTRICTS,
   activeDistrict,
   setSelectedDistrict,
@@ -90,20 +93,51 @@ export default function StatisticsFilterBar({
         <div style={styles.filterGroup}>
           <span style={styles.filterLabel}>
             <FiMapPin size={14} />
-            <span>Địa bàn:</span>
+            <span>Vùng / Địa bàn:</span>
           </span>
+          <select
+            value={managedProvince || activeProvince || ''}
+            onChange={(e) => onProvinceChange?.(e.target.value)}
+            disabled={Boolean(managedProvince)}
+            style={{
+              ...styles.districtSelect,
+              ...(managedProvince ? styles.districtSelectDisabled : null),
+            }}
+            title={
+              managedProvince
+                ? `Tài khoản được phân công quản lý vùng ${managedProvince}`
+                : 'Lọc theo vùng Tỉnh / Thành phố (34 vùng sau sáp nhập NQ 202/2025)'
+            }
+            aria-label="Lọc theo vùng Tỉnh / Thành phố"
+          >
+            {managedProvince ? (
+              <option value={managedProvince}>{managedProvince} (Vùng QL)</option>
+            ) : (
+              <>
+                <option value="">Tất cả vùng (34 Tỉnh/TP)</option>
+                {PROVINCE_OPTIONS.map((prov) => (
+                  <option key={prov} value={prov}>
+                    {prov}
+                  </option>
+                ))}
+              </>
+            )}
+          </select>
+
           <select
             value={activeDistrict || ''}
             onChange={(e) => setSelectedDistrict(e.target.value)}
-            disabled={Boolean(managedDistrict)}
+            disabled={Boolean(managedDistrict) || (Boolean(activeProvince) && districtOptions.length === 0)}
             style={{
               ...styles.districtSelect,
-              ...(managedDistrict ? styles.districtSelectDisabled : null),
+              ...(managedDistrict || (Boolean(activeProvince) && districtOptions.length === 0)
+                ? styles.districtSelectDisabled
+                : null),
             }}
             title={managedDistrict ? `Tài khoản được phân công quản lý ${managedDistrict}` : 'Chọn Quận/Huyện'}
           >
             <option value="">
-              {activeProvince ? `Toàn tỉnh/TP ${activeProvince}` : 'Toàn hệ thống (Tất cả Quận/Huyện)'}
+              {activeProvince ? `Toàn tỉnh/TP ${activeProvince}` : 'Tất cả Quận/Huyện'}
             </option>
             {districtOptions.map((d) => (
               <option key={d} value={d}>

@@ -25,6 +25,7 @@ import NoDamageReportsView from '../../components/statistics/NoDamageReportsView
 export default function StatisticsPage() {
   const { managedProvince, managedDistrict } = useAuth();
   const [viewMode, setViewMode] = useState('no-damage-reports'); // 'no-damage-reports' | 'analytics'
+  const [selectedProvince, setSelectedProvince] = useState(managedProvince || '');
   const [selectedDistrict, setSelectedDistrict] = useState(managedDistrict || '');
   const [selectedPreset, setSelectedPreset] = useState('30days');
   const [customFromDate, setCustomFromDate] = useState(() => {
@@ -48,14 +49,20 @@ export default function StatisticsPage() {
     };
   }, []);
 
-  // Đồng bộ managedDistrict nếu tài khoản bị khóa theo quận
+  // Đồng bộ managedProvince / managedDistrict nếu tài khoản bị khóa theo vùng
+  useEffect(() => {
+    if (managedProvince && selectedProvince !== managedProvince) {
+      setSelectedProvince(managedProvince);
+    }
+  }, [managedProvince, selectedProvince]);
+
   useEffect(() => {
     if (managedDistrict && selectedDistrict !== managedDistrict) {
       setSelectedDistrict(managedDistrict);
     }
   }, [managedDistrict, selectedDistrict]);
 
-  const activeProvince = managedProvince || null;
+  const activeProvince = managedProvince || selectedProvince || null;
   const activeDistrict = managedDistrict || selectedDistrict || null;
   const districtOptions = useMemo(() => {
     if (activeProvince) {
@@ -63,6 +70,14 @@ export default function StatisticsPage() {
     }
     return ALL_DISTRICTS;
   }, [activeProvince]);
+
+  const handleProvinceChange = useCallback((nextProvince) => {
+    if (managedProvince) return;
+    setSelectedProvince(nextProvince || '');
+    if (!managedDistrict) {
+      setSelectedDistrict('');
+    }
+  }, [managedProvince, managedDistrict]);
 
   // Xác định khoảng ngày hiệu lực
   const { effectiveFromDate, effectiveToDate, dateRangeError } = useMemo(() => {
@@ -179,13 +194,22 @@ export default function StatisticsPage() {
         return;
       }
 
-      const districtTag = activeDistrict ? `-${activeDistrict.replace(/\s+/g, '_')}` : '';
+      const regionTag = activeDistrict
+        ? `-${activeDistrict.replace(/\s+/g, '_')}`
+        : activeProvince
+          ? `-${activeProvince.replace(/\s+/g, '_')}`
+          : '';
       const dateTag = effectiveFromDate && effectiveToDate
         ? `-${effectiveFromDate}_den_${effectiveToDate}`
         : `-${formatLocalDateYmd()}`;
       const ext = format === 'csv' ? 'csv' : 'xlsx';
-      const filename = `Bao_cao_thong_ke_hu_hong_mat_duong${districtTag}${dateTag}.${ext}`;
-      const reportTitle = `BÁO CÁO THỐNG KÊ HƯ HỎNG MẶT ĐƯỜNG${activeDistrict ? ` - ${activeDistrict.toUpperCase()}` : ''}`;
+      const filename = `Bao_cao_thong_ke_hu_hong_mat_duong${regionTag}${dateTag}.${ext}`;
+      const reportScopeTitle = activeDistrict
+        ? activeProvince
+          ? `${activeDistrict}, ${activeProvince}`
+          : activeDistrict
+        : activeProvince || '';
+      const reportTitle = `BÁO CÁO THỐNG KÊ HƯ HỎNG MẶT ĐƯỜNG${reportScopeTitle ? ` - ${reportScopeTitle.toUpperCase()}` : ''}`;
 
       await exportReports({
         reports,
@@ -217,7 +241,9 @@ export default function StatisticsPage() {
     ? managedDistrict
       ? `${managedDistrict}, ${managedProvince}`
       : managedProvince
-    : 'Toàn quốc (34 Tỉnh/TP)';
+    : activeProvince
+      ? activeProvince
+      : 'Toàn quốc (34 Tỉnh/TP)';
 
   return (
     <section style={styles.page}>
@@ -230,13 +256,20 @@ export default function StatisticsPage() {
         }
         subtitle={
           viewMode === 'no-damage-reports'
-            ? `Danh sách phản ánh AI không nhận diện được điểm hư hại${managedProvince ? ` trong vùng ${regionScopeLabel}` : ''}. Kỹ sư cùng vùng có thể tự kiểm tra trực tiếp hoặc Quản lý phân công từ trang chi tiết.`
+            ? `Danh sách phản ánh AI không nhận diện được điểm hư hại${activeProvince ? ` trong vùng ${regionScopeLabel}` : ''}. Kỹ sư cùng vùng có thể tự kiểm tra trực tiếp hoặc Quản lý phân công từ trang chi tiết.`
             : 'Tổng hợp số liệu hư hỏng mặt đường, phân tích cơ cấu hư hại và xuất báo cáo quản lý theo chu kỳ.'
         }
         action={(
-          <div style={managedProvince ? styles.scopeBadgeProvince : styles.scopeBadgeNational}>
-            <span>{managedProvince ? '📍' : '🌐'}</span>
-            <span>Vùng quản lý: <strong>{regionScopeLabel}</strong></span>
+          <div style={managedProvince || activeProvince ? styles.scopeBadgeProvince : styles.scopeBadgeNational}>
+            <span>{managedProvince || activeProvince ? '📍' : '🌐'}</span>
+            <span>
+              {managedProvince
+                ? 'Vùng quản lý:'
+                : activeProvince
+                  ? 'Đang lọc vùng:'
+                  : 'Phạm vi:'}{' '}
+              <strong>{regionScopeLabel}</strong>
+            </span>
           </div>
         )}
       />
@@ -269,7 +302,10 @@ export default function StatisticsPage() {
       </div>
 
       {viewMode === 'no-damage-reports' ? (
-        <NoDamageReportsView />
+        <NoDamageReportsView
+          selectedProvince={selectedProvince}
+          onProvinceChange={handleProvinceChange}
+        />
       ) : (
         <>
           {/* 3. Thanh bộ lọc thời gian & địa bàn tinh gọn */}
@@ -282,6 +318,8 @@ export default function StatisticsPage() {
             setCustomToDate={setCustomToDate}
             dateRangeError={dateRangeError}
             activeProvince={activeProvince || ''}
+            onProvinceChange={handleProvinceChange}
+            managedProvince={managedProvince || ''}
             districtOptions={districtOptions}
             activeDistrict={activeDistrict}
             setSelectedDistrict={setSelectedDistrict}
