@@ -142,6 +142,29 @@ class TestPriorityCalculator(unittest.TestCase):
         downgraded = compute_priority_assessment(ai_result, verified_damage_type="D00")
         self.assertLess(downgraded.score_percent, 35.0)
         self.assertEqual(downgraded.effective_level_code, "level_4")
+        self.assertEqual(downgraded.distinct_damage_types, ["D00"])
+
+    def test_multibox_override_recomputes_order_area_and_combo_without_phantom_d40(self) -> None:
+        # Ảnh có 2 hộp [D20 (55%), D40 (66%)] theo thứ tự thô -> Admin sửa nhãn chính D40 xuống D00
+        # Không được giữ lại "D40" trong distinct_damage_types hay cộng oan +10đ tổ hợp D40+D20,
+        # và D20 (34đ) phải tự đẩy lên làm vùng chính (trên D00 22.4đ).
+        ai_result = AiDetectionResult(
+            success=True,
+            image_width=1000,
+            image_height=1000,
+            detections_count=2,
+            detections=[
+                _make_detection("D20", 0.55, x1=100, y1=100, x2=400, y2=400),  # 9% area
+                _make_detection("D40", 0.66, x1=500, y1=500, x2=800, y2=800),  # 9% area
+            ],
+            message="OK",
+        )
+        assessment = compute_priority_assessment(ai_result, verified_damage_type="D00")
+        self.assertNotIn("D40", assessment.distinct_damage_types)
+        self.assertEqual(assessment.distinct_damage_types, ["D20", "D00"])
+        self.assertEqual(assessment.top_detections[0].damage_type, "D20")
+        self.assertEqual(assessment.top_detections[1].damage_type, "D00")
+        self.assertLess(assessment.score_percent, 65.0)
 
     def test_field_priority_override(self) -> None:
         # AI chấm Cấp 4 (nứt dọc nhẹ), nhưng kỹ sư khảo sát thực địa xác nhận Cấp 1

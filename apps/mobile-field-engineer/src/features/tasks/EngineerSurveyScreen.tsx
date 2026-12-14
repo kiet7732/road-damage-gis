@@ -75,7 +75,9 @@ export default function EngineerSurveyScreen({ route, navigation }: Props) {
         const suggestedAiPriority =
           detail.priorityAssessment?.levelCode !== 'unrated'
             ? detail.priorityAssessment?.levelLabel
-            : '';
+            : detail.priorityAssessment?.effectiveLevelCode !== 'unrated'
+              ? detail.priorityAssessment?.effectiveLevelLabel
+              : '';
         setPriority(normalizedFieldPriority || detail.fieldPriority || suggestedAiPriority || '');
         setNoteDraft(detail.fieldNote || detail.note || '');
         hasHydratedFormRef.current = true;

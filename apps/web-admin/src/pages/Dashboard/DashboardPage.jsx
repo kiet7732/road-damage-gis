@@ -27,27 +27,19 @@ export default function DashboardPage() {
   const isSystemAdmin = !managedProvince && !managedDistrict;
   const [selectedProvince, setSelectedProvince] = useState(managedProvince || '');
   const [selectedDistrict, setSelectedDistrict] = useState(managedDistrict || '');
+  const [dynamicProvinceDistricts, setDynamicProvinceDistricts] = useState([]);
 
   useEffect(() => {
-    if (managedProvince && selectedProvince !== managedProvince) {
-      setSelectedProvince(managedProvince);
-    }
-  }, [managedProvince, selectedProvince]);
+    setSelectedProvince(managedProvince || '');
+    setDynamicProvinceDistricts([]);
+  }, [managedProvince]);
 
   useEffect(() => {
-    if (managedDistrict && selectedDistrict !== managedDistrict) {
-      setSelectedDistrict(managedDistrict);
-    }
-  }, [managedDistrict, selectedDistrict]);
+    setSelectedDistrict(managedDistrict || '');
+  }, [managedDistrict]);
 
   const activeProvince = managedProvince || (isSystemAdmin ? selectedProvince || null : null);
   const activeDistrict = isSystemAdmin ? null : (managedDistrict || selectedDistrict || null);
-  const districtOptions = useMemo(() => {
-    if (!managedProvince) {
-      return [];
-    }
-    return PROVINCE_DISTRICTS[managedProvince] || [];
-  }, [managedProvince]);
 
   const loadAllDashboardData = useCallback(async () => {
     try {
@@ -82,6 +74,32 @@ export default function DashboardPage() {
   const districtStats = Array.isArray(adminStats?.district_stats) ? adminStats.district_stats : [];
   const wardStats = Array.isArray(adminStats?.ward_stats) ? adminStats.ward_stats : [];
   const topRoads = Array.isArray(adminStats?.top_roads) ? adminStats.top_roads : [];
+
+  useEffect(() => {
+    if (!managedProvince || activeDistrict) {
+      return;
+    }
+    const discovered = districtStats
+      .map((item) => String(item?.name || item?.district || '').trim())
+      .filter((name) => name && !name.toLowerCase().includes('chưa xác định'));
+    if (discovered.length > 0) {
+      setDynamicProvinceDistricts(discovered);
+    }
+  }, [managedProvince, activeDistrict, districtStats]);
+
+  const districtOptions = useMemo(() => {
+    if (!managedProvince) {
+      return [];
+    }
+    const base = PROVINCE_DISTRICTS[managedProvince] || [];
+    const merged = [...base];
+    for (const d of dynamicProvinceDistricts) {
+      if (!merged.includes(d)) {
+        merged.push(d);
+      }
+    }
+    return merged;
+  }, [managedProvince, dynamicProvinceDistricts]);
 
   const isDistrictSpecific = Boolean(activeDistrict);
   const scopeSuffix = activeDistrict
@@ -140,10 +158,18 @@ export default function DashboardPage() {
         <select
           value={selectedDistrict}
           onChange={(e) => setSelectedDistrict(e.target.value)}
-          style={styles.districtSelect}
+          disabled={districtOptions.length === 0}
+          style={{
+            ...styles.districtSelect,
+            ...(districtOptions.length === 0 ? { opacity: 0.7, cursor: 'not-allowed' } : null),
+          }}
           aria-label="Lọc theo Quận hoặc Huyện"
         >
-          <option value="">Toàn tỉnh/TP {managedProvince}</option>
+          <option value="">
+            {districtOptions.length > 0
+              ? `Toàn tỉnh/TP ${managedProvince}`
+              : `Toàn tỉnh/TP ${managedProvince} (Chưa có dữ liệu quận/huyện)`}
+          </option>
           {districtOptions.map((d) => (
             <option key={d} value={d}>
               {d}

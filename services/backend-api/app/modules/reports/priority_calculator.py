@@ -294,10 +294,7 @@ def compute_priority_assessment(
 
     image_area = image_width * image_height if (image_width > 0.0 and image_height > 0.0) else 0.0
 
-    scored_entries: list[tuple[float, PriorityTopDetection]] = []
-    distinct_types: list[str] = []
-    weighted_area_sum = 0.0
-    has_valid_area = False
+    scored_entries: list[tuple[float, float | None, PriorityTopDetection]] = []
 
     for det in raw_detections:
         if isinstance(det, dict):
@@ -319,20 +316,14 @@ def compute_priority_assessment(
             continue
 
         conf_clamped = max(0.0, min(1.0, conf))
-        if d_type not in distinct_types:
-            distinct_types.append(d_type)
-
         base_weight = DAMAGE_TYPE_BASE_WEIGHT.get(d_type, 30.0)
         det_score = base_weight * _confidence_factor(conf_clamped)
-
         area_ratio = _extract_bbox_area_ratio(det, image_area)
-        if area_ratio is not None and area_ratio > 0.0:
-            has_valid_area = True
-            weighted_area_sum += area_ratio * DAMAGE_TYPE_AREA_FACTOR.get(d_type, 0.6)
 
         scored_entries.append(
             (
                 det_score,
+                area_ratio,
                 PriorityTopDetection(
                     damage_type=d_type,
                     damage_label=DAMAGE_LABELS.get(d_type, "Hư hỏng mặt đường"),
@@ -436,20 +427,35 @@ def compute_priority_assessment(
         )
 
     # Sắp xếp giảm dần theo điểm nguy hiểm từng vùng (tie-break theo confidence)
-    scored_entries.sort(key=lambda pair: (pair[0], pair[1].confidence), reverse=True)
+    scored_entries.sort(key=lambda entry: (entry[0], entry[2].confidence), reverse=True)
 
     # Nếu Admin/Kỹ sư xác minh loại hư hỏng khác với nhãn chính AI nhận diện (nâng hoặc hạ loại),
-    # tính lại trọng số vùng hư hỏng chính theo đúng loại đã xác minh để điểm & công thức nhất quán.
-    if normalized_verified_type and scored_entries[0][1].damage_type != normalized_verified_type:
-        top_item = scored_entries[0][1]
-        reweighted_primary = DAMAGE_TYPE_BASE_WEIGHT.get(normalized_verified_type, 30.0) * _confidence_factor(
-            top_item.confidence
+    # cập nhật đồng bộ nhãn + điểm vùng chính rồi sắp xếp lại trước khi tính diện tích & tổ hợp.
+    if normalized_verified_type and scored_entries[0][2].damage_type != normalized_verified_type:
+        _, top_area_ratio, top_item = scored_entries[0]
+        updated_item = top_item.model_copy(
+            update={
+                "damage_type": normalized_verified_type,
+                "damage_label": DAMAGE_LABELS.get(normalized_verified_type, "Hư hỏng mặt đường"),
+            }
         )
-        scored_entries[0] = (reweighted_primary, top_item)
-        if normalized_verified_type not in distinct_types:
-            distinct_types[0] = normalized_verified_type
+        reweighted_primary = DAMAGE_TYPE_BASE_WEIGHT.get(normalized_verified_type, 30.0) * _confidence_factor(
+            updated_item.confidence
+        )
+        scored_entries[0] = (reweighted_primary, top_area_ratio, updated_item)
+        scored_entries.sort(key=lambda entry: (entry[0], entry[2].confidence), reverse=True)
 
-    top_detections = [pair[1] for pair in scored_entries[:3]]
+    distinct_types: list[str] = []
+    weighted_area_sum = 0.0
+    has_valid_area = False
+    for _, area_ratio, item in scored_entries:
+        if item.damage_type not in distinct_types:
+            distinct_types.append(item.damage_type)
+        if area_ratio is not None and area_ratio > 0.0:
+            has_valid_area = True
+            weighted_area_sum += area_ratio * DAMAGE_TYPE_AREA_FACTOR.get(item.damage_type, 0.6)
+
+    top_detections = [entry[2] for entry in scored_entries[:3]]
 
     primary_points = scored_entries[0][0]
     area_points = (
@@ -459,7 +465,7 @@ def compute_priority_assessment(
     )
 
     multi_det_points = 0.0
-    for idx, (det_score, _) in enumerate(scored_entries[1 : 1 + len(MULTI_DETECTION_WEIGHTS)]):
+    for idx, (det_score, _, _) in enumerate(scored_entries[1 : 1 + len(MULTI_DETECTION_WEIGHTS)]):
         multi_det_points += det_score * MULTI_DETECTION_WEIGHTS[idx]
 
     distinct_set = set(distinct_types)

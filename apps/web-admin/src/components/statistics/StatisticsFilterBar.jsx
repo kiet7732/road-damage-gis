@@ -8,7 +8,7 @@ import {
 } from 'react-icons/fi';
 import Panel from '../Panel';
 import WebButton from '../WebButton';
-import { ALL_DISTRICTS, PRESETS } from '../../constants/statisticsConstants';
+import { PRESETS } from '../../constants/statisticsConstants';
 import { PROVINCE_OPTIONS } from '../../constants/userConstants';
 import { UI_COLORS } from '../../constants/statusColors';
 
@@ -23,7 +23,7 @@ export default function StatisticsFilterBar({
   activeProvince = '',
   onProvinceChange,
   managedProvince = '',
-  districtOptions = ALL_DISTRICTS,
+  districtOptions = [],
   activeDistrict,
   setSelectedDistrict,
   managedDistrict,

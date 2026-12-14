@@ -15,7 +15,7 @@ import {
 } from '../../services/dashboardService';
 import { exportReports, fetchAdminReports } from '../../services/reportAdminService';
 import ExportModal from '../../components/ExportModal';
-import { ALL_DISTRICTS, PRESETS, PROVINCE_DISTRICTS, formatLocalDateYmd, getPresetDates } from '../../constants/statisticsConstants';
+import { PRESETS, PROVINCE_DISTRICTS, formatLocalDateYmd, getPresetDates } from '../../constants/statisticsConstants';
 import StatisticsFilterBar from '../../components/statistics/StatisticsFilterBar';
 import StatisticsKpiCards from '../../components/statistics/StatisticsKpiCards';
 import DamageTypeDistributionCard from '../../components/statistics/DamageTypeDistributionCard';
@@ -49,18 +49,17 @@ export default function StatisticsPage() {
     };
   }, []);
 
-  // Đồng bộ managedProvince / managedDistrict nếu tài khoản bị khóa theo vùng
+  const [dynamicProvinceDistricts, setDynamicProvinceDistricts] = useState([]);
+
+  // Đồng bộ managedProvince / managedDistrict nếu tài khoản bị khóa theo vùng hoặc đổi phiên
   useEffect(() => {
-    if (managedProvince && selectedProvince !== managedProvince) {
-      setSelectedProvince(managedProvince);
-    }
-  }, [managedProvince, selectedProvince]);
+    setSelectedProvince(managedProvince || '');
+    setDynamicProvinceDistricts([]);
+  }, [managedProvince]);
 
   useEffect(() => {
-    if (managedDistrict && selectedDistrict !== managedDistrict) {
-      setSelectedDistrict(managedDistrict);
-    }
-  }, [managedDistrict, selectedDistrict]);
+    setSelectedDistrict(managedDistrict || '');
+  }, [managedDistrict]);
 
   const isSystemAdmin = !managedProvince && !managedDistrict;
   const activeProvince = managedProvince || selectedProvince || null;
@@ -69,8 +68,15 @@ export default function StatisticsPage() {
     if (!managedProvince) {
       return [];
     }
-    return PROVINCE_DISTRICTS[managedProvince] || [];
-  }, [managedProvince]);
+    const base = PROVINCE_DISTRICTS[managedProvince] || [];
+    const merged = [...base];
+    for (const d of dynamicProvinceDistricts) {
+      if (!merged.includes(d)) {
+        merged.push(d);
+      }
+    }
+    return merged;
+  }, [managedProvince, dynamicProvinceDistricts]);
 
   const handleProvinceChange = useCallback((nextProvince) => {
     if (managedProvince) return;
@@ -156,6 +162,19 @@ export default function StatisticsPage() {
 
   const topRoads = Array.isArray(adminStats?.top_roads) ? adminStats.top_roads : [];
   const wardStats = Array.isArray(adminStats?.ward_stats) ? adminStats.ward_stats : [];
+  const districtStats = Array.isArray(adminStats?.district_stats) ? adminStats.district_stats : [];
+
+  useEffect(() => {
+    if (!managedProvince || activeDistrict) {
+      return;
+    }
+    const discovered = districtStats
+      .map((item) => String(item?.name || item?.district || '').trim())
+      .filter((name) => name && !name.toLowerCase().includes('chưa xác định'));
+    if (discovered.length > 0) {
+      setDynamicProvinceDistricts(discovered);
+    }
+  }, [managedProvince, activeDistrict, districtStats]);
 
   const showTimedExportNotice = (message, tone = 'success') => {
     setExportNotice(message);

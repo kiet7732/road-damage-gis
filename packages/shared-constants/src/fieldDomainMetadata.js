@@ -414,9 +414,6 @@ export function computePriorityAssessment(reportOrAiResult, explicitFieldPriorit
   }
 
   const scoredEntries = [];
-  const distinctDamageTypes = [];
-  let weightedAreaSum = 0;
-  let hasValidArea = false;
 
   for (const det of rawDetections) {
     const conf = Number(det?.confidence ?? 0);
@@ -426,21 +423,14 @@ export function computePriorityAssessment(reportOrAiResult, explicitFieldPriorit
     const clampedConf = Math.max(0, Math.min(1, conf));
     const dType = String(det?.damage_type || det?.damageType || 'D40').trim().toUpperCase();
     const dMeta = getRoadDamageType(dType);
-    if (!distinctDamageTypes.includes(dType)) {
-      distinctDamageTypes.push(dType);
-    }
 
     const baseWeight = DAMAGE_TYPE_BASE_WEIGHT[dType] ?? 30.0;
     const detScore = baseWeight * getConfidenceFactor(clampedConf);
-
     const areaRatio = extractBboxAreaRatio(det, imageArea);
-    if (areaRatio !== null && areaRatio > 0) {
-      hasValidArea = true;
-      weightedAreaSum += areaRatio * (DAMAGE_TYPE_AREA_FACTOR[dType] ?? 0.6);
-    }
 
     scoredEntries.push({
       detScore,
+      areaRatio,
       item: {
         damageType: dType,
         damageLabel: dMeta?.label || 'Hư hỏng mặt đường',
@@ -552,13 +542,32 @@ export function computePriorityAssessment(reportOrAiResult, explicitFieldPriorit
   scoredEntries.sort((a, b) => b.detScore - a.detScore || b.item.confidence - a.item.confidence);
 
   if (normalizedVerifiedType && scoredEntries[0].item.damageType !== normalizedVerifiedType) {
-    const topItem = scoredEntries[0].item;
-    scoredEntries[0] = {
-      detScore: (DAMAGE_TYPE_BASE_WEIGHT[normalizedVerifiedType] ?? 30.0) * getConfidenceFactor(topItem.confidence),
-      item: topItem,
+    const topEntry = scoredEntries[0];
+    const verifiedMeta = getRoadDamageType(normalizedVerifiedType);
+    const updatedItem = {
+      ...topEntry.item,
+      damageType: normalizedVerifiedType,
+      damageLabel: verifiedMeta?.label || 'Hư hỏng mặt đường',
     };
-    if (!distinctDamageTypes.includes(normalizedVerifiedType)) {
-      distinctDamageTypes[0] = normalizedVerifiedType;
+    scoredEntries[0] = {
+      detScore: (DAMAGE_TYPE_BASE_WEIGHT[normalizedVerifiedType] ?? 30.0) * getConfidenceFactor(updatedItem.confidence),
+      areaRatio: topEntry.areaRatio,
+      item: updatedItem,
+    };
+    scoredEntries.sort((a, b) => b.detScore - a.detScore || b.item.confidence - a.item.confidence);
+  }
+
+  const distinctDamageTypes = [];
+  let weightedAreaSum = 0;
+  let hasValidArea = false;
+  for (const entry of scoredEntries) {
+    const dType = entry.item.damageType;
+    if (!distinctDamageTypes.includes(dType)) {
+      distinctDamageTypes.push(dType);
+    }
+    if (entry.areaRatio !== null && entry.areaRatio > 0) {
+      hasValidArea = true;
+      weightedAreaSum += entry.areaRatio * (DAMAGE_TYPE_AREA_FACTOR[dType] ?? 0.6);
     }
   }
 
