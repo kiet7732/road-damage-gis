@@ -91,14 +91,21 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
   }, []);
 
   const handleChangePassword = async () => {
+    if (isSubmittingPwd) {
+      return;
+    }
     setPwdError('');
     setPwdSuccess('');
 
-    if (!currentPassword) {
+    if (!currentPassword || !currentPassword.trim()) {
       setPwdError('Vui lòng nhập mật khẩu hiện tại.');
       return;
     }
-    if (!newPassword || newPassword.length < 6) {
+    if (!newPassword || !newPassword.trim()) {
+      setPwdError('Mật khẩu mới không được chỉ chứa khoảng trắng.');
+      return;
+    }
+    if (newPassword.length < 6) {
       setPwdError('Mật khẩu mới phải có tối thiểu 6 ký tự.');
       return;
     }
@@ -114,6 +121,7 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
     setIsSubmittingPwd(true);
     try {
       await changeMobilePassword({ currentPassword, newPassword });
+      if (!isMountedRef.current) return;
       setPwdSuccess('Đổi mật khẩu thành công!');
       setCurrentPassword('');
       setNewPassword('');
@@ -128,9 +136,12 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
         }
       }, 1500);
     } catch (err: any) {
+      if (!isMountedRef.current) return;
       setPwdError(err?.message || 'Có lỗi xảy ra khi đổi mật khẩu.');
     } finally {
-      setIsSubmittingPwd(false);
+      if (isMountedRef.current) {
+        setIsSubmittingPwd(false);
+      }
     }
   };
   const errorMessage = useMemo(
@@ -138,12 +149,16 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
     [reportState.error, userState.error],
   );
   const isRefreshing = userState.isRefreshing || reportState.isRefreshing;
-  const processingUpdateCount = useMemo(
-    () =>
-      (reportState.data ?? []).filter(hasMeaningfulProcessingUpdate).length +
-      Number(notificationState.data?.unread_count ?? 0),
-    [notificationState.data?.unread_count, reportState.data],
-  );
+  const processingUpdateCount = useMemo(() => {
+    const unreadNotifs = Number(notificationState.data?.unread_count ?? 0);
+    if (unreadNotifs > 0) {
+      return unreadNotifs;
+    }
+    if ((notificationState.data?.total_count ?? 0) > 0) {
+      return 0;
+    }
+    return (reportState.data ?? []).filter(hasMeaningfulProcessingUpdate).length;
+  }, [notificationState.data?.total_count, notificationState.data?.unread_count, reportState.data]);
 
   const reloadProfileData = useCallback(async (mode: 'initial' | 'refresh' = 'refresh') => {
     await Promise.all([

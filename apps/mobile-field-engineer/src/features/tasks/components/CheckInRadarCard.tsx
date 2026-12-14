@@ -53,7 +53,9 @@ export default function CheckInRadarCard({
             ? '⛔ PHÁT HIỆN ĐỊNH VỊ GIẢ LẬP (MOCK LOCATION)'
             : livePosition.quality === 'valid'
               ? '🎯 ĐÃ TRONG BÁN KÍNH HỢP LỆ (≤ 30M)'
-              : `⛔ NGOÀI BÁN KÍNH CHO PHÉP (${Math.round(livePosition.distanceMeters)}M > 30M)`}
+              : livePosition.distanceMeters <= 30 && livePosition.accuracy > 25
+                ? `⚠️ SAI SỐ GPS QUÁ LỚN (±${Math.round(livePosition.accuracy)}M > 25M)`
+                : `⛔ NGOÀI BÁN KÍNH CHO PHÉP (${Math.round(livePosition.distanceMeters)}M > 30M)`}
       </Text>
     </View>
   );

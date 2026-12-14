@@ -7,6 +7,7 @@ import { ReportCardSkeleton } from '../../components/Skeleton';
 import StateMessage from '../../components/StateMessage';
 import StatusBadge from '../../components/StatusBadge';
 import { colors, radius, spacing } from '../../constants/theme';
+import { clearAsyncDataCache } from '../../hooks/useAsyncData';
 import {
   fetchReportHistory,
   fetchUserNotifications,
@@ -45,6 +46,8 @@ export default function ProcessingUpdatesScreen({ navigation }: ProcessingUpdate
   const [error, setError] = useState('');
   const isMountedRef = useRef(true);
   const latestRequestIdRef = useRef(0);
+  const markingIdsRef = useRef<Set<number>>(new Set());
+  const markingAllRef = useRef(false);
 
   const loadReports = useCallback(async (mode: 'initial' | 'refresh' = 'initial') => {
     const requestId = latestRequestIdRef.current + 1;
@@ -88,28 +91,48 @@ export default function ProcessingUpdatesScreen({ navigation }: ProcessingUpdate
   }, []);
 
   const handleMarkNotificationRead = useCallback(async (notificationId: number) => {
+    if (markingIdsRef.current.has(notificationId)) {
+      return;
+    }
+    markingIdsRef.current.add(notificationId);
     try {
       await markNotificationAsRead(notificationId);
-      setNotifications((prev) =>
-        prev.map((item) => (item.id === notificationId ? { ...item, is_read: true } : item)),
-      );
-      setUnreadCount((prev) => Math.max(0, prev - 1));
+      clearAsyncDataCache('user_notifications');
+      if (!isMountedRef.current) return;
+      setNotifications((prev) => {
+        const target = prev.find((item) => item.id === notificationId);
+        if (target && !target.is_read) {
+          setUnreadCount((count) => Math.max(0, count - 1));
+        }
+        return prev.map((item) => (item.id === notificationId ? { ...item, is_read: true } : item));
+      });
     } catch {
       // Ignore transient mark-read errors.
+    } finally {
+      markingIdsRef.current.delete(notificationId);
     }
   }, []);
 
   const handleMarkAllRead = useCallback(async () => {
+    if (markingAllRef.current) {
+      return;
+    }
+    markingAllRef.current = true;
     try {
       await markAllNotificationsAsRead();
+      clearAsyncDataCache('user_notifications');
+      if (!isMountedRef.current) return;
       setNotifications((prev) => prev.map((item) => ({ ...item, is_read: true })));
       setUnreadCount(0);
     } catch {
       // Ignore transient mark-all errors.
+    } finally {
+      markingAllRef.current = false;
     }
   }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     void loadReports();
 
     return () => {
@@ -191,6 +214,10 @@ export default function ProcessingUpdatesScreen({ navigation }: ProcessingUpdate
                     onPress={() => {
                       if (!notif.is_read) {
                         void handleMarkNotificationRead(notif.id);
+                      }
+                      const linkedReportId = notif.metadata?.report_id;
+                      if (typeof linkedReportId === 'string' && linkedReportId.trim()) {
+                        navigation.navigate('ReportDetailScreen', { reportId: linkedReportId });
                       }
                     }}
                     style={[

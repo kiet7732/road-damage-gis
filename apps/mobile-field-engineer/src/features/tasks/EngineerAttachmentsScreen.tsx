@@ -150,11 +150,14 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
     setIsCameraOpen(true);
   };
 
+  const uploadLockRef = useRef(false);
+
   const handleUploadAttachment = async () => {
-    if (!task || !capturedPhotoUri || isUploading) {
+    if (!task || !capturedPhotoUri || uploadLockRef.current || isUploading) {
       return;
     }
 
+    uploadLockRef.current = true;
     setIsUploading(true);
     setError('');
     try {
@@ -177,6 +180,7 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
         setError(uploadError instanceof Error ? uploadError.message : getFieldEngineerUiLabel('attachmentsUploadError'));
       }
     } finally {
+      uploadLockRef.current = false;
       if (isMountedRef.current) {
         setIsUploading(false);
       }

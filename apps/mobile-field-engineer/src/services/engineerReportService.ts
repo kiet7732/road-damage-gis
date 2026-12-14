@@ -139,6 +139,7 @@ export type EngineerCheckInPayload = {
   source?: string;
   isMocked?: boolean;
   distanceMeters?: number | null;
+  locationRecordedAt?: string | null;
 };
 
 export type EngineerSurveyPayload = {
@@ -704,6 +705,7 @@ export async function checkInEngineerTask(
       source: payload.source ?? 'gps_live',
       is_mocked: payload.isMocked ?? false,
       distance_meters: payload.distanceMeters ?? null,
+      location_recorded_at: payload.locationRecordedAt ?? null,
     }, {
       suppressGlobalError: true,
     });
@@ -876,13 +878,16 @@ export function getEngineerHistorySemanticMeta(task: EngineerTask): EngineerTask
 }
 
 export function canUploadEngineerAttachment(task: EngineerTask): boolean {
+  const normalizedStatus = (task.status || '').toLowerCase();
+  if (normalizedStatus === 'repaired' || normalizedStatus === 'rejected') {
+    return false;
+  }
   return Boolean(
     task.canReleaseClaim ||
     task.canCheckIn ||
     task.canSubmitSurvey ||
     task.checkedInAt ||
-    task.surveyStartedAt ||
-    task.surveyCompletedAt,
+    task.surveyStartedAt,
   );
 }
 
@@ -947,21 +952,25 @@ export type EngineerNotificationListResult = {
 };
 
 export async function fetchEngineerNotifications(limit = 50): Promise<EngineerNotificationListResult> {
-  const response = await api.get<EngineerNotificationListResult>('/notifications', {
+  const response = await api.get<EngineerNotificationListResult & { total_count?: number }>('/notifications', {
     params: { limit },
     suppressGlobalError: true,
   });
   return {
     items: Array.isArray(response?.items) ? response.items : [],
-    total: Number(response?.total ?? 0),
+    total: Number(response?.total_count ?? response?.total ?? 0),
     unread_count: Number(response?.unread_count ?? 0),
   };
 }
 
 export async function markEngineerNotificationAsRead(notificationId: number): Promise<void> {
-  await api.patch(`/notifications/${encodeURIComponent(String(notificationId))}/read`, {});
+  await api.patch(
+    `/notifications/${encodeURIComponent(String(notificationId))}/read`,
+    {},
+    { suppressGlobalError: true },
+  );
 }
 
 export async function markAllEngineerNotificationsAsRead(): Promise<void> {
-  await api.patch('/notifications/read-all', {});
+  await api.post('/notifications/read-all', {}, { suppressGlobalError: true });
 }

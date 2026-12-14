@@ -39,6 +39,7 @@ export default function EngineerSurveyScreen({ route, navigation }: Props) {
   const hasLoadedRef = useRef(false);
   const hasHydratedFormRef = useRef(false);
   const isMountedRef = useRef(true);
+  const saveLockRef = useRef(false);
 
   const [verifiedDamageType, setVerifiedDamageType] = useState<DamageTypeCode | null>(null);
   const [severity, setSeverity] = useState('');
@@ -107,10 +108,10 @@ export default function EngineerSurveyScreen({ route, navigation }: Props) {
     return Boolean(verifiedDamageType && severity.trim() && priority.trim());
   }, [priority, severity, verifiedDamageType]);
   const hasCheckedIn = Boolean(task?.checkedInAt);
-  const canSubmitFinalSurvey = canSubmitSurvey && hasCheckedIn;
+  const canSubmitFinalSurvey = Boolean(task?.canSubmitSurvey) && canSubmitSurvey && hasCheckedIn;
 
   const handleSaveSurvey = async (submit: boolean) => {
-    if (!task || isSaving) {
+    if (!task || saveLockRef.current || isSaving) {
       return;
     }
 
@@ -119,27 +120,38 @@ export default function EngineerSurveyScreen({ route, navigation }: Props) {
       return;
     }
 
+    if (submit && !task.canSubmitSurvey) {
+      setError('Phiếu khảo sát này không còn ở trạng thái cho phép nộp.');
+      return;
+    }
+
     if (submit && !canSubmitSurvey) {
       setError('Vui lòng chọn đầy đủ: Loại hư hỏng, Mức độ và Mức ưu tiên.');
       return;
     }
 
+    saveLockRef.current = true;
     setIsSaving(true);
     setError('');
 
     if (submit) {
       try {
         const liveLocation = await getDeviceCurrentLocation();
+        if (!isMountedRef.current) return;
         if (liveLocation.isMocked) {
           setError(
             'Cảnh báo: Phát hiện thiết bị đang bật chế độ định vị giả lập (Mock Location). Vui lòng tắt các ứng dụng can thiệp GPS để tiếp tục tác nghiệp.',
           );
+          saveLockRef.current = false;
           setIsSaving(false);
           return;
         }
       } catch (locErr) {
-        setError(locErr instanceof Error ? locErr.message : 'Không thể xác thực toạ độ thiết bị.');
-        setIsSaving(false);
+        if (isMountedRef.current) {
+          setError(locErr instanceof Error ? locErr.message : 'Không thể xác thực toạ độ thiết bị.');
+          setIsSaving(false);
+        }
+        saveLockRef.current = false;
         return;
       }
     }
@@ -152,15 +164,21 @@ export default function EngineerSurveyScreen({ route, navigation }: Props) {
         note: noteDraft,
         submit,
       });
+      if (!isMountedRef.current) return;
       setTask(updatedTask);
 
       if (submit) {
         navigation.replace('EngineerTaskDetail', { reportId: task.id });
       }
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Không thể lưu phiếu khảo sát.');
+      if (isMountedRef.current) {
+        setError(saveError instanceof Error ? saveError.message : 'Không thể lưu phiếu khảo sát.');
+      }
     } finally {
-      setIsSaving(false);
+      saveLockRef.current = false;
+      if (isMountedRef.current) {
+        setIsSaving(false);
+      }
     }
   };
 
