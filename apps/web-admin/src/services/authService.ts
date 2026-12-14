@@ -1,6 +1,7 @@
 import {
   ApiClientError,
   api,
+  setAuthLogoutInProgress,
 } from '../../../../packages/api-client/src';
 import {
   WEB_ADMIN_AUTH_CONTEXT_HEADER,
@@ -121,6 +122,14 @@ export const getLoginErrorMessage = (error: unknown): string => {
       );
     }
 
+    if (error.status === 429) {
+      return error.message || 'Bạn đã đăng nhập sai quá nhiều lần. Vui lòng chờ một lát rồi thử lại.';
+    }
+
+    if (error.status === 422) {
+      return error.message || 'Thông tin đăng nhập không hợp lệ. Vui lòng kiểm tra lại email và mật khẩu.';
+    }
+
     if (error.status && error.status >= 500) {
       return 'Máy chủ đang tạm gián đoạn. Vui lòng thử lại sau.';
     }
@@ -149,6 +158,22 @@ export const loginAdmin = async (payload: LoginPayload): Promise<AdminSession> =
   );
 
   if (!response.user || !isAllowedAdminRole(response.user.role)) {
+    try {
+      await api.post(
+        '/auth/logout',
+        {},
+        {
+          skipAuth: true,
+          suppressGlobalError: true,
+          withCredentials: true,
+          headers: {
+            [WEB_ADMIN_AUTH_CONTEXT_HEADER]: WEB_ADMIN_AUTH_CONTEXT_VALUE,
+          },
+        },
+      );
+    } catch {
+      // Bỏ qua lỗi thu hồi phiên tạm thời.
+    }
     throw new ApiClientError({
       message:
         'Tài khoản này là tài khoản Ứng dụng Di động (Người dân/Kỹ sư), không được phép đăng nhập vào Web Quản lý. Vui lòng sử dụng Ứng dụng Di động.',
@@ -191,17 +216,23 @@ export const fetchCurrentAdminUser = async (skipRetry = false): Promise<AdminUse
   return user;
 };
 
-export const logoutAdmin = async (): Promise<void> => {
+export const clearAdminClientState = (): void => {
   clearMapAdminCaches();
   notifyAdminAuthChanged(null);
   if (typeof window !== 'undefined') {
     localStorage.removeItem('rd_admin_session');
   }
+};
+
+export const logoutAdmin = async (): Promise<void> => {
+  setAuthLogoutInProgress(true);
+  clearAdminClientState();
   try {
     await api.post(
       '/auth/logout',
       {},
       {
+        skipAuth: true,
         suppressGlobalError: true,
         withCredentials: true,
         headers: {
@@ -211,6 +242,8 @@ export const logoutAdmin = async (): Promise<void> => {
     );
   } catch {
     // Không chặn logout phía client.
+  } finally {
+    setAuthLogoutInProgress(false);
   }
 };
 
@@ -239,15 +272,12 @@ export const changeAdminPassword = async (payload: ChangePasswordPayload): Promi
 export const bootstrapAdminSession =
   async (): Promise<AdminSessionBootstrapResult> => {
   try {
-    const user = await fetchCurrentAdminUser(true);
+    const user = await fetchCurrentAdminUser(false);
     if (typeof window !== 'undefined') {
       localStorage.setItem('rd_admin_session', 'true');
     }
     return { status: 'authenticated', user };
   } catch (error) {
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('rd_admin_session');
-    }
     if (error instanceof ApiClientError) {
       if (error.code === 'NETWORK_ERROR') {
         return {
@@ -264,6 +294,18 @@ export const bootstrapAdminSession =
             'Máy chủ phản hồi chậm nên chưa thể kiểm tra phiên đăng nhập. Vui lòng thử lại sau ít phút.',
         };
       }
+
+      if (error.code === 'SERVER_ERROR' || (error.status !== undefined && error.status >= 500)) {
+        return {
+          status: 'retry_required',
+          message:
+            'Máy chủ đang tạm bảo trì hoặc khởi động lại. Phiên đăng nhập của bạn vẫn được giữ — vui lòng bấm Thử lại sau giây lát.',
+        };
+      }
+    }
+
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('rd_admin_session');
     }
 
     return { status: 'unauthenticated' };

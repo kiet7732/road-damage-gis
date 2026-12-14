@@ -52,6 +52,7 @@ def mark_notification_read(
 
 
 @router.post("/read-all", response_model=MarkNotificationsReadResponse)
+@router.patch("/read-all", response_model=MarkNotificationsReadResponse)
 def mark_all_notifications_read(
     current_user: AuthUser = Depends(get_current_user),
     repository: NotificationRepository = Depends(get_notification_repository),

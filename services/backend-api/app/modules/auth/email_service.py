@@ -71,7 +71,9 @@ def send_password_reset_otp_email(
     Gửi email chứa mã OTP khôi phục mật khẩu trực tiếp tới hộp thư Gmail của người dùng.
     """
     logger.info(
-        f"[AUTH OTP] Bắt đầu gửi mã OTP {otp_code} tới hộp thư Gmail: {email} (Hiệu lực: {expires_in_minutes} phút)"
+        "[AUTH OTP] Bắt đầu gửi mã OTP tới email: %s (Hiệu lực: %s phút)",
+        email,
+        expires_in_minutes,
     )
 
     import os
@@ -81,13 +83,16 @@ def send_password_reset_otp_email(
         or bool(os.environ.get("PYTEST_CURRENT_TEST"))
     )
 
+    if is_test_environment:
+        logger.info("[AUTH OTP] Môi trường kiểm thử tự động (Unit Test): Bỏ qua gửi SMTP thực tế.")
+        return True
+
     if not (settings.smtp_host and settings.smtp_user and settings.smtp_password):
-        if is_test_environment:
-            logger.info("[AUTH OTP] Môi trường kiểm thử tự động (Unit Test): Bỏ qua gửi SMTP thực tế.")
-            return True
+        logger.error(
+            "[AUTH OTP] Thiếu cấu hình SMTP_HOST/SMTP_USER/SMTP_PASSWORD trong môi trường vận hành."
+        )
         raise EmailDeliveryError(
-            "Máy chủ chưa được cấu hình tài khoản gửi thư Gmail (SMTP). "
-            "Vui lòng thiết lập SMTP_HOST, SMTP_USER, SMTP_PASSWORD trong file .env."
+            "Dịch vụ gửi email tạm thời chưa sẵn sàng. Vui lòng liên hệ quản trị viên."
         )
 
     try:
@@ -120,11 +125,10 @@ def send_password_reset_otp_email(
                 server.login(settings.smtp_user, settings.smtp_password)
                 server.sendmail(settings.smtp_from_email or settings.smtp_user, [email], msg.as_string())
 
-        logger.info(f"[AUTH OTP] Đã gửi mã xác nhận thành công tới hòm thư Gmail: {email}")
+        logger.info("[AUTH OTP] Đã gửi mã xác nhận thành công tới email: %s", email)
         return True
     except Exception as e:
-        logger.error(f"[AUTH OTP] Gửi thư tới {email} thất bại: {e}")
+        logger.error("[AUTH OTP] Gửi thư tới %s thất bại: %s", email, e)
         raise EmailDeliveryError(
-            f"Không thể gửi email xác nhận tới {email}. "
-            f"Lỗi kết nối máy chủ gửi thư: {e}"
+            "Không thể gửi email xác nhận lúc này do lỗi kết nối máy chủ thư. Vui lòng thử lại sau ít phút."
         ) from e

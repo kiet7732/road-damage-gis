@@ -34,7 +34,9 @@ class NotificationRepository:
     ) -> UserNotificationItem:
         now_utc = datetime.now(timezone.utc)
         now_iso = now_utc.isoformat()
-        payload = metadata or {}
+        payload = dict(metadata or {})
+        if deduplicate_key is not None and "deduplicate_key" not in payload:
+            payload["deduplicate_key"] = str(deduplicate_key)
 
         if deduplicate_window_seconds > 0:
             existing = self._find_recent_duplicate(
@@ -126,7 +128,11 @@ class NotificationRepository:
             if created_dt is None or created_dt < since_dt:
                 continue
             if deduplicate_key is not None:
-                row_key = str(item.metadata.get("restriction_id") or "")
+                row_key = str(
+                    item.metadata.get("deduplicate_key")
+                    or item.metadata.get("restriction_id")
+                    or ""
+                )
                 if row_key != str(deduplicate_key):
                     continue
             return item

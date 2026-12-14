@@ -1,9 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Keyboard,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -41,19 +39,22 @@ export default function UnifiedLoginScreen({ onLogin, onRegisterPress, expectedA
   const [submitError, setSubmitError] = useState('');
   const [successNotice, setSuccessNotice] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
   const [showForgotModal, setShowForgotModal] = useState(false);
 
   const { width, height } = useWindowDimensions();
   const scrollRef = useRef<ScrollView | null>(null);
   const cardRef = useRef<View | null>(null);
   const passwordInputRef = useRef<TextInput | null>(null);
+  const isMountedRef = useRef(true);
 
   const compact = width < 370 || height < 700;
-  const isFormReady = useMemo(
-    () => email.trim().length > 0 && password.length >= 6,
-    [email, password],
-  );
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const validateForm = (): boolean => {
     const trimmedEmail = email.trim();
@@ -72,6 +73,9 @@ export default function UnifiedLoginScreen({ onLogin, onRegisterPress, expectedA
 
     if (!password) {
       setPasswordError('Vui lòng nhập mật khẩu.');
+      isValid = false;
+    } else if (!password.trim()) {
+      setPasswordError('Mật khẩu không được chỉ chứa khoảng trắng.');
       isValid = false;
     } else if (password.length < 6) {
       setPasswordError('Mật khẩu phải có ít nhất 6 ký tự.');
@@ -97,27 +101,22 @@ export default function UnifiedLoginScreen({ onLogin, onRegisterPress, expectedA
         },
         expectedAppRole ? { expectedAppRole } : undefined,
       );
+      if (!isMountedRef.current) return;
       onLogin?.(session.user);
     } catch (error) {
+      if (!isMountedRef.current) return;
       setSubmitError(getLoginErrorMessage(error));
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
-
-  useEffect(() => {
-    const showSub = Keyboard.addListener('keyboardDidShow', () => setIsKeyboardVisible(true));
-    const hideSub = Keyboard.addListener('keyboardDidHide', () => setIsKeyboardVisible(false));
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardView}
       >
         <ScrollView
@@ -268,7 +267,7 @@ export default function UnifiedLoginScreen({ onLogin, onRegisterPress, expectedA
             <View style={styles.actionRow}>
               <AppButton
                 accessibilityLabel="Đăng nhập hệ thống"
-                disabled={isSubmitting || !isFormReady}
+                disabled={isSubmitting}
                 icon={isSubmitting ? <ActivityIndicator color="#FFFFFF" size="small" /> : undefined}
                 label={isSubmitting ? 'ĐANG XÁC THỰC...' : 'ĐĂNG NHẬP HỆ THỐNG'}
                 onPress={handleLogin}

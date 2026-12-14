@@ -229,3 +229,126 @@ class ChangePasswordWorkflowTests(unittest.TestCase):
                 },
             )
             self.assertEqual(reg_res.status_code, 409, reg_res.text)
+
+    def test_whitespace_passwords_and_missing_change_password_fields_return_422(self) -> None:
+        reg_blank = self.client.post(
+            "/api/auth/register",
+            json={
+                "fullName": "Blank Pass User",
+                "email": "blank.pass@roadgis.local",
+                "password": "      ",
+            },
+        )
+        self.assertEqual(reg_blank.status_code, 422, reg_blank.text)
+
+        login_blank = self.client.post(
+            "/api/auth/login",
+            json={"email": "reporter.cp@roadgis.local", "password": "      "},
+            headers={"X-Auth-Context": "mobile-app"},
+        )
+        self.assertEqual(login_blank.status_code, 422, login_blank.text)
+
+        token = self._login("reporter.cp@roadgis.local", "Citizen@Old123", context="mobile-app")
+        missing_change = self.client.post(
+            "/api/auth/change-password",
+            json={},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertEqual(missing_change.status_code, 422, missing_change.text)
+
+        blank_change = self.client.post(
+            "/api/auth/change-password",
+            json={"currentPassword": "Citizen@Old123", "newPassword": "      "},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertEqual(blank_change.status_code, 422, blank_change.text)
+
+    def test_login_brute_force_rate_limit_blocks_after_threshold(self) -> None:
+        from app.modules.auth.router import LOGIN_MAX_FAILED_ATTEMPTS, _reset_login_rate_limits
+
+        _reset_login_rate_limits()
+        try:
+            for _ in range(LOGIN_MAX_FAILED_ATTEMPTS):
+                res = self.client.post(
+                    "/api/auth/login",
+                    json={"email": "reporter.cp@roadgis.local", "password": "WrongPassword@999"},
+                    headers={"X-Auth-Context": "mobile-app"},
+                )
+                self.assertEqual(res.status_code, 401, res.text)
+
+            blocked = self.client.post(
+                "/api/auth/login",
+                json={"email": "reporter.cp@roadgis.local", "password": "Citizen@Old123"},
+                headers={"X-Auth-Context": "mobile-app"},
+            )
+            self.assertEqual(blocked.status_code, 429, blocked.text)
+            self.assertIn("quá nhiều lần", blocked.text)
+        finally:
+            _reset_login_rate_limits()
+
+    def test_change_password_revokes_older_tokens_and_returns_rotated_tokens(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        import jwt
+        from app.config import get_settings
+
+        token = self._login("reporter.cp@roadgis.local", "Citizen@Old123", context="mobile-app")
+
+        # Short wrong currentPassword should return clean 400 (not English 422)
+        short_wrong = self.client.post(
+            "/api/auth/change-password",
+            json={"currentPassword": "123", "newPassword": "Citizen@Rotated123"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertEqual(short_wrong.status_code, 400, short_wrong.text)
+
+        # Simulate an older token issued on another device 10 seconds ago
+        settings = get_settings()
+        old_iat = int((datetime.now(timezone.utc) - timedelta(seconds=10)).timestamp())
+        old_device_token = jwt.encode(
+            {
+                "sub": "usr-reporter-1",
+                "email": "reporter.cp@roadgis.local",
+                "role": "reporter",
+                "type": "access",
+                "iat": old_iat,
+                "exp": old_iat + 3600,
+            },
+            settings.jwt_secret_key,
+            algorithm=settings.jwt_algorithm,
+        )
+
+        res = self.client.post(
+            "/api/auth/change-password",
+            json={"currentPassword": "Citizen@Old123", "newPassword": "Citizen@Rotated123"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertTrue(body.get("accessToken"))
+        self.assertTrue(body.get("refreshToken"))
+
+        # Rotated token works immediately
+        me_ok = self.client.get(
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {body['accessToken']}"},
+        )
+        self.assertEqual(me_ok.status_code, 200, me_ok.text)
+
+        # Older device token is revoked (401)
+        me_revoked = self.client.get(
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {old_device_token}"},
+        )
+        self.assertEqual(me_revoked.status_code, 401, me_revoked.text)
+
+        # Both POST and PATCH /api/notifications/read-all succeed
+        post_read = self.client.post(
+            "/api/notifications/read-all",
+            headers={"Authorization": f"Bearer {body['accessToken']}"},
+        )
+        self.assertEqual(post_read.status_code, 200, post_read.text)
+        patch_read = self.client.patch(
+            "/api/notifications/read-all",
+            headers={"Authorization": f"Bearer {body['accessToken']}"},
+        )
+        self.assertEqual(patch_read.status_code, 200, patch_read.text)

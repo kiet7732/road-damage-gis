@@ -1,4 +1,4 @@
-import { CSSProperties, FormEvent, useState } from 'react';
+import { CSSProperties, FormEvent, useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { FiShield, FiEye, FiEyeOff, FiAlertCircle } from 'react-icons/fi';
 import WebButton from '../../components/WebButton';
@@ -31,6 +31,14 @@ export default function LoginPage({ isAuthenticated, onLogin }: LoginPageProps) 
   const [passwordError, setPasswordError] = useState('');
   const [submitError, setSubmitError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   if (isAuthenticated) {
     return <Navigate to={redirectTo} replace />;
@@ -55,6 +63,9 @@ export default function LoginPage({ isAuthenticated, onLogin }: LoginPageProps) 
     if (!password) {
       setPasswordError('Vui lòng nhập mật khẩu.');
       isValid = false;
+    } else if (!password.trim()) {
+      setPasswordError('Mật khẩu không được chỉ chứa khoảng trắng.');
+      isValid = false;
     } else if (password.length < 6) {
       setPasswordError('Mật khẩu phải có ít nhất 6 ký tự.');
       isValid = false;
@@ -77,11 +88,15 @@ export default function LoginPage({ isAuthenticated, onLogin }: LoginPageProps) 
         email: email.trim(),
         password,
       });
+      if (!isMountedRef.current) return;
       onLogin();
     } catch (error) {
+      if (!isMountedRef.current) return;
       setSubmitError(getLoginErrorMessage(error));
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -114,6 +129,7 @@ export default function LoginPage({ isAuthenticated, onLogin }: LoginPageProps) 
               id="admin-email"
               autoComplete="email"
               disabled={isSubmitting}
+              maxLength={160}
               onFocus={() => setFocusedField('email')}
               onBlur={() => setFocusedField(null)}
               onChange={(event) => {
@@ -148,6 +164,7 @@ export default function LoginPage({ isAuthenticated, onLogin }: LoginPageProps) 
                 id="admin-password"
                 autoComplete="current-password"
                 disabled={isSubmitting}
+                maxLength={120}
                 onFocus={() => setFocusedField('password')}
                 onBlur={() => setFocusedField(null)}
                 onChange={(event) => {
