@@ -25,17 +25,12 @@ export default function UserReportHistoryModal({
   onViewReportDetail,
 }) {
   const [page, setPage] = useState(1);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [historyMode, setHistoryMode] = useState('reporter');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (isOpen && selectedUser?.id) {
-      setPage(1);
-    }
-  }, [isOpen, selectedUser?.id]);
 
   useEffect(() => {
     if (!isOpen || !selectedUser?.id) {
@@ -68,7 +63,7 @@ export default function UserReportHistoryModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, selectedUser?.id, page]);
+  }, [isOpen, selectedUser?.id, page, reloadNonce]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -147,6 +142,13 @@ export default function UserReportHistoryModal({
             <div style={styles.stateBox}>
               <FiAlertCircle size={22} color="#DC2626" />
               <span style={{ color: '#DC2626' }}>{error}</span>
+              <button
+                type="button"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                style={styles.pageBtn}
+              >
+                Thử lại
+              </button>
             </div>
           ) : items.length === 0 ? (
             <div style={styles.stateBox}>
@@ -180,12 +182,20 @@ export default function UserReportHistoryModal({
                   <div key={report.id} style={styles.itemRow}>
                     <div style={styles.thumbWrap}>
                       {thumbSrc ? (
-                        <img
-                          src={thumbSrc}
-                          alt={`#${report.id}`}
-                          style={styles.thumbImg}
-                          loading="lazy"
-                        />
+                        <>
+                          <img
+                            src={thumbSrc}
+                            alt={`#${report.id}`}
+                            style={styles.thumbImg}
+                            loading="lazy"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                              const fallback = e.currentTarget.nextElementSibling;
+                              if (fallback) fallback.style.display = 'inline';
+                            }}
+                          />
+                          <span style={{ ...styles.thumbFallback, display: 'none' }}>N/A</span>
+                        </>
                       ) : (
                         <span style={styles.thumbFallback}>N/A</span>
                       )}

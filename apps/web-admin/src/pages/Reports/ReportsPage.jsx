@@ -11,6 +11,7 @@ import { useAuth } from '../../hooks/useAuth';
 import {
   deleteAdminReport,
   fetchAdminReports,
+  getReportDeleteErrorMessage,
   getReportListErrorMessage,
 } from '../../services/reportAdminService';
 
@@ -185,7 +186,11 @@ export default function ReportsPage({ mode = 'all' }) {
         setReloadKey((value) => value + 1);
       }
     } catch (requestError) {
-      showToast(getReportListErrorMessage(requestError), 'error');
+      showToast(getReportDeleteErrorMessage(requestError), 'error');
+      if (requestError?.status === 404) {
+        setPendingDeleteReport(null);
+        setReloadKey((value) => value + 1);
+      }
     } finally {
       setIsDeletingReport(false);
     }

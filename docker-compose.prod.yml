@@ -45,8 +45,13 @@ services:
       APP_NAME: "Road Damage AI Service"
       APP_ENV: production
       AI_MODEL_PATH: ./models/best_26s_rdd_vn.pt
-      AI_IMAGE_SIZE: 640
-      AI_CONFIDENCE_THRESHOLD: 0.15
+      AI_IMAGE_SIZE: 960
+      AI_CONFIDENCE_THRESHOLD: 0.20
+      AI_IOU_THRESHOLD: 0.35
+      AI_AGNOSTIC_NMS: "true"
+      AI_CONTAINMENT_THRESHOLD: 0.70
+      AI_MIN_BOX_AREA_RATIO: 0.0008
+      AI_MAX_DETECTIONS: 5
       AI_INFERENCE_TIMEOUT_SECONDS: 25
       AI_DEVICE: cpu
       OMP_NUM_THREADS: 2
