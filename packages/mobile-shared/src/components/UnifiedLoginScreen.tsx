@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -133,9 +134,12 @@ export default function UnifiedLoginScreen({ onLogin, onRegisterPress, expectedA
           <View ref={cardRef} style={styles.card}>
             {/* Header / Brand */}
             <View style={styles.headerBox}>
-              <View style={styles.iconCircle}>
-                <AppIcon name="shield-checkmark" size={28} color={colors.primary} containerSize={40} />
-              </View>
+              <Image
+                source={require('../../../../assets/icon.png')}
+                style={styles.brandLogo}
+                resizeMode="cover"
+                accessibilityLabel="Logo Road Damage GIS"
+              />
               <View style={styles.badgeRow}>
                 <View style={styles.portalBadge}>
                   <Text style={styles.portalBadgeText}>CỔNG XÁC THỰC HỆ THỐNG</Text>
@@ -386,14 +390,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  iconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: '#EEF5FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 2,
+  brandLogo: {
+    width: 68,
+    height: 68,
+    borderRadius: 18,
+    backgroundColor: '#E6F4FE',
+    marginBottom: 4,
     borderWidth: 1,
     borderColor: '#DBEAFE',
   },

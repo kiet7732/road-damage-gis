@@ -23,7 +23,7 @@ export default function Sidebar({ drawer = false, onClose }) {
   return (
     <aside className={drawer ? 'road-sidebar-drawer' : undefined} style={styles.sidebar}>
       <div style={styles.brand}>
-        <div style={styles.logoMark}>RD</div>
+        <img src="/logo.png" alt="Road Damage GIS" style={styles.logoMark} />
         <div style={styles.brandCopy}>
           <div style={styles.brandTitle}>Road Damage GIS</div>
           <div style={styles.brandSubtitle}>Admin Console</div>
@@ -91,12 +91,10 @@ const styles = {
     width: 44,
     height: 44,
     flex: '0 0 44px',
-    borderRadius: 14,
-    display: 'grid',
-    placeItems: 'center',
-    background: UI_COLORS.primary,
-    fontWeight: 900,
-    letterSpacing: 0.5,
+    borderRadius: 12,
+    objectFit: 'cover',
+    background: '#E6F4FE',
+    boxShadow: '0 4px 12px rgba(15, 23, 42, 0.25)',
   },
   brandTitle: {
     fontSize: 16,

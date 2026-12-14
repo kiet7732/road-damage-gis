@@ -1,6 +1,6 @@
 import { CSSProperties, FormEvent, useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { FiShield, FiEye, FiEyeOff, FiAlertCircle } from 'react-icons/fi';
+import { FiEye, FiEyeOff, FiAlertCircle } from 'react-icons/fi';
 import WebButton from '../../components/WebButton';
 import { UI_COLORS } from '../../constants/statusColors';
 import {
@@ -105,9 +105,7 @@ export default function LoginPage({ isAuthenticated, onLogin }: LoginPageProps) 
       <form style={styles.card} onSubmit={handleSubmit} noValidate>
         {/* Brand Header */}
         <div style={styles.headerBox}>
-          <div style={styles.iconCircle}>
-            <FiShield size={28} color={UI_COLORS.primary} />
-          </div>
+          <img src="/logo.png" alt="Road Damage GIS" style={styles.brandLogo} />
           <div style={styles.badgeRow}>
             <span style={styles.portalBadge}>CỔNG QUẢN TRỊ HỆ THỐNG</span>
           </div>
@@ -244,16 +242,14 @@ const styles = {
     textAlign: 'center',
     gap: 8,
   },
-  iconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: '#EEF5FF',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
+  brandLogo: {
+    width: 64,
+    height: 64,
+    borderRadius: 16,
+    objectFit: 'cover',
     border: '1px solid #DBEAFE',
-    marginBottom: 2,
+    boxShadow: '0 8px 20px rgba(37, 99, 235, 0.14)',
+    marginBottom: 4,
   },
   badgeRow: {
     display: 'flex',
