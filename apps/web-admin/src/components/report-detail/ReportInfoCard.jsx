@@ -39,7 +39,7 @@ export default function ReportInfoCard({ report }) {
           label="Loại hư hỏng"
           value={`${getEffectiveDamageType(report)} - ${getEffectiveDamageTypeLabel(report)}`}
         />
-        <DetailItem label="Người gửi" value={report.user_id || 'Ẩn danh'} />
+        <DetailItem label="Người gửi" value={report.reporter_email || report.user_id || 'Ẩn danh'} />
         <DetailItem label="Thời điểm ghi nhận" value={formatDateTime(report.created_at)} />
         <DetailItem label="Tỉnh / Thành phố" value={report.province || 'Chưa xác định'} />
         <DetailItem label="Địa chỉ" value={addressValue} />
@@ -80,6 +80,7 @@ const styles = {
     fontSize: 14,
     fontWeight: 800,
     lineHeight: 1.45,
+    overflowWrap: 'anywhere',
   },
   noteBox: {
     marginTop: 16,

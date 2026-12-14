@@ -54,9 +54,12 @@ SELECT
     {SQL_STATUS_EXPRESSION} AS normalized_status,
     {SQL_EFFECTIVE_DAMAGE_TYPE_EXPRESSION} AS effective_damage_type,
     {SQL_PRIMARY_CONFIDENCE_EXPRESSION} AS primary_confidence,
+    reporter_user.email AS reporter_email,
+    reporter_user.full_name AS reporter_name,
     assigned_user.full_name AS assigned_engineer_name,
     claimed_user.full_name AS claimed_by_engineer_name
 FROM reports
+LEFT JOIN users AS reporter_user ON reporter_user.id = reports.user_id
 LEFT JOIN users AS assigned_user ON assigned_user.id = reports.assigned_engineer_id
 LEFT JOIN users AS claimed_user ON claimed_user.id = reports.claimed_by_engineer_id
 """.strip()

@@ -720,6 +720,8 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
             **base_payload,
             image_path=row["image_path"],
             user_id=row["user_id"],
+            reporter_email=row["reporter_email"] if "reporter_email" in row_keys else None,
+            reporter_name=row["reporter_name"] if "reporter_name" in row_keys else None,
             admin_note=row["admin_note"],
             is_ai_overridden=bool(row["is_ai_overridden"]),
             assigned_engineer_id=row["assigned_engineer_id"] if "assigned_engineer_id" in row_keys else None,

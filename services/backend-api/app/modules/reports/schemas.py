@@ -100,6 +100,8 @@ class EngineerAttachmentResponse(BaseModel):
 class AdminReportResponse(ReporterReportResponse):
     image_path: str
     user_id: str | None = None
+    reporter_email: str | None = None
+    reporter_name: str | None = None
     admin_note: str | None = None
     is_ai_overridden: bool = False
     assigned_engineer_id: str | None = None
