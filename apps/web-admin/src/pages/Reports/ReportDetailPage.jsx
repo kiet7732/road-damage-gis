@@ -15,7 +15,7 @@ import Skeleton from '../../components/Skeleton';
 import { useToast } from '../../components/ToastProvider';
 import useAsyncData from '../../hooks/useAsyncData';
 import { useAuth } from '../../hooks/useAuth';
-import { deleteAdminReport } from '../../services/reportAdminService';
+import { deleteAdminReport, getReportDeleteErrorMessage } from '../../services/reportAdminService';
 import {
   assignReportEngineer,
   fetchAdminReportDetail,
@@ -326,7 +326,11 @@ export default function ReportDetailPage() {
       showToast(`Đã xóa phản ánh #${String(reportId).slice(0, 8)} thành công.`);
       navigate('/reports', { replace: true });
     } catch (requestError) {
-      showToast(getReportDetailErrorMessage(requestError), 'error');
+      showToast(getReportDeleteErrorMessage(requestError), 'error');
+      if (requestError?.status === 404) {
+        setIsDeleteConfirmOpen(false);
+        navigate('/reports', { replace: true });
+      }
     } finally {
       setIsDeletingReport(false);
     }

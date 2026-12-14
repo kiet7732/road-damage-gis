@@ -352,6 +352,17 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
             "DELETE FROM report_engineer_actions WHERE report_id = ?",
             (report_id,),
         )
+        try:
+            self.connection.execute(
+                """
+                DELETE FROM user_notifications
+                WHERE metadata_json LIKE ? OR metadata_json LIKE ?
+                """,
+                (f'%"report_id": "{report_id}"%', f'%"report_id":"{report_id}"%'),
+            )
+        except Exception:
+            # Non-blocking cleanup if notification table is absent in isolated unit tests
+            pass
         self.connection.execute(
             "DELETE FROM reports WHERE id = ?",
             (report_id,),

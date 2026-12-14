@@ -131,6 +131,31 @@ export async function fetchAdminReports({
   };
 }
 
+export function getReportDeleteErrorMessage(error) {
+  if (error instanceof ApiClientError) {
+    if (error.code === 'NETWORK_ERROR') {
+      return 'Không thể kết nối tới máy chủ. Vui lòng kiểm tra mạng rồi thử lại.';
+    }
+    if (error.code === 'TIMEOUT_ERROR') {
+      return 'Máy chủ phản hồi chậm. Vui lòng thử lại sau ít phút.';
+    }
+    if (error.status === 401) {
+      return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+    }
+    if (error.status === 403) {
+      return error.message || 'Bạn không có quyền xóa phản ánh này.';
+    }
+    if (error.status === 404) {
+      return 'Phản ánh không tồn tại hoặc đã bị xóa trước đó.';
+    }
+    if (error.status >= 500) {
+      return 'Máy chủ đang tạm gián đoạn. Vui lòng thử lại sau.';
+    }
+    return error.message || 'Không thể xóa phản ánh. Vui lòng thử lại.';
+  }
+  return error?.message || 'Không thể xóa phản ánh. Vui lòng thử lại.';
+}
+
 export async function deleteAdminReport(reportId) {
   if (!reportId) {
     throw new Error('Mã phản ánh không hợp lệ.');

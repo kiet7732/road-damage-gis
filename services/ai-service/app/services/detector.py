@@ -74,10 +74,20 @@ class RoadDamageDetector:
                 imgsz=self.settings.image_size,
                 conf=self.settings.confidence_threshold,
                 iou=self.settings.iou_threshold,
+                agnostic_nms=self.settings.agnostic_nms,
+                max_det=max(self.settings.max_detections * 4, 20),
                 device=self.settings.yolo_device,
                 verbose=False,
             )
-            logger.info("AI model warmed up (imgsz=%s, device=%s).", self.settings.image_size, self.settings.device)
+            logger.info(
+                "AI model warmed up (imgsz=%s, conf=%s, iou=%s, agnostic_nms=%s, max_det=%s, device=%s).",
+                self.settings.image_size,
+                self.settings.confidence_threshold,
+                self.settings.iou_threshold,
+                self.settings.agnostic_nms,
+                self.settings.max_detections,
+                self.settings.device,
+            )
         finally:
             dummy.close()
 
@@ -99,6 +109,8 @@ class RoadDamageDetector:
                         imgsz=self.settings.image_size,
                         conf=self.settings.confidence_threshold,
                         iou=self.settings.iou_threshold,
+                        agnostic_nms=self.settings.agnostic_nms,
+                        max_det=max(self.settings.max_detections * 4, 20),
                         device=self.settings.yolo_device,
                         verbose=False,
                     ),
@@ -113,7 +125,12 @@ class RoadDamageDetector:
                     ),
                 ) from exc
 
-            detections = self._parse_results(results)
+            raw_detections = self._parse_results(results)
+            detections = self._postprocess_detections(
+                raw_detections,
+                image_width=image.width,
+                image_height=image.height,
+            )
             message = (
                 "Không phát hiện hư hỏng mặt đường."
                 if not detections
@@ -282,6 +299,79 @@ class RoadDamageDetector:
             )
 
         return detections
+
+    @staticmethod
+    def _box_area(bbox: BoundingBox) -> float:
+        return max(0.0, bbox.x2 - bbox.x1) * max(0.0, bbox.y2 - bbox.y1)
+
+    @staticmethod
+    def _intersection_area(a: BoundingBox, b: BoundingBox) -> float:
+        ix1 = max(a.x1, b.x1)
+        iy1 = max(a.y1, b.y1)
+        ix2 = min(a.x2, b.x2)
+        iy2 = min(a.y2, b.y2)
+        if ix2 <= ix1 or iy2 <= iy1:
+            return 0.0
+        return (ix2 - ix1) * (iy2 - iy1)
+
+    def _postprocess_detections(
+        self,
+        detections: list[DamageDetection],
+        *,
+        image_width: int,
+        image_height: int,
+    ) -> list[DamageDetection]:
+        if not detections:
+            return []
+
+        image_area = float(max(image_width, 0) * max(image_height, 0))
+        min_conf = float(self.settings.confidence_threshold)
+        min_area_ratio = max(0.0, float(self.settings.min_box_area_ratio))
+        iou_thresh = float(self.settings.iou_threshold)
+        containment_thresh = float(self.settings.containment_threshold)
+        max_det = max(1, int(self.settings.max_detections))
+
+        filtered: list[DamageDetection] = []
+        for det in detections:
+            area = self._box_area(det.bbox)
+            if area <= 0.0:
+                continue
+            if det.confidence < min_conf:
+                continue
+            if image_area > 0.0 and min_area_ratio > 0.0 and (area / image_area) < min_area_ratio:
+                continue
+            filtered.append(det)
+
+        if not filtered:
+            return []
+
+        # Highest confidence first; tie-break by larger box area
+        filtered.sort(key=lambda d: (d.confidence, self._box_area(d.bbox)), reverse=True)
+
+        kept: list[DamageDetection] = []
+        for cand in filtered:
+            cand_area = self._box_area(cand.bbox)
+            suppressed = False
+            for existing in kept:
+                if not self.settings.agnostic_nms and existing.damage_type != cand.damage_type:
+                    continue
+                inter = self._intersection_area(existing.bbox, cand.bbox)
+                if inter <= 0.0:
+                    continue
+                existing_area = self._box_area(existing.bbox)
+                union = existing_area + cand_area - inter
+                iou = (inter / union) if union > 0.0 else 0.0
+                min_area = min(existing_area, cand_area)
+                containment = (inter / min_area) if min_area > 0.0 else 0.0
+                if iou >= iou_thresh or containment >= containment_thresh:
+                    suppressed = True
+                    break
+            if not suppressed:
+                kept.append(cand)
+                if len(kept) >= max_det:
+                    break
+
+        return kept
 
     def _normalize_class_code(self, class_name: str) -> str:
         normalized_name = class_name.strip().upper()

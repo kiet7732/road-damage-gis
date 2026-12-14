@@ -417,6 +417,7 @@ export default function UsersManagementPage() {
 
       {/* Modal: User Report / Inspection History */}
       <UserReportHistoryModal
+        key={historyUser?.id || 'closed'}
         isOpen={Boolean(historyUser)}
         onClose={() => setHistoryUser(null)}
         selectedUser={historyUser}

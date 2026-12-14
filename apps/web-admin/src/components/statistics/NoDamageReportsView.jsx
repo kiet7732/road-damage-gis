@@ -26,6 +26,7 @@ import { useAuth } from '../../hooks/useAuth';
 import {
   deleteAdminReport,
   fetchAdminReports,
+  getReportDeleteErrorMessage,
   getReportImageUrl,
   getReportListErrorMessage,
 } from '../../services/reportAdminService';
@@ -158,7 +159,11 @@ export default function NoDamageReportsView({
         void reload('refresh');
       }
     } catch (requestError) {
-      showToast(getReportListErrorMessage(requestError), 'error');
+      showToast(getReportDeleteErrorMessage(requestError), 'error');
+      if (requestError?.status === 404) {
+        setPendingDeleteReport(null);
+        void reload('refresh');
+      }
     } finally {
       setIsDeletingReport(false);
     }

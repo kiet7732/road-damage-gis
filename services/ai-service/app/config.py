@@ -34,9 +34,13 @@ class Settings(BaseSettings):
         default="./models/best_26s_rdd_vn.pt",
         alias="AI_MODEL_PATH",
     )
-    image_size: int = Field(default=1216, alias="AI_IMAGE_SIZE")
-    confidence_threshold: float = Field(default=0.15, alias="AI_CONFIDENCE_THRESHOLD")
-    iou_threshold: float = Field(default=0.45, alias="AI_IOU_THRESHOLD")
+    image_size: int = Field(default=960, alias="AI_IMAGE_SIZE")
+    confidence_threshold: float = Field(default=0.20, alias="AI_CONFIDENCE_THRESHOLD")
+    iou_threshold: float = Field(default=0.35, alias="AI_IOU_THRESHOLD")
+    agnostic_nms: bool = Field(default=True, alias="AI_AGNOSTIC_NMS")
+    containment_threshold: float = Field(default=0.70, alias="AI_CONTAINMENT_THRESHOLD")
+    min_box_area_ratio: float = Field(default=0.0008, alias="AI_MIN_BOX_AREA_RATIO")
+    max_detections: int = Field(default=5, alias="AI_MAX_DETECTIONS")
     device: str = Field(default="auto", alias="AI_DEVICE")
     inference_timeout_seconds: float = Field(default=25, alias="AI_INFERENCE_TIMEOUT_SECONDS")
     max_upload_size_mb: int = Field(default=15, alias="AI_MAX_UPLOAD_SIZE_MB")
