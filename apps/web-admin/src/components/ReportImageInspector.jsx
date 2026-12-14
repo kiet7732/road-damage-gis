@@ -27,6 +27,13 @@ export default function ReportImageInspector({ report }) {
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const detections = Array.isArray(report?.ai_result?.detections) ? report.ai_result.detections : [];
+  const topDetections = useMemo(
+    () =>
+      [...detections]
+        .sort((a, b) => (Number(b?.confidence) || 0) - (Number(a?.confidence) || 0))
+        .slice(0, 3),
+    [detections],
+  );
   const imageWidth = Number(report?.ai_result?.image_width);
   const imageHeight = Number(report?.ai_result?.image_height);
 
@@ -227,20 +234,22 @@ export default function ReportImageInspector({ report }) {
         )}
       </div>
 
-      {/* Thẻ chú giải & kết quả nhận diện AI */}
+      {/* Thẻ chú giải & kết quả nhận diện AI (hiển thị top 3 độ tin cậy cao nhất) */}
       <div style={styles.legendWrap}>
         <div style={styles.legendHeader}>
           <strong style={styles.legendTitle}>Kết quả nhận diện AI</strong>
           {detections.length > 0 ? (
             <span style={styles.detectionCountBadge}>
-              Phát hiện {detections.length} vùng hư hỏng
+              {detections.length > 3
+                ? `Top 3 / ${detections.length} vùng hư hỏng`
+                : `Phát hiện ${detections.length} vùng hư hỏng`}
             </span>
           ) : null}
         </div>
 
-        {detections.length > 0 ? (
+        {topDetections.length > 0 ? (
           <div style={styles.legendList}>
-            {detections.map((detection, index) => {
+            {topDetections.map((detection, index) => {
               const damageType = detection?.damage_type || 'D40';
               const dotColor = DAMAGE_TYPE_COLORS[damageType] || UI_COLORS.primary;
               return (
