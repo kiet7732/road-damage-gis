@@ -63,29 +63,58 @@ def _row_to_user_item(row: sqlite3.Row) -> AdminUserItemResponse:
     )
 
 
+def _require_user_management_role(current_user: AuthUser) -> None:
+    if is_system_admin(current_user) or is_user_province_restricted(current_user):
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Chỉ Quản trị viên hệ thống hoặc Quản trị viên cấp tỉnh mới có quyền quản lý người dùng.",
+    )
+
+
 def _ensure_province_user_access(current_user: AuthUser, target_row: Any) -> None:
+    _require_user_management_role(current_user)
     if is_system_admin(current_user):
         return
     if is_user_province_restricted(current_user):
         user_prov = get_user_managed_province(current_user)
-        keys = target_row.keys() if hasattr(target_row, "keys") else []
-        target_role = (target_row["role"] or "").strip().lower()
-        if target_role in ("admin", "system_admin", "super_admin"):
+        if not user_prov:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Quản trị viên cấp tỉnh không có quyền thao tác trên tài khoản Quản trị viên hệ thống.",
+                detail="Tài khoản Quản trị viên cấp tỉnh chưa được gán vùng quản lý.",
+            )
+        keys = target_row.keys() if hasattr(target_row, "keys") else []
+        target_role = (target_row["role"] or "").strip().lower()
+        protected_roles = (
+            "admin",
+            "system_admin",
+            "super_admin",
+            "manager",
+            "province_officer",
+            "provincial_admin",
+            "provincial_manager",
+        )
+        if target_role in protected_roles and str(target_row["id"]) != str(current_user.id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Quản trị viên cấp tỉnh không có quyền thao tác trên tài khoản Quản trị viên hệ thống hoặc Quản trị viên cấp tỉnh khác.",
             )
         target_prov = normalize_province_name(
             target_row["managed_province"] if "managed_province" in keys else None
         )
         target_dist = (target_row["managed_district"] if "managed_district" in keys else None) or ""
+        if target_prov:
+            if target_prov.lower() == user_prov.lower():
+                return
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Không có quyền thao tác với tài khoản ngoài vùng quản lý ({user_prov}).",
+            )
         allowed_districts = {d.lower() for d in PROVINCE_DISTRICT_HIERARCHY.get(user_prov or "", [])}
         dist_short_matches = any(
             target_dist.strip().lower() in (d, d.replace("thành phố ", "").replace("quận ", "").replace("huyện ", ""))
             for d in allowed_districts
         )
-        if target_prov and user_prov and target_prov.lower() == user_prov.lower():
-            return
         if target_dist.strip() and dist_short_matches:
             return
         raise HTTPException(
@@ -105,6 +134,7 @@ def list_users(
     page_size: int = Query(default=20, ge=1, le=100),
     current_user: AuthUser = Depends(get_admin_user),
 ) -> AdminUserListResponse:
+    _require_user_management_role(current_user)
     with get_connection() as connection:
         # Build scope filter if current_user is province_officer
         scope_conditions: list[str] = ["1=1"]
@@ -124,7 +154,9 @@ def list_users(
                     detail=f"Quản trị viên cấp tỉnh ({user_prov}) không có quyền xem người dùng ngoài vùng quản lý.",
                 )
             effective_province = user_prov
-            scope_conditions.append("lower(role) NOT IN ('admin', 'system_admin', 'super_admin')")
+            scope_conditions.append(
+                "lower(role) NOT IN ('admin', 'system_admin', 'super_admin', 'manager', 'province_officer', 'provincial_admin', 'provincial_manager')"
+            )
 
         if effective_province:
             prov_variants = [v.lower() for v in get_province_sql_variants(effective_province)]
@@ -150,7 +182,9 @@ def list_users(
                 scope_params.extend(prov_variants)
             if dist_variants:
                 d_placeholders = ", ".join(["?" for _ in dist_variants])
-                or_parts.append(f"lower(TRIM(COALESCE(managed_district, ''))) IN ({d_placeholders})")
+                or_parts.append(
+                    f"(TRIM(COALESCE(managed_province, '')) = '' AND lower(TRIM(COALESCE(managed_district, ''))) IN ({d_placeholders}))"
+                )
                 scope_params.extend(dist_variants)
             if or_parts:
                 scope_conditions.append(f"({' OR '.join(or_parts)})")
@@ -164,7 +198,7 @@ def list_users(
                 count(*) as total_users,
                 sum(CASE WHEN lower(role) = 'field_engineer' THEN 1 ELSE 0 END) as total_engineers,
                 sum(CASE WHEN lower(role) = 'reporter' THEN 1 ELSE 0 END) as total_reporters,
-                sum(CASE WHEN lower(role) IN ('district_officer', 'officer', 'can_bo') THEN 1 ELSE 0 END) as total_officers,
+                sum(CASE WHEN lower(role) IN ('district_officer', 'officer', 'can_bo', 'staff') THEN 1 ELSE 0 END) as total_officers,
                 sum(CASE WHEN lower(role) IN ('province_officer', 'provincial_admin', 'provincial_manager') THEN 1 ELSE 0 END) as total_province_officers,
                 sum(CASE WHEN lower(role) IN ('admin', 'system_admin', 'super_admin', 'manager') THEN 1 ELSE 0 END) as total_admins,
                 sum(CASE WHEN CAST(COALESCE(is_active, TRUE) AS TEXT) IN ('1', 'true', 't', 'True') THEN 1 ELSE 0 END) as total_active,
@@ -250,14 +284,15 @@ def create_user(
     payload: CreateAdminUserRequest,
     current_user: AuthUser = Depends(get_admin_user),
 ) -> AdminUserItemResponse:
+    _require_user_management_role(current_user)
     role = payload.role.strip().lower()
     if role == "system_admin":
         role = "admin"
 
-    if role in ("admin", "province_officer") and not is_system_admin(current_user):
+    if role in ("admin", "province_officer", "district_officer") and not is_system_admin(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Chỉ Quản trị viên hệ thống mới có quyền tạo tài khoản Quản trị viên hệ thống hoặc Quản trị viên cấp tỉnh.",
+            detail="Chỉ Quản trị viên hệ thống mới có quyền tạo tài khoản Quản trị viên hoặc Cán bộ quản lý.",
         )
 
     with get_connection() as connection:
@@ -309,40 +344,49 @@ def create_user(
             district = payload.managedDistrict.strip() if payload.managedDistrict else None
             ward = payload.managedWard.strip() if payload.managedWard else None
 
-        connection.execute(
-            """
-            INSERT INTO users (
-                id,
-                full_name,
-                email,
-                phone,
-                password_hash,
-                role,
-                managed_province,
-                managed_district,
-                managed_ward,
-                is_active,
-                created_at,
-                updated_at
+        try:
+            connection.execute(
+                """
+                INSERT INTO users (
+                    id,
+                    full_name,
+                    email,
+                    phone,
+                    password_hash,
+                    role,
+                    managed_province,
+                    managed_district,
+                    managed_ward,
+                    is_active,
+                    created_at,
+                    updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    payload.fullName,
+                    payload.email,
+                    phone,
+                    hash_password(payload.password),
+                    role,
+                    province,
+                    district,
+                    ward,
+                    True,
+                    now,
+                    now,
+                ),
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                user_id,
-                payload.fullName,
-                payload.email,
-                phone,
-                hash_password(payload.password),
-                role,
-                province,
-                district,
-                ward,
-                True,
-                now,
-                now,
-            ),
-        )
-        connection.commit()
+            connection.commit()
+        except Exception as exc:
+            cls_name = exc.__class__.__name__.lower()
+            if cls_name in {"uniqueviolation", "integrityerror"} or getattr(exc, "sqlstate", None) == "23505":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Email đã được sử dụng.",
+                ) from None
+            raise
 
         row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         return _row_to_user_item(row)
@@ -353,6 +397,7 @@ def get_user_detail(
     user_id: str,
     current_user: AuthUser = Depends(get_admin_user),
 ) -> AdminUserItemResponse:
+    _require_user_management_role(current_user)
     with get_connection() as connection:
         row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         if not row:
@@ -370,6 +415,7 @@ def update_user(
     payload: UpdateAdminUserRequest,
     current_user: AuthUser = Depends(get_admin_user),
 ) -> AdminUserItemResponse:
+    _require_user_management_role(current_user)
     with get_connection() as connection:
         row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         if not row:
@@ -380,30 +426,44 @@ def update_user(
 
         _ensure_province_user_access(current_user, row)
 
+        fields_set = payload.model_fields_set
         now = datetime.now(timezone.utc).isoformat()
         full_name = payload.fullName if payload.fullName is not None else row["full_name"]
-        phone = payload.phone if payload.phone is not None else row["phone"]
-        role = payload.role if payload.role is not None else row["role"]
+        phone = payload.phone if "phone" in fields_set else row["phone"]
+        existing_role = (row["role"] or "").strip().lower()
+        role = payload.role if payload.role is not None else existing_role
         if role:
             role = role.strip().lower()
             if role == "system_admin":
                 role = "admin"
 
-        if role in ("admin", "province_officer") and not is_system_admin(current_user):
+        if user_id == current_user.id and role != existing_role:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Bạn không thể tự thay đổi vai trò của chính mình.",
+            )
+
+        if role in ("admin", "province_officer", "district_officer") and not is_system_admin(current_user):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Chỉ Quản trị viên hệ thống mới có quyền gán vai trò Quản trị viên hệ thống hoặc Quản trị viên cấp tỉnh.",
+                detail="Chỉ Quản trị viên hệ thống mới có quyền gán vai trò Quản trị viên hoặc Cán bộ quản lý.",
             )
 
         row_keys = row.keys() if hasattr(row, "keys") else []
         existing_province = row["managed_province"] if "managed_province" in row_keys else None
+
+        def _resolve_opt_text(field_name: str, value: str | None, fallback: Any) -> str | None:
+            if field_name in fields_set:
+                cleaned = (value or "").strip()
+                return cleaned or None
+            return fallback
 
         if role in ("reporter", "admin"):
             province = None
             district = None
             ward = None
         elif role == "province_officer":
-            raw_prov = payload.managedProvince if payload.managedProvince is not None else existing_province
+            raw_prov = payload.managedProvince if "managedProvince" in fields_set else existing_province
             province = normalize_province_name(raw_prov)
             if not province or not is_supported_canonical_province(province):
                 raise HTTPException(
@@ -413,7 +473,7 @@ def update_user(
             district = None
             ward = None
         elif role == "field_engineer":
-            raw_prov = payload.managedProvince if payload.managedProvince is not None else existing_province
+            raw_prov = payload.managedProvince if "managedProvince" in fields_set else existing_province
             province = (
                 get_user_managed_province(current_user)
                 if is_user_province_restricted(current_user)
@@ -424,30 +484,56 @@ def update_user(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Vui lòng chọn đúng một Tỉnh/Thành phố thuộc danh sách 34 đơn vị sau sáp nhập (NQ 202/2025/QH15) cho Kỹ sư giám sát.",
                 )
-            district = payload.managedDistrict if payload.managedDistrict is not None else row["managed_district"]
-            ward = payload.managedWard if payload.managedWard is not None else row["managed_ward"]
+            district = _resolve_opt_text("managedDistrict", payload.managedDistrict, row["managed_district"])
+            ward = _resolve_opt_text("managedWard", payload.managedWard, row["managed_ward"])
         else:
-            raw_prov = payload.managedProvince if payload.managedProvince is not None else existing_province
+            raw_prov = payload.managedProvince if "managedProvince" in fields_set else existing_province
             province = normalize_province_name(raw_prov)
             if is_user_province_restricted(current_user):
                 province = get_user_managed_province(current_user)
-            district = payload.managedDistrict if payload.managedDistrict is not None else row["managed_district"]
-            ward = payload.managedWard if payload.managedWard is not None else row["managed_ward"]
+            district = _resolve_opt_text("managedDistrict", payload.managedDistrict, row["managed_district"])
+            ward = _resolve_opt_text("managedWard", payload.managedWard, row["managed_ward"])
 
-        connection.execute(
-            """
-            UPDATE users
-            SET full_name = ?,
-                phone = ?,
-                role = ?,
-                managed_province = ?,
-                managed_district = ?,
-                managed_ward = ?,
-                updated_at = ?
-            WHERE id = ?
-            """,
-            (full_name, phone, role, province, district, ward, now, user_id),
-        )
+        role_changed = role != existing_role
+        if role_changed:
+            connection.execute(
+                """
+                UPDATE users
+                SET full_name = ?,
+                    phone = ?,
+                    role = ?,
+                    managed_province = ?,
+                    managed_district = ?,
+                    managed_ward = ?,
+                    auth_revoked_at = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (full_name, phone, role, province, district, ward, now, now, user_id),
+            )
+            connection.execute(
+                """
+                UPDATE refresh_tokens
+                SET revoked_at = ?
+                WHERE user_id = ? AND revoked_at IS NULL
+                """,
+                (now, user_id),
+            )
+        else:
+            connection.execute(
+                """
+                UPDATE users
+                SET full_name = ?,
+                    phone = ?,
+                    role = ?,
+                    managed_province = ?,
+                    managed_district = ?,
+                    managed_ward = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (full_name, phone, role, province, district, ward, now, user_id),
+            )
         connection.commit()
 
         updated_row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()

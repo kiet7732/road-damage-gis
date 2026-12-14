@@ -231,6 +231,9 @@ def init_database() -> None:
                 connection.execute("CREATE EXTENSION IF NOT EXISTS postgis_topology;")
                 connection.execute('CREATE EXTENSION IF NOT EXISTS "uuid-ossp";')
             connection.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS managed_province VARCHAR(128);")
+            connection.execute("ALTER TABLE password_reset_otps ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0;")
+            connection.execute("ALTER TABLE reports ALTER COLUMN field_priority TYPE VARCHAR(64);")
+            connection.execute("ALTER TABLE reports ALTER COLUMN field_severity TYPE VARCHAR(64);")
             connection.execute("CREATE INDEX IF NOT EXISTS idx_users_managed_province ON users(managed_province);")
             connection.execute("CREATE INDEX IF NOT EXISTS idx_reports_province ON reports(province);")
             connection.execute(
@@ -399,10 +402,19 @@ def init_database() -> None:
                 otp_code TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
                 is_used INTEGER DEFAULT 0,
+                failed_attempts INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             )
             """
         )
+        otp_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(password_reset_otps)").fetchall()
+        }
+        if "failed_attempts" not in otp_columns:
+            connection.execute(
+                "ALTER TABLE password_reset_otps ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0"
+            )
         connection.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_password_reset_otps_email

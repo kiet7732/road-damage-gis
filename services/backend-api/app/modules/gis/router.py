@@ -387,6 +387,7 @@ def _enforce_road_restriction_write_access(
     *,
     target_province: str | None = None,
     existing_province: str | None = None,
+    coordinates_to_check: list[tuple[float, float]] | None = None,
 ) -> None:
     if is_system_admin(current_user):
         return
@@ -412,6 +413,16 @@ def _enforce_road_restriction_write_access(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=f"Không có quyền thao tác đoạn đường hạn chế ngoài tỉnh {managed}",
                 )
+        if coordinates_to_check:
+            from app.provinces_data import infer_province_from_coordinates
+
+            for lat, lng in coordinates_to_check:
+                inferred = infer_province_from_coordinates(lat, lng)
+                if inferred and inferred.lower() != managed.lower():
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=f"Tọa độ đoạn đường thuộc {inferred}, nằm ngoài vùng quản lý {managed}.",
+                    )
         return
 
     raise HTTPException(
@@ -430,6 +441,10 @@ def create_road_restriction(
     _enforce_road_restriction_write_access(
         current_user,
         target_province=canonical_province,
+        coordinates_to_check=[
+            (payload.start_latitude, payload.start_longitude),
+            (payload.end_latitude, payload.end_longitude),
+        ],
     )
 
     normalized_payload = payload.model_copy(update={"province": canonical_province})
@@ -450,10 +465,33 @@ def update_road_restriction(
             detail="Không tìm thấy đoạn đường hạn chế",
         )
 
+    if payload.province is not None and not payload.province.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Tỉnh/Thành phố của đoạn đường hạn chế không được để trống.",
+        )
+
+    coords_to_check: list[tuple[float, float]] = []
+    if payload.start_latitude is not None or payload.start_longitude is not None:
+        coords_to_check.append(
+            (
+                payload.start_latitude if payload.start_latitude is not None else existing.start_latitude,
+                payload.start_longitude if payload.start_longitude is not None else existing.start_longitude,
+            )
+        )
+    if payload.end_latitude is not None or payload.end_longitude is not None:
+        coords_to_check.append(
+            (
+                payload.end_latitude if payload.end_latitude is not None else existing.end_latitude,
+                payload.end_longitude if payload.end_longitude is not None else existing.end_longitude,
+            )
+        )
+
     _enforce_road_restriction_write_access(
         current_user,
         existing_province=existing.province,
-        target_province=payload.province if payload.province else None,
+        target_province=payload.province if payload.province is not None else None,
+        coordinates_to_check=coords_to_check or None,
     )
 
     if payload.start_date is not None or payload.end_date is not None:

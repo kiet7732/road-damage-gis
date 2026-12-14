@@ -236,7 +236,7 @@ class ReportMapListResponse(BaseModel):
 
 class UpdateReportStatusRequest(BaseModel):
     status: Literal["pending", "processing", "in_progress", "repaired", "rejected"]
-    admin_note: str | None = None
+    admin_note: str | None = Field(default=None, max_length=1000)
 
 
 class UpdateReportDamageTypeRequest(BaseModel):
@@ -286,9 +286,10 @@ class EngineerCheckInRequest(BaseModel):
     latitude: float = Field(ge=-90.0, le=90.0)
     longitude: float = Field(ge=-180.0, le=180.0)
     gps_accuracy: float = Field(gt=0)
-    source: str | None = None
+    source: str | None = Field(default=None, max_length=64)
     is_mocked: bool = False
     distance_meters: float | None = Field(default=None, ge=0.0)
+    location_recorded_at: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
     def validate_checkin_coordinates(self) -> "EngineerCheckInRequest":
@@ -306,9 +307,9 @@ class EngineerCheckInRequest(BaseModel):
 
 class EngineerSurveyRequest(BaseModel):
     verified_damage_type: Literal["D00", "D10", "D20", "D40"] | None = None
-    severity: str | None = None
-    priority: str | None = None
-    note: str | None = None
+    severity: str | None = Field(default=None, max_length=64)
+    priority: str | None = Field(default=None, max_length=64)
+    note: str | None = Field(default=None, max_length=1000)
     submit: bool = False
 
 
@@ -317,7 +318,7 @@ class AdminAssignEngineerRequest(BaseModel):
 
 
 class ApproveForSurveyRequest(BaseModel):
-    admin_note: str | None = None
+    admin_note: str | None = Field(default=None, max_length=1000)
 
 
 class EngineerTimelineItem(BaseModel):
