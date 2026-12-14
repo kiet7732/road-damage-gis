@@ -17,6 +17,7 @@ from app.modules.auth.dependencies import (
     get_current_user,
     get_engineer_user,
     get_user_managed_province,
+    is_system_admin,
     is_user_province_restricted,
     verify_report_spatial_access,
 )
@@ -430,6 +431,99 @@ def get_admin_report(
     )
 
     return report
+
+
+def _delete_upload_file_safely(upload_dir: Path, raw_path: str | None) -> None:
+    if not raw_path or not isinstance(raw_path, str):
+        return
+    normalized = raw_path.strip().replace("\\", "/")
+    if not normalized:
+        return
+    if "/uploads/" in normalized:
+        normalized = normalized.split("/uploads/", 1)[1]
+    normalized = normalized.lstrip("/")
+    if not normalized:
+        return
+
+    resolved_upload_dir = upload_dir.resolve()
+    uploads_root = resolved_upload_dir.parent.resolve()
+    candidates: list[tuple[Path, Path]] = [(uploads_root, uploads_root / normalized)]
+    if normalized.startswith("reports/"):
+        rel_in_reports = normalized[len("reports/"):]
+        if rel_in_reports:
+            candidates.append((resolved_upload_dir, resolved_upload_dir / rel_in_reports))
+    else:
+        candidates.append((resolved_upload_dir, resolved_upload_dir / normalized))
+
+    for allowed_root, raw_candidate in candidates:
+        try:
+            candidate = raw_candidate.resolve()
+            candidate.relative_to(allowed_root)
+        except (ValueError, OSError):
+            continue
+        try:
+            if candidate.is_file():
+                candidate.unlink()
+        except OSError:
+            pass
+
+
+@router.delete("/admin/reports/{report_id}")
+def delete_admin_report(
+    report_id: str,
+    current_user: AuthUser = Depends(get_admin_user),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, object]:
+    if not (is_system_admin(current_user) or is_user_province_restricted(current_user)):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ Quản trị viên hệ thống và Quản lý vùng mới có quyền xóa phản ánh.",
+        )
+
+    with get_connection() as connection:
+        repository = ReportRepository(connection)
+        existing_report = repository.get_report(report_id, include_admin_fields=True)
+        if existing_report is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Không tìm thấy phản ánh.",
+            )
+
+        verify_report_spatial_access(
+            current_user,
+            existing_report.district,
+            report_province=existing_report.province,
+            report_latitude=existing_report.latitude,
+            report_longitude=existing_report.longitude,
+            report_formatted_address=existing_report.formatted_address,
+            action_description="xóa",
+        )
+
+        deleted_meta = repository.delete_report(report_id)
+        if deleted_meta is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Không tìm thấy phản ánh.",
+            )
+
+    upload_dir = settings.resolved_upload_dir.resolve()
+    _delete_upload_file_safely(upload_dir, deleted_meta.get("image_path"))
+    thumb_path = upload_dir / "thumbs" / f"{report_id}.jpg"
+    try:
+        resolved_thumb = thumb_path.resolve()
+        resolved_thumb.relative_to(upload_dir)
+        if resolved_thumb.is_file():
+            resolved_thumb.unlink()
+    except (ValueError, OSError):
+        pass
+    for attachment_path in deleted_meta.get("attachment_paths") or []:
+        _delete_upload_file_safely(upload_dir, attachment_path)
+
+    return {
+        "success": True,
+        "deleted_id": report_id,
+        "message": "Đã xóa phản ánh thành công.",
+    }
 
 
 def _report_location_label(report: AdminReportResponse) -> str:

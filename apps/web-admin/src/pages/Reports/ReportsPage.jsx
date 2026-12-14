@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import PageHeader from '../../components/PageHeader';
 import ReportTable from '../../components/ReportTable';
+import { useToast } from '../../components/ToastProvider';
 import AdministrativeFilterBar from '../../components/gis/AdministrativeFilterBar';
 import { UI_COLORS } from '../../constants/statusColors';
 import useAsyncData from '../../hooks/useAsyncData';
 import { useAuth } from '../../hooks/useAuth';
 import {
+  deleteAdminReport,
   fetchAdminReports,
   getReportListErrorMessage,
 } from '../../services/reportAdminService';
@@ -22,8 +25,9 @@ const PAGE_SIZE = 10;
 
 export default function ReportsPage({ mode = 'all' }) {
   const navigate = useNavigate();
+  const { showToast } = useToast();
   const isManualReviewMode = mode === 'manual-review';
-  const { managedProvince, managedDistrict, canAccessProvince } = useAuth();
+  const { managedProvince, managedDistrict, isSuperAdmin, isProvinceOfficer, canAccessProvince } = useAuth();
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [appliedFilters, setAppliedFilters] = useState(DEFAULT_FILTERS);
   const [adminFilters, setAdminFilters] = useState(() => ({
@@ -34,6 +38,8 @@ export default function ReportsPage({ mode = 'all' }) {
   }));
   const [page, setPage] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
+  const [pendingDeleteReport, setPendingDeleteReport] = useState(null);
+  const [isDeletingReport, setIsDeletingReport] = useState(false);
 
   useEffect(() => {
     setPage(1);
@@ -160,6 +166,31 @@ export default function ReportsPage({ mode = 'all' }) {
     void reload('refresh');
   };
 
+  const canDeleteReport = (report) =>
+    Boolean((isSuperAdmin || isProvinceOfficer) && canAccessProvince(report?.province));
+
+  const handleConfirmDeleteReport = async () => {
+    if (!pendingDeleteReport?.id || isDeletingReport) {
+      return;
+    }
+    setIsDeletingReport(true);
+    try {
+      await deleteAdminReport(pendingDeleteReport.id);
+      const deletedId = pendingDeleteReport.id;
+      setPendingDeleteReport(null);
+      showToast(`Đã xóa phản ánh #${String(deletedId).slice(0, 8)} thành công.`);
+      if (reportItems.length <= 1 && page > 1) {
+        setPage((current) => Math.max(1, current - 1));
+      } else {
+        setReloadKey((value) => value + 1);
+      }
+    } catch (requestError) {
+      showToast(getReportListErrorMessage(requestError), 'error');
+    } finally {
+      setIsDeletingReport(false);
+    }
+  };
+
   const regionScopeLabel = managedProvince
     ? managedDistrict
       ? `${managedDistrict}, ${managedProvince}`
@@ -228,7 +259,29 @@ export default function ReportsPage({ mode = 'all' }) {
           navigate(`/reports/${reportId}`);
         }}
         canApproveReport={(report) => canAccessProvince(report?.province)}
+        canDeleteReport={canDeleteReport}
+        onDeleteReport={(report) => setPendingDeleteReport(report)}
         manualReviewMode={isManualReviewMode}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteReport)}
+        title="Xác nhận xóa phản ánh"
+        message={
+          pendingDeleteReport
+            ? `Bạn có chắc chắn muốn xóa vĩnh viễn phản ánh #${String(pendingDeleteReport.id || '').slice(0, 8)}${pendingDeleteReport.formatted_address ? ` (${pendingDeleteReport.formatted_address})` : ''}? Toàn bộ ảnh hiện trường và lịch sử khảo sát liên quan sẽ bị xóa và không thể khôi phục.`
+            : ''
+        }
+        confirmLabel="Xóa phản ánh"
+        cancelLabel="Hủy"
+        tone="danger"
+        isProcessing={isDeletingReport}
+        onConfirm={handleConfirmDeleteReport}
+        onCancel={() => {
+          if (!isDeletingReport) {
+            setPendingDeleteReport(null);
+          }
+        }}
       />
     </section>
   );
