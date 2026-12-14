@@ -83,6 +83,7 @@ export default function App() {
   if (!isAuthReady) {
     return (
       <main style={styles.page}>
+        <style>{`@keyframes rdAuthSpin { to { transform: rotate(360deg); } }`}</style>
         <section style={styles.card}>
           <div style={styles.logo}>RD</div>
           <h1 style={styles.title}>Road Damage GIS</h1>
@@ -206,7 +207,7 @@ const styles = {
     border: `2.5px solid ${UI_COLORS.border}`,
     borderTopColor: UI_COLORS.primary,
     borderRadius: '50%',
-    animation: 'roadDamageSkeleton 0.8s linear infinite',
+    animation: 'rdAuthSpin 0.8s linear infinite',
   },
   spinnerText: {
     fontSize: 13,

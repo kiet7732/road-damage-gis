@@ -1,4 +1,5 @@
 import { FiBell, FiChevronDown, FiMenu } from 'react-icons/fi';
+import { useNavigate } from 'react-router-dom';
 import { UI_COLORS } from '../constants/statusColors';
 import { useAuth } from '../hooks/useAuth';
 
@@ -20,6 +21,7 @@ const getRoleLabel = (role) => {
 };
 
 export default function Header({ compact = false, onMenuClick, onLogout }) {
+  const navigate = useNavigate();
   const { user: currentUser } = useAuth();
   const displayName = currentUser?.fullName?.trim() || currentUser?.name?.trim() || 'Tài khoản';
   const displayRole = getRoleLabel(currentUser?.role);
@@ -52,7 +54,13 @@ export default function Header({ compact = false, onMenuClick, onLogout }) {
       </div>
 
       <div className="road-admin-header-actions" style={styles.actions}>
-        <button type="button" style={styles.notificationButton} aria-label="Thông báo">
+        <button
+          type="button"
+          style={styles.notificationButton}
+          aria-label="Xem phản ánh cần thẩm định"
+          title="Xem danh sách phản ánh AI phát hiện cần xác minh"
+          onClick={() => navigate('/reports/manual-review')}
+        >
           <FiBell size={NAV_ICON_SIZE} aria-hidden="true" />
           <span style={styles.notificationDot} />
         </button>

@@ -128,6 +128,7 @@ type MapSelectionCardProps = {
   }>;
   footerMessage?: string | null;
   bottomOffset?: number;
+  onCardLayout?: (height: number) => void;
 };
 
 export function MapHeader({ title, subtitle, count }: MapHeaderProps) {
@@ -216,11 +217,15 @@ export function MapSelectionCard({
   secondaryActions,
   footerMessage,
   bottomOffset,
+  onCardLayout,
 }: MapSelectionCardProps) {
   const isWithinRadius = typeof distanceMeters === 'number' && distanceMeters <= 30;
 
   return (
-    <View style={[styles.selectionWrap, bottomOffset !== undefined && { bottom: bottomOffset }]}>
+    <View
+      onLayout={(event) => onCardLayout?.(Math.ceil(event.nativeEvent.layout.height))}
+      style={[styles.selectionWrap, bottomOffset !== undefined && { bottom: bottomOffset }]}
+    >
       <View style={styles.selectionCard}>
         {/* Top header row */}
         <View style={styles.selectionTopRow}>
@@ -381,8 +386,10 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   selectionTopRight: {
-    alignItems: 'flex-end',
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
+    flexShrink: 0,
   },
   selectionCloseButton: {
     width: 26,
@@ -623,8 +630,8 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
   },
   selectionPill: {
-    alignSelf: 'flex-start',
     minHeight: 26,
+    maxWidth: 140,
     paddingHorizontal: 8,
     borderRadius: engineerRadius.xs,
     borderWidth: 1,

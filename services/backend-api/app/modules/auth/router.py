@@ -216,6 +216,17 @@ def _build_auth_response(
     )
 
 
+def _is_unique_integrity_error(exc: Exception) -> bool:
+    if isinstance(exc, sqlite3.IntegrityError):
+        return True
+    cls_name = exc.__class__.__name__.lower()
+    if cls_name in {"uniqueviolation", "integrityerror"}:
+        return True
+    if getattr(exc, "sqlstate", None) == "23505":
+        return True
+    return False
+
+
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
 def register(
     payload: RegisterRequest,
@@ -233,11 +244,13 @@ def register(
 
         try:
             user = repository.create_user(payload)
-        except sqlite3.IntegrityError:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Email đã được sử dụng.",
-            ) from None
+        except Exception as exc:
+            if _is_unique_integrity_error(exc):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Email đã được sử dụng.",
+                ) from None
+            raise
 
         return _build_auth_response(
             repository=repository,
@@ -346,6 +359,26 @@ def refresh_token(
                 detail="Người dùng không còn tồn tại.",
             )
 
+        if "is_active" in user_row.keys() and user_row["is_active"] in (0, False):
+            repository.revoke_refresh_token(token_id)
+            _clear_auth_cookies(response, settings=settings)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Tài khoản của bạn đã bị tạm khóa. Vui lòng liên hệ quản trị viên.",
+            )
+
+        auth_revoked_at = user_row["auth_revoked_at"] if "auth_revoked_at" in user_row.keys() else None
+        token_issued_at = token_payload.get("iat")
+        if auth_revoked_at and isinstance(token_issued_at, int):
+            revoked_at_datetime = AuthRepository._parse_utc_datetime(str(auth_revoked_at))
+            if revoked_at_datetime is not None and token_issued_at <= int(revoked_at_datetime.timestamp()):
+                repository.revoke_refresh_token(token_id)
+                _clear_auth_cookies(response, settings=settings)
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.",
+                )
+
         new_refresh_token_id = str(uuid4())
         repository.revoke_refresh_token(token_id, replaced_by_token_id=new_refresh_token_id)
         user = AuthRepository.row_to_user(user_row)
@@ -422,8 +455,30 @@ def change_password(
 
         new_hash = hash_password(new_pwd)
         repository.update_user_password(current_user.id, new_hash)
+        repository.revoke_all_refresh_tokens_for_user(current_user.id)
 
     return {"message": "Đổi mật khẩu thành công."}
+
+
+_OTP_FAILED_ATTEMPTS: dict[str, int] = {}
+OTP_MAX_FAILED_ATTEMPTS = 5
+OTP_REQUEST_COOLDOWN_SECONDS = 45
+
+
+def _record_failed_otp_attempt(repository: AuthRepository, email: str) -> None:
+    active_otp = repository.get_latest_active_password_reset_otp(email=email)
+    if active_otp is None:
+        return
+    otp_id = str(active_otp["id"])
+    attempts = _OTP_FAILED_ATTEMPTS.get(otp_id, 0) + 1
+    _OTP_FAILED_ATTEMPTS[otp_id] = attempts
+    if attempts >= OTP_MAX_FAILED_ATTEMPTS:
+        repository.invalidate_all_otps_for_email(email)
+        _OTP_FAILED_ATTEMPTS.pop(otp_id, None)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Bạn đã nhập sai mã OTP quá nhiều lần. Mã cũ đã bị hủy, vui lòng yêu cầu mã mới.",
+        )
 
 
 @router.post("/logout")
@@ -506,6 +561,18 @@ def request_password_reset_otp(
                 detail="Tài khoản Quản trị viên vui lòng liên hệ Ban quản trị để cấp lại mật khẩu.",
             )
 
+        latest_active = repository.get_latest_active_password_reset_otp(email=email)
+        if latest_active is not None:
+            created_dt = AuthRepository._parse_utc_datetime(latest_active["created_at"])
+            if created_dt is not None:
+                elapsed = (datetime.now(timezone.utc) - created_dt).total_seconds()
+                if elapsed < OTP_REQUEST_COOLDOWN_SECONDS:
+                    wait_seconds = max(1, int(OTP_REQUEST_COOLDOWN_SECONDS - elapsed))
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail=f"Vui lòng chờ {wait_seconds} giây trước khi yêu cầu gửi lại mã OTP.",
+                    )
+
         otp_code = f"{secrets.randbelow(900000) + 100000}"
         expires_at = (
             datetime.now(timezone.utc) + timedelta(seconds=settings.otp_expire_seconds)
@@ -551,6 +618,7 @@ def verify_password_reset_otp(
         repository = AuthRepository(connection)
         otp_row = repository.get_valid_password_reset_otp(email=email, otp_code=otp)
         if otp_row is None:
+            _record_failed_otp_attempt(repository, email)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Mã xác nhận (OTP) không chính xác hoặc đã hết hạn.",
@@ -577,6 +645,7 @@ def reset_password_with_otp(
         repository = AuthRepository(connection)
         otp_row = repository.get_valid_password_reset_otp(email=email, otp_code=otp)
         if otp_row is None:
+            _record_failed_otp_attempt(repository, email)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Mã xác nhận (OTP) không chính xác hoặc đã hết hạn.",
@@ -589,10 +658,13 @@ def reset_password_with_otp(
                 detail="Không tìm thấy tài khoản để đặt lại mật khẩu.",
             )
 
+        now_iso = datetime.now(timezone.utc).isoformat()
         new_hash = hash_password(new_pwd)
         repository.update_user_password(user["id"], new_hash)
         repository.mark_password_reset_otp_used(otp_row["id"])
+        _OTP_FAILED_ATTEMPTS.pop(str(otp_row["id"]), None)
         repository.revoke_all_refresh_tokens_for_user(user["id"])
+        repository.mark_user_auth_revoked(user["id"], revoked_at=now_iso)
 
     return {
         "success": True,

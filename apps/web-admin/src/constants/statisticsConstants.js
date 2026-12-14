@@ -86,17 +86,26 @@ export const PRESETS = [
   { id: 'custom', label: 'Tùy chọn' },
 ];
 
+export function formatLocalDateYmd(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export function getPresetDates(presetId) {
   const now = new Date();
-  const todayStr = now.toISOString().slice(0, 10);
+  const todayStr = formatLocalDateYmd(now);
 
   if (presetId === '7days') {
     const d = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    return { fromDate: d.toISOString().slice(0, 10), toDate: todayStr };
+    return { fromDate: formatLocalDateYmd(d), toDate: todayStr };
   }
   if (presetId === '30days') {
     const d = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-    return { fromDate: d.toISOString().slice(0, 10), toDate: todayStr };
+    return { fromDate: formatLocalDateYmd(d), toDate: todayStr };
   }
   if (presetId === 'thisMonth') {
     const y = now.getFullYear();

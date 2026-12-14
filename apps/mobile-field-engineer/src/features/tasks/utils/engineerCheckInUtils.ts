@@ -1,4 +1,5 @@
 import type * as Location from 'expo-location';
+import { isValidGpsCoordinates, normalizeGpsAccuracy } from '../../../shared/mobileShared';
 
 export const MAX_GPS_ACCURACY_METERS = 25;
 export const DISTANCE_OK_METERS = 30;
@@ -35,7 +36,13 @@ export function calculateDistanceMeters(
 }
 
 export function getCheckinQuality(distanceMeters: number, gpsAccuracy: number): 'valid' | 'invalid' {
-  if (distanceMeters <= DISTANCE_OK_METERS && gpsAccuracy <= MAX_GPS_ACCURACY_METERS) {
+  if (
+    Number.isFinite(distanceMeters) &&
+    Number.isFinite(gpsAccuracy) &&
+    gpsAccuracy > 0 &&
+    distanceMeters <= DISTANCE_OK_METERS &&
+    gpsAccuracy <= MAX_GPS_ACCURACY_METERS
+  ) {
     return 'valid';
   }
 
@@ -43,6 +50,10 @@ export function getCheckinQuality(distanceMeters: number, gpsAccuracy: number): 
 }
 
 export function getCheckinWarningText(distanceMeters: number, gpsAccuracy: number): string | null {
+  if (!Number.isFinite(distanceMeters) || !Number.isFinite(gpsAccuracy) || gpsAccuracy <= 0) {
+    return 'Chưa xác định được độ chính xác tín hiệu GPS. Vui lòng đợi thiết bị khóa vị trí ổn định hơn.';
+  }
+
   if (distanceMeters > DISTANCE_OK_METERS) {
     return `Từ chối thao tác: Bạn đang cách điểm hư hỏng ${Math.round(
       distanceMeters,
@@ -63,18 +74,23 @@ export function buildLivePositionState(
   isMocked: boolean,
   targetGps?: { latitude: number; longitude: number } | null,
 ): LivePositionState {
-  const distance = targetGps
-    ? calculateDistanceMeters(coords.latitude, coords.longitude, targetGps.latitude, targetGps.longitude)
-    : 0;
-  const quality = getCheckinQuality(distance, coords.accuracy ?? 0);
-  const warningText = getCheckinWarningText(distance, coords.accuracy ?? 0);
+  const normalizedAccuracy = normalizeGpsAccuracy(coords.accuracy) ?? 0;
+  const hasValidCoords = isValidGpsCoordinates(coords.latitude, coords.longitude);
+  const distance =
+    hasValidCoords && targetGps
+      ? calculateDistanceMeters(coords.latitude, coords.longitude, targetGps.latitude, targetGps.longitude)
+      : Number.POSITIVE_INFINITY;
+  const quality = hasValidCoords ? getCheckinQuality(distance, normalizedAccuracy) : 'invalid';
+  const warningText = hasValidCoords
+    ? getCheckinWarningText(distance, normalizedAccuracy)
+    : 'Tọa độ GPS hiện tại không hợp lệ. Vui lòng thử lấy lại vị trí.';
 
   return {
     latitude: coords.latitude,
     longitude: coords.longitude,
-    accuracy: Math.round(coords.accuracy ?? 0),
+    accuracy: normalizedAccuracy,
     capturedAt: new Date().toISOString(),
-    distanceMeters: distance,
+    distanceMeters: hasValidCoords && targetGps ? distance : 0,
     quality,
     warningText,
     isMocked,

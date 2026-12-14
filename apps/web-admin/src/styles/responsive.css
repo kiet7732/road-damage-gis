@@ -481,3 +481,9 @@ body {
   }
 }
 
+/* Remove default browser focus box on clicked Leaflet markers/paths */
+.leaflet-marker-icon:focus,
+.leaflet-interactive:focus {
+  outline: none !important;
+}
+

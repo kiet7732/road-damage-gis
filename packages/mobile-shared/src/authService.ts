@@ -324,16 +324,27 @@ export const logout = async (): Promise<void> => {
         if (accessToken) {
           headers.Authorization = `Bearer ${accessToken}`;
         }
-        await api.post(
-          '/auth/logout',
-          refreshToken ? { refreshToken } : {},
-          {
-            skipAuth: true,
-            suppressGlobalError: true,
-            timeout: 4000,
-            headers,
-          },
-        );
+        const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const abortTimer = abortController
+          ? setTimeout(() => abortController.abort(), 4000)
+          : null;
+        try {
+          await api.post(
+            '/auth/logout',
+            refreshToken ? { refreshToken } : {},
+            {
+              skipAuth: true,
+              suppressGlobalError: true,
+              timeout: 4000,
+              signal: abortController?.signal,
+              headers,
+            },
+          );
+        } finally {
+          if (abortTimer) {
+            clearTimeout(abortTimer);
+          }
+        }
       }
     } catch {
       // Không chặn đăng xuất cục bộ khi backend tạm lỗi hoặc thiết bị mất mạng.
@@ -411,6 +422,14 @@ export const bootstrapMobileSession = async (
           status: 'retry_required',
           message:
             'Hệ thống đang phản hồi chậm nên chưa thể kiểm tra phiên đăng nhập. Vui lòng thử lại sau ít phút.',
+        };
+      }
+
+      if (error.code === 'SERVER_ERROR' || (error.status !== undefined && error.status >= 500)) {
+        return {
+          status: 'retry_required',
+          message:
+            'Máy chủ đang tạm bảo trì hoặc khởi động lại. Phiên đăng nhập của bạn vẫn được giữ — vui lòng bấm Thử lại sau giây lát.',
         };
       }
 

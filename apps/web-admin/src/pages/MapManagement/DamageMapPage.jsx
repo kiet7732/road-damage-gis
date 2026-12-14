@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import turfBbox from '@turf/bbox';
 import MapFilterPanel from '../../components/MapFilterPanel';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import WebGisMap from '../../components/WebGisMap';
 import useAsyncData from '../../hooks/useAsyncData';
 import { UI_COLORS } from '../../constants/statusColors';
@@ -31,6 +32,7 @@ import { computeRestrictionBounds } from '../../components/gis/RoadRestrictionsL
 import MapToolbar from '../../components/gis/MapToolbar';
 import { useAuth } from '../../hooks/useAuth';
 import useRoadRestrictionPicker from '../../hooks/useRoadRestrictionPicker';
+import { getRestrictionStatusMeta } from '../../utils/restrictionSchedule';
 import {
   DISTRICT_CENTERS,
   PROVINCE_CENTERS,
@@ -67,7 +69,14 @@ export default function DamageMapPage() {
   const [selectedRestrictionId, setSelectedRestrictionId] = useState(null);
   const [isRestrictionsOverlayOpen, setIsRestrictionsOverlayOpen] = useState(false);
   const [loadingRestrictions, setLoadingRestrictions] = useState(false);
+  const [restrictionNotice, setRestrictionNotice] = useState(null);
+  const [restrictionNowMs, setRestrictionNowMs] = useState(() => Date.now());
   const restrictionPicker = useRoadRestrictionPicker();
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setRestrictionNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [layoutMode, setLayoutMode] = useState(() => {
     if (typeof window === 'undefined') {
       return 'desktop';
@@ -269,12 +278,43 @@ export default function DamageMapPage() {
     queryState.roadName,
   ]);
 
-  const mapItems = Array.isArray(data?.items) ? data.items : [];
+  const isRepairedStatus = useCallback((status) => {
+    const s = String(status || '').trim().toLowerCase();
+    return s === 'repaired' || s === 'resolved' || s === 'done';
+  }, []);
+
+  const mapItems = useMemo(() => {
+    const rawItems = Array.isArray(data?.items) ? data.items : [];
+    return rawItems.filter((item) => !isRepairedStatus(item?.status));
+  }, [data?.items, isRepairedStatus]);
   const [useServerDBSCAN, setUseServerDBSCAN] = useState(false);
   const [serverClusters, setServerClusters] = useState(null);
+  const [showDamageMarkers, setShowDamageMarkers] = useState(true);
+  const [showRoadRestrictions, setShowRoadRestrictions] = useState(true);
+
+  const visibleServerClusters = useMemo(() => {
+    if (!Array.isArray(serverClusters)) {
+      return null;
+    }
+    return serverClusters
+      .map((cluster) => {
+        if (Array.isArray(cluster?.noise_points)) {
+          const activeNoise = cluster.noise_points.filter((np) => !isRepairedStatus(np?.status));
+          if (activeNoise.length === 0) return null;
+          return { ...cluster, count: activeNoise.length, noise_points: activeNoise };
+        }
+        if (Array.isArray(cluster?.items)) {
+          const activeItems = cluster.items.filter((it) => !isRepairedStatus(it?.status));
+          if (activeItems.length === 0) return null;
+          return { ...cluster, count: activeItems.length, items: activeItems };
+        }
+        return cluster;
+      })
+      .filter(Boolean);
+  }, [serverClusters, isRepairedStatus]);
 
   useEffect(() => {
-    if (!useServerDBSCAN) {
+    if (!useServerDBSCAN || !showDamageMarkers) {
       setServerClusters(null);
       return;
     }
@@ -286,9 +326,12 @@ export default function DamageMapPage() {
           eps: 0.003,
           minPoints: 2,
           status: filters.status,
+          damageType: filters.damageType,
+          periodDays: filters.periodDays,
           province: adminFilters.province,
           district: adminFilters.district,
           ward: adminFilters.ward,
+          roadName: adminFilters.roadName,
         });
         if (!isCancelled) {
           setServerClusters(clusters);
@@ -296,6 +339,7 @@ export default function DamageMapPage() {
       } catch (err) {
         if (!isCancelled) {
           setServerClusters(null);
+          setUseServerDBSCAN(false);
         }
       }
     }
@@ -304,7 +348,17 @@ export default function DamageMapPage() {
     return () => {
       isCancelled = true;
     };
-  }, [useServerDBSCAN, filters.status, adminFilters.province, adminFilters.district, adminFilters.ward]);
+  }, [
+    useServerDBSCAN,
+    showDamageMarkers,
+    filters.status,
+    filters.damageType,
+    filters.periodDays,
+    adminFilters.province,
+    adminFilters.district,
+    adminFilters.ward,
+    adminFilters.roadName,
+  ]);
 
   // Tải danh sách các đoạn tuyến đường hạn chế lưu thông
   const loadRoadRestrictions = useCallback(async () => {
@@ -327,6 +381,7 @@ export default function DamageMapPage() {
 
   // Các thao tác chọn điểm và thiết lập hạn chế đường
   const handleStartCreateRestriction = useCallback(() => {
+    setShowRoadRestrictions(true);
     restrictionPicker.startNewSelection();
     setIsRestrictionsOverlayOpen(false);
   }, [restrictionPicker]);
@@ -348,32 +403,53 @@ export default function DamageMapPage() {
 
   const handleToggleRestrictionStatus = useCallback(async (id, nextStatus) => {
     try {
-      await updateRoadRestrictionStatus(id, nextStatus);
+      setRestrictionNotice(null);
+      const updated = await updateRoadRestrictionStatus(id, nextStatus);
       setRoadRestrictions((prev) =>
-        prev.map((r) => (r.id === id ? { ...r, is_active: nextStatus } : r))
+        prev.map((r) => (r.id === id ? updated || { ...r, is_active: nextStatus } : r))
       );
     } catch (e) {
-      console.error('Failed to update road restriction status:', e);
+      const message = getMapErrorMessage(e);
+      setRestrictionNotice({ type: 'error', message });
+      if (e?.status === 422 && nextStatus) {
+        const target = roadRestrictions.find((r) => r.id === id);
+        if (target) {
+          setIsRestrictionsOverlayOpen(false);
+          restrictionPicker.startEditing(target);
+        }
+      }
     }
+  }, [roadRestrictions, restrictionPicker]);
+
+  const [pendingDeleteRestrictionId, setPendingDeleteRestrictionId] = useState(null);
+  const [isDeletingRestriction, setIsDeletingRestriction] = useState(false);
+
+  const handleDeleteRestriction = useCallback((id) => {
+    setPendingDeleteRestrictionId(id);
   }, []);
 
-  const handleDeleteRestriction = useCallback(async (id) => {
-    if (!window.confirm('Bạn có chắc chắn muốn xóa đoạn đường hạn chế này không?')) {
-      return;
-    }
+  const handleConfirmDeleteRestriction = useCallback(async () => {
+    if (!pendingDeleteRestrictionId || isDeletingRestriction) return;
+    const id = pendingDeleteRestrictionId;
+    setIsDeletingRestriction(true);
     try {
+      setRestrictionNotice(null);
       await deleteRoadRestriction(id);
       setRoadRestrictions((prev) => prev.filter((r) => r.id !== id));
       if (selectedRestrictionId === id) {
         setSelectedRestrictionId(null);
       }
+      setPendingDeleteRestrictionId(null);
     } catch (e) {
-      console.error('Failed to delete road restriction:', e);
+      setRestrictionNotice({ type: 'error', message: getMapErrorMessage(e) });
+    } finally {
+      setIsDeletingRestriction(false);
     }
-  }, [selectedRestrictionId]);
+  }, [pendingDeleteRestrictionId, isDeletingRestriction, selectedRestrictionId]);
 
   const handleSelectRestrictionOnMap = useCallback((item) => {
     if (!item) return;
+    setShowRoadRestrictions(true);
     setSelectedRestrictionId(item.id);
     const bounds = computeRestrictionBounds(item);
     if (!bounds) return;
@@ -399,14 +475,20 @@ export default function DamageMapPage() {
 
   const activeSelectedReport = selectedReportDetail || selectedReport || null;
   const viewportSummary = useMemo(() => {
+    const rawTotal = Number.isFinite(data?.total) ? data.total : 0;
+    const rawRepaired = Number.isFinite(data?.repairedCount) ? data.repairedCount : 0;
+    const pendingCount = Number.isFinite(data?.pendingCount) ? data.pendingCount : 0;
+    const processingCount = Number.isFinite(data?.processingCount) ? data.processingCount : 0;
+    const unrepairedTotal = Math.max(rawTotal - rawRepaired, mapItems.length);
+    const newCount = mapItems.filter((item) => String(item?.status || '').trim().toLowerCase() === 'new').length;
     return {
-      total: Number.isFinite(data?.total) ? data.total : 0,
-      pending: Number.isFinite(data?.pendingCount) ? data.pendingCount : 0,
-      processing: Number.isFinite(data?.processingCount) ? data.processingCount : 0,
-      repaired: Number.isFinite(data?.repairedCount) ? data.repairedCount : 0,
+      total: unrepairedTotal,
+      pending: pendingCount,
+      processing: processingCount,
+      newCount,
       topDamageLabel: data?.topDamageLabel || 'Chưa xác định',
     };
-  }, [data]);
+  }, [data, mapItems]);
   const resultBounds = useMemo(() => normalizeBounds(data?.bbox), [data?.bbox]);
   const canFitResults = Boolean(resultBounds && viewportSummary.total > 0);
   const isCompactMapLayout = layoutMode === 'mobile' || layoutMode === 'tablet';
@@ -494,6 +576,8 @@ export default function DamageMapPage() {
       ward: '',
       roadName: '',
     });
+    setShowDamageMarkers(true);
+    setShowRoadRestrictions(true);
     setSelectedReport(null);
     if (managedProvince) {
       handleFitProvinceBoundary(managedProvince, provinceBoundaryGeoJson);
@@ -589,6 +673,7 @@ export default function DamageMapPage() {
       return;
     }
 
+    setShowDamageMarkers(true);
     setSelectedReport(report);
     setFocusNonce((value) => value + 1);
   }, []);
@@ -798,7 +883,7 @@ export default function DamageMapPage() {
               setIsMapPanelOpen(false);
             }}
             isRestrictionsOverlayOpen={isRestrictionsOverlayOpen}
-            restrictionsCount={roadRestrictions.filter((r) => r.is_active).length}
+            restrictionsCount={roadRestrictions.filter((r) => getRestrictionStatusMeta(r, restrictionNowMs).isEffective).length}
             onFitAll={() => {
               if (canFitResults) {
                 setFitBoundsRequest({ bounds: resultBounds, nonce: Date.now() });
@@ -806,7 +891,12 @@ export default function DamageMapPage() {
             }}
             canFitResults={canFitResults}
             useServerDBSCAN={useServerDBSCAN}
-            onToggleDBSCAN={() => setUseServerDBSCAN((v) => !v)}
+            onToggleDBSCAN={() => {
+              setUseServerDBSCAN((v) => {
+                if (!v) setShowDamageMarkers(true);
+                return !v;
+              });
+            }}
             onRefresh={scheduleSoftRefresh}
             onToggleMapPanel={() => {
               if (isCompactMapLayout) {
@@ -830,7 +920,8 @@ export default function DamageMapPage() {
         <div style={styles.mapViewportWrap}>
           <WebGisMap
             items={mapItems}
-            serverClusters={useServerDBSCAN ? serverClusters : null}
+            showDamageMarkers={showDamageMarkers}
+            serverClusters={useServerDBSCAN ? visibleServerClusters : null}
             provinceBoundary={provinceBoundaryGeoJson}
             wardBoundaries={wardBoundariesGeoJson}
             showWardBoundaries={showWardBoundaries}
@@ -847,21 +938,21 @@ export default function DamageMapPage() {
             error={isError ? error : ''}
             center={DEFAULT_GIS_CENTER}
             zoom={DEFAULT_GIS_CENTER.zoom}
-            selectedReportId={activeSelectedReport?.id ?? null}
+            selectedReportId={showDamageMarkers ? (activeSelectedReport?.id ?? null) : null}
             fitBoundsTarget={fitBoundsRequest}
             focusTarget={
               activeSelectedReport
                 ? { ...activeSelectedReport, zoom: SELECTED_REPORT_FOCUS_ZOOM, nonce: focusNonce }
                 : null
             }
-            selectedReport={activeSelectedReport}
+            selectedReport={showDamageMarkers ? activeSelectedReport : null}
             onViewportChange={handleViewportChange}
             onSelectPoint={handleSelectPoint}
             onOpenDetail={handleOpenDetail}
             onCloseDetail={() => {
               setSelectedReport(null);
             }}
-            roadRestrictions={roadRestrictions}
+            roadRestrictions={showRoadRestrictions ? roadRestrictions : []}
             selectedRestrictionId={selectedRestrictionId}
             isSelectingRoad={restrictionPicker.isPickingActive}
             startPoint={restrictionPicker.isPickingActive ? restrictionPicker.startPoint : null}
@@ -883,6 +974,44 @@ export default function DamageMapPage() {
           />
 
           <div style={styles.mapHudOverlay}>
+            {restrictionNotice ? (
+              <div
+                style={{
+                  pointerEvents: 'auto',
+                  alignSelf: 'center',
+                  maxWidth: 560,
+                  backgroundColor: '#FEF2F2',
+                  color: '#991B1B',
+                  border: '1px solid #FECACA',
+                  borderRadius: 12,
+                  padding: '8px 14px',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  boxShadow: '0 8px 24px rgba(15, 23, 42, 0.14)',
+                }}
+              >
+                <span>{restrictionNotice.message}</span>
+                <button
+                  type="button"
+                  onClick={() => setRestrictionNotice(null)}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#991B1B',
+                    cursor: 'pointer',
+                    fontWeight: 800,
+                    fontSize: 14,
+                    padding: '0 4px',
+                  }}
+                  aria-label="Đóng thông báo"
+                >
+                  ×
+                </button>
+              </div>
+            ) : null}
             <div style={styles.mapOverlayBody}>
               <MapReportListOverlay
                 isOpen={isReportListOpen}
@@ -921,6 +1050,17 @@ export default function DamageMapPage() {
             isProvinceOfficer={isProvinceOfficer}
             onSave={handleSaveRestriction}
           />
+
+          <ConfirmDialog
+            isOpen={Boolean(pendingDeleteRestrictionId)}
+            title="Xóa đoạn đường hạn chế"
+            message="Bạn có chắc chắn muốn xóa đoạn đường hạn chế này không? Hành động này không thể hoàn tác."
+            confirmLabel="Xóa đoạn đường"
+            tone="danger"
+            isProcessing={isDeletingRestriction}
+            onConfirm={handleConfirmDeleteRestriction}
+            onCancel={() => setPendingDeleteRestrictionId(null)}
+          />
         </div>
 
         {/* Mobile / Tablet Slide-in Modal Drawer */}
@@ -938,6 +1078,15 @@ export default function DamageMapPage() {
                 summary={viewportSummary}
                 totalResults={mapItems.length}
                 canFitResults={canFitResults}
+                showDamageMarkers={showDamageMarkers}
+                onToggleDamageMarkers={() => {
+                  setShowDamageMarkers((prev) => {
+                    if (prev) setSelectedReport(null);
+                    return !prev;
+                  });
+                }}
+                showRoadRestrictions={showRoadRestrictions}
+                onToggleRoadRestrictions={() => setShowRoadRestrictions((prev) => !prev)}
                 isCompact
                 layoutMode={layoutMode}
                 onChange={setFilters}
@@ -961,6 +1110,15 @@ export default function DamageMapPage() {
               summary={viewportSummary}
               totalResults={mapItems.length}
               canFitResults={canFitResults}
+              showDamageMarkers={showDamageMarkers}
+              onToggleDamageMarkers={() => {
+                setShowDamageMarkers((prev) => {
+                  if (prev) setSelectedReport(null);
+                  return !prev;
+                });
+              }}
+              showRoadRestrictions={showRoadRestrictions}
+              onToggleRoadRestrictions={() => setShowRoadRestrictions((prev) => !prev)}
               onChange={setFilters}
               onStatusChange={(status) => setFilters((f) => ({ ...f, status }))}
               onDamageTypeChange={(damageType) => setFilters((f) => ({ ...f, damageType }))}

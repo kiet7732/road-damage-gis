@@ -3,7 +3,7 @@ import re
 import sqlite3
 from collections import defaultdict
 from typing import Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from app.config import Settings
 from app.modules.auth.dependencies import _infer_province_from_district
@@ -19,7 +19,9 @@ from app.modules.gis.provinces_data import (
 from app.modules.gis.road_routing import (
     RESTRICTED_CORRIDOR_RADIUS_METERS,
     compute_polyline_distance_meters,
+    get_restriction_schedule_status,
     is_restriction_currently_active,
+    is_restriction_expired,
     point_to_polyline_distance_meters,
 )
 from app.modules.gis.schemas import (
@@ -210,28 +212,42 @@ class GisRepository:
                 params.extend(dist_params)
 
         if ward and ward.strip():
-            w = ward.strip().lower()
+            raw_w = ward.strip()
+            w = raw_w.lower()
             clean_w = w
-            for prefix in ["phường ", "xã ", "thị trấn "]:
+            clean_raw_w = raw_w
+            for prefix in ["phường ", "xã ", "thị trấn ", "đặc khu "]:
                 if clean_w.startswith(prefix):
                     clean_w = clean_w[len(prefix):].strip()
+                    clean_raw_w = raw_w[len(prefix):].strip()
                     break
             where_clauses.append(
-                "(LOWER(TRIM(COALESCE(reports.ward, ''))) = ? OR LOWER(TRIM(COALESCE(reports.ward, ''))) = ? OR LOWER(TRIM(COALESCE(reports.ward, ''))) LIKE ?)"
+                "(TRIM(COALESCE(reports.ward, '')) = ? "
+                "OR TRIM(COALESCE(reports.ward, '')) LIKE ? "
+                "OR LOWER(TRIM(COALESCE(reports.ward, ''))) = ? "
+                "OR LOWER(TRIM(COALESCE(reports.ward, ''))) = ? "
+                "OR LOWER(TRIM(COALESCE(reports.ward, ''))) LIKE ?)"
             )
-            params.extend([w, clean_w, f"%{clean_w}%"])
+            params.extend([raw_w, f"%{clean_raw_w}%", w, clean_w, f"%{clean_w}%"])
 
         if road_name and road_name.strip():
-            r = road_name.strip().lower()
+            raw_r = road_name.strip()
+            r = raw_r.lower()
             clean_r = r
+            clean_raw_r = raw_r
             for prefix in ["đường ", "đại lộ ", "quốc lộ ", "hẻm "]:
                 if clean_r.startswith(prefix):
                     clean_r = clean_r[len(prefix):].strip()
+                    clean_raw_r = raw_r[len(prefix):].strip()
                     break
             where_clauses.append(
-                "(LOWER(COALESCE(reports.road_name, '')) LIKE ? OR LOWER(COALESCE(reports.road_name, '')) LIKE ? OR LOWER(COALESCE(reports.formatted_address, '')) LIKE ?)"
+                "(COALESCE(reports.road_name, '') LIKE ? "
+                "OR COALESCE(reports.formatted_address, '') LIKE ? "
+                "OR LOWER(COALESCE(reports.road_name, '')) LIKE ? "
+                "OR LOWER(COALESCE(reports.road_name, '')) LIKE ? "
+                "OR LOWER(COALESCE(reports.formatted_address, '')) LIKE ?)"
             )
-            params.extend([f"%{r}%", f"%{clean_r}%", f"%{clean_r}%"])
+            params.extend([f"%{clean_raw_r}%", f"%{clean_raw_r}%", f"%{r}%", f"%{clean_r}%", f"%{clean_r}%"])
 
         if exclude_repaired:
             where_clauses.append(f"{SQL_STATUS_EXPRESSION} <> 'repaired'")
@@ -240,7 +256,7 @@ class GisRepository:
             where_clauses.append(f"{SQL_STATUS_EXPRESSION} <> 'rejected'")
 
         if period_days is not None:
-            threshold = (datetime.now() - timedelta(days=int(period_days))).isoformat()
+            threshold = (datetime.now(timezone.utc) - timedelta(days=int(period_days))).isoformat()
             where_clauses.append("reports.created_at >= ?")
             params.append(threshold)
 
@@ -477,6 +493,7 @@ class GisRepository:
             road_name=road_name,
             status=status,
             damage_type=damage_type,
+            exclude_repaired=True,
         )
         where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
 
@@ -597,16 +614,45 @@ class GisRepository:
         eps: float = 0.001,
         min_points: int = 5,
         status: str | None = None,
+        damage_type: str | None = None,
+        period_days: int | None = None,
         province: str | None = None,
         district: str | None = None,
         ward: str | None = None,
+        road_name: str | None = None,
     ) -> list[GisReportClusterItem]:
+        normalized_status = (status or "").strip().lower() or None
+        normalized_damage = (damage_type or "").strip().upper() or None
+        cutoff_iso: str | None = None
+        if period_days is not None and period_days > 0:
+            cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=period_days)).isoformat()
+
         if self.settings.gis_backend == "postgis":
+            effective_damage_expr = """COALESCE(
+                NULLIF(UPPER(TRIM(COALESCE(corrected_damage_type, ''))), ''),
+                NULLIF(UPPER(TRIM(COALESCE(field_verified_damage_type, ''))), ''),
+                NULLIF(UPPER(TRIM(COALESCE(detections_json->'detections'->0->>'damage_type', ''))), ''),
+                'unknown'
+            )"""
             where_parts = [
-                "(?::varchar IS NULL OR status = ?)",
-                "(?::varchar IS NULL OR ward = ?)",
+                "reports.geom IS NOT NULL",
+                "LOWER(TRIM(COALESCE(reports.status, ''))) NOT IN ('repaired', 'resolved', 'done')",
             ]
-            params: list[object] = [eps, min_points, status, status, ward, ward]
+            params: list[object] = [eps, min_points]
+            if normalized_status:
+                if normalized_status == "processing":
+                    where_parts.append("LOWER(TRIM(COALESCE(reports.status, ''))) IN ('processing', 'verified', 'in_progress')")
+                elif normalized_status == "pending":
+                    where_parts.append("LOWER(TRIM(COALESCE(reports.status, ''))) IN ('pending', 'pending_verification', 'manual_review_required')")
+                else:
+                    where_parts.append("LOWER(TRIM(COALESCE(reports.status, ''))) = ?")
+                    params.append(normalized_status)
+            if normalized_damage:
+                where_parts.append(f"{effective_damage_expr} = ?")
+                params.append(normalized_damage)
+            if cutoff_iso:
+                where_parts.append("reports.created_at >= ?")
+                params.append(cutoff_iso)
             if province and province.strip():
                 prov_clause, prov_params = build_province_sql_clause(
                     province,
@@ -621,6 +667,21 @@ class GisRepository:
                 if dist_clause:
                     where_parts.append(dist_clause)
                     params.extend(dist_params)
+            if ward and ward.strip():
+                w = ward.strip()
+                stripped_w = re.sub(r"^(phường|xã|thị trấn|đặc khu)\s+", "", w, flags=re.IGNORECASE).strip()
+                where_parts.append(
+                    "(TRIM(COALESCE(reports.ward, '')) = ? "
+                    "OR LOWER(TRIM(COALESCE(reports.ward, ''))) = ? "
+                    "OR LOWER(TRIM(COALESCE(reports.ward, ''))) LIKE ?)"
+                )
+                params.extend([w, w.lower(), f"%{stripped_w.lower()}%"])
+            if road_name and road_name.strip():
+                rn = f"%{road_name.strip().lower()}%"
+                where_parts.append(
+                    "(LOWER(COALESCE(reports.road_name, '')) LIKE ? OR LOWER(COALESCE(reports.formatted_address, '')) LIKE ?)"
+                )
+                params.extend([rn, rn])
 
             where_sql = " AND ".join(where_parts)
             sql = f"""
@@ -629,12 +690,8 @@ class GisRepository:
                     id,
                     geom,
                     status,
-                    COALESCE(
-                        NULLIF(UPPER(TRIM(COALESCE(corrected_damage_type, ''))), ''),
-                        NULLIF(UPPER(TRIM(COALESCE(field_verified_damage_type, ''))), ''),
-                        NULLIF(UPPER(TRIM(COALESCE(detections_json->'detections'->0->>'damage_type', ''))), ''),
-                        'unknown'
-                    ) AS effective_damage_type,
+                    created_at,
+                    {effective_damage_expr} AS effective_damage_type,
                     ST_ClusterDBSCAN(geom, eps := ?, minpoints := ?) OVER () AS cluster_id
                 FROM reports
                 WHERE {where_sql}
@@ -648,14 +705,16 @@ class GisRepository:
                     'status', status,
                     'latitude', ST_Y(geom),
                     'longitude', ST_X(geom),
-                    'damage_type', effective_damage_type
+                    'damage_type', effective_damage_type,
+                    'created_at', created_at
                 )) FILTER (WHERE cluster_id IS NULL) AS noise_points,
                 json_agg(json_build_object(
                     'id', id,
                     'status', status,
                     'latitude', ST_Y(geom),
                     'longitude', ST_X(geom),
-                    'damage_type', effective_damage_type
+                    'damage_type', effective_damage_type,
+                    'created_at', created_at
                 )) FILTER (WHERE cluster_id IS NOT NULL) AS cluster_items
             FROM clustered_points
             GROUP BY cluster_id
@@ -710,11 +769,23 @@ class GisRepository:
             where_clauses = [
                 "reports.latitude IS NOT NULL",
                 "reports.longitude IS NOT NULL",
+                "LOWER(TRIM(COALESCE(reports.status, ''))) NOT IN ('repaired', 'resolved', 'done')",
             ]
             params = []
-            if status:
-                where_clauses.append("reports.status = ?")
-                params.append(status)
+            if normalized_status:
+                if normalized_status == "processing":
+                    where_clauses.append("LOWER(TRIM(COALESCE(reports.status, ''))) IN ('processing', 'verified', 'in_progress')")
+                elif normalized_status == "pending":
+                    where_clauses.append("LOWER(TRIM(COALESCE(reports.status, ''))) IN ('pending', 'pending_verification', 'manual_review_required')")
+                else:
+                    where_clauses.append("LOWER(TRIM(COALESCE(reports.status, ''))) = ?")
+                    params.append(normalized_status)
+            if normalized_damage:
+                where_clauses.append(f"{SQL_EFFECTIVE_DAMAGE_TYPE_EXPRESSION} = ?")
+                params.append(normalized_damage)
+            if cutoff_iso:
+                where_clauses.append("reports.created_at >= ?")
+                params.append(cutoff_iso)
             if province and province.strip():
                 prov_clause, prov_params = build_province_sql_clause(
                     province,
@@ -731,13 +802,19 @@ class GisRepository:
                     params.extend(dist_params)
             if ward and ward.strip():
                 w = ward.strip()
-                stripped_w = re.sub(r"^(phường|xã|thị trấn)\s+", "", w, flags=re.IGNORECASE).strip()
+                stripped_w = re.sub(r"^(phường|xã|thị trấn|đặc khu)\s+", "", w, flags=re.IGNORECASE).strip()
                 where_clauses.append(
                     "(TRIM(COALESCE(reports.ward, '')) = ? "
                     "OR LOWER(TRIM(COALESCE(reports.ward, ''))) = ? "
                     "OR LOWER(TRIM(COALESCE(reports.ward, ''))) LIKE ?)"
                 )
                 params.extend([w, w.lower(), f"%{stripped_w.lower()}%"])
+            if road_name and road_name.strip():
+                rn = f"%{road_name.strip().lower()}%"
+                where_clauses.append(
+                    "(LOWER(COALESCE(reports.road_name, '')) LIKE ? OR LOWER(COALESCE(reports.formatted_address, '')) LIKE ?)"
+                )
+                params.extend([rn, rn])
 
             where_sql = f"WHERE {' AND '.join(where_clauses)}"
             sql = f"""
@@ -745,6 +822,7 @@ class GisRepository:
                    reports.latitude,
                    reports.longitude,
                    reports.status,
+                   reports.created_at,
                    {SQL_EFFECTIVE_DAMAGE_TYPE_EXPRESSION} AS effective_damage_type
             FROM reports
             {where_sql}
@@ -822,6 +900,7 @@ class GisRepository:
                                 "latitude": float(p["latitude"]),
                                 "longitude": float(p["longitude"]),
                                 "damage_type": p["effective_damage_type"],
+                                "created_at": p.get("created_at"),
                             }
                             for p in c_points
                         ],
@@ -848,6 +927,7 @@ class GisRepository:
                                 "latitude": float(p["latitude"]),
                                 "longitude": float(p["longitude"]),
                                 "damage_type": p["effective_damage_type"],
+                                "created_at": p.get("created_at"),
                             }
                             for p in noise
                         ],
@@ -903,14 +983,61 @@ class GisRepository:
                 return cleaned
         return [(float(start_lng), float(start_lat)), (float(end_lng), float(end_lat))]
 
+    def deactivate_expired_road_restrictions(self, *, now: datetime | None = None) -> int:
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+
+        active_val = True if self.settings.gis_backend == "postgis" else 1
+        rows = self.connection.execute(
+            """
+            SELECT id, end_date
+            FROM road_restrictions
+            WHERE is_active = ? AND end_date IS NOT NULL
+            """,
+            (active_val,),
+        ).fetchall()
+
+        expired_ids = [
+            str(row["id"])
+            for row in rows
+            if is_restriction_expired(row["end_date"], now=current)
+        ]
+        if not expired_ids:
+            return 0
+
+        placeholders = ", ".join("?" for _ in expired_ids)
+        if self.settings.gis_backend == "postgis":
+            sql = (
+                f"UPDATE road_restrictions "
+                f"SET is_active = FALSE, updated_at = NOW() "
+                f"WHERE id IN ({placeholders})"
+            )
+            params: tuple[Any, ...] = tuple(expired_ids)
+        else:
+            now_iso = current.isoformat()
+            sql = (
+                f"UPDATE road_restrictions "
+                f"SET is_active = 0, updated_at = ? "
+                f"WHERE id IN ({placeholders})"
+            )
+            params = (now_iso, *expired_ids)
+
+        self.connection.execute(sql, params)
+        self.connection.commit()
+        return len(expired_ids)
+
     def get_road_restrictions(
         self,
         *,
         province: str | None = None,
         district: str | None = None,
         is_active: bool | None = None,
+        currently_effective: bool | None = None,
         restriction_type: str | None = None,
     ) -> list[RoadRestrictionItem]:
+        self.deactivate_expired_road_restrictions()
+
         where_clauses: list[str] = []
         params: list[Any] = []
 
@@ -923,9 +1050,11 @@ class GisRepository:
             where_clauses.append(clause)
             params.extend(p_params)
 
-        if district:
-            where_clauses.append("LOWER(COALESCE(road_restrictions.district, '')) LIKE LOWER(?)")
-            params.append(f"%{district.strip()}%")
+        if district and district.strip():
+            dist_clause, dist_params = build_district_sql_clause(district, "road_restrictions")
+            if dist_clause:
+                where_clauses.append(dist_clause)
+                params.extend(dist_params)
 
         if is_active is not None:
             if self.settings.gis_backend == "postgis":
@@ -948,9 +1077,13 @@ class GisRepository:
         ORDER BY created_at DESC
         """
         rows = self.connection.execute(sql, tuple(params)).fetchall()
-        return [self._row_to_road_restriction(row) for row in rows]
+        items = [self._row_to_road_restriction(row) for row in rows]
+        if currently_effective is not None:
+            items = [item for item in items if item.is_currently_effective is currently_effective]
+        return items
 
     def get_road_restriction_by_id(self, restriction_id: str) -> RoadRestrictionItem | None:
+        self.deactivate_expired_road_restrictions()
         sql = f"""
         SELECT
             {self._restriction_select_columns()}
@@ -968,7 +1101,7 @@ class GisRepository:
         data: RoadRestrictionCreate,
         user_id: str | None = None,
     ) -> RoadRestrictionItem:
-        now_iso = datetime.utcnow().isoformat()
+        now_iso = datetime.now(timezone.utc).isoformat()
         start_date = data.start_date or now_iso
         end_date = data.end_date
         canonical_province = normalize_province_name(data.province) or data.province
@@ -1133,7 +1266,7 @@ class GisRepository:
             updates.append("updated_at = NOW()")
         else:
             updates.append("updated_at = ?")
-            params.append(datetime.utcnow().isoformat())
+            params.append(datetime.now(timezone.utc).isoformat())
 
         params.append(restriction_id)
         sql = f"UPDATE road_restrictions SET {', '.join(updates)} WHERE id = ?"
@@ -1152,7 +1285,7 @@ class GisRepository:
             updates.append("updated_at = NOW()")
         else:
             updates.append("updated_at = ?")
-            params.append(datetime.utcnow().isoformat())
+            params.append(datetime.now(timezone.utc).isoformat())
 
         params.append(restriction_id)
         sql = f"UPDATE road_restrictions SET {', '.join(updates)} WHERE id = ?"
@@ -1212,6 +1345,11 @@ class GisRepository:
         )
         raw_province = str(row["province"])
         canonical_province = normalize_province_name(raw_province) or raw_province
+        start_date_str = str(row["start_date"])
+        end_date_str = str(row["end_date"]) if row["end_date"] else None
+        active_flag = bool(row["is_active"])
+        is_effective = is_restriction_currently_active(active_flag, start_date_str, end_date_str)
+        schedule_status = get_restriction_schedule_status(active_flag, start_date_str, end_date_str)
 
         return RoadRestrictionItem(
             id=str(row["id"]),
@@ -1228,9 +1366,11 @@ class GisRepository:
             restriction_type=str(row["restriction_type"]),
             severity=str(row["severity"]),
             reason=str(row["reason"]),
-            start_date=str(row["start_date"]),
-            end_date=str(row["end_date"]) if row["end_date"] else None,
-            is_active=bool(row["is_active"]),
+            start_date=start_date_str,
+            end_date=end_date_str,
+            is_active=active_flag,
+            is_currently_effective=is_effective,
+            schedule_status=schedule_status,
             created_by_user_id=str(row["created_by_user_id"]) if row["created_by_user_id"] else None,
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
@@ -1242,6 +1382,7 @@ class GisRepository:
         longitude: float,
         radius_meters: float = RESTRICTED_CORRIDOR_RADIUS_METERS,
     ) -> list[tuple[RoadRestrictionItem, float]]:
+        self.deactivate_expired_road_restrictions()
         prefilter_meters = max(float(radius_meters) * 3.0, 200.0)
         if self.settings.gis_backend == "postgis":
             sql = f"""

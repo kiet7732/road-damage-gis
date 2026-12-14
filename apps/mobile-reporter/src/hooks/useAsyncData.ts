@@ -84,6 +84,8 @@ export function useAsyncData<T>(
 
   const isMountedRef = useRef(true);
   const latestRequestIdRef = useRef(0);
+  const loaderRef = useRef(loader);
+  loaderRef.current = loader;
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -105,7 +107,7 @@ export function useAsyncData<T>(
       }));
 
       try {
-        const data = await loader();
+        const data = await loaderRef.current();
 
         if (!isMountedRef.current || latestRequestIdRef.current !== requestId) {
           return;
@@ -143,7 +145,7 @@ export function useAsyncData<T>(
         }));
       }
     },
-    [loader, getCachedValue, cacheKey],
+    [getCachedValue, cacheKey],
   );
 
   useEffect(() => {

@@ -1,7 +1,7 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { getFieldEngineerUiLabel } from '../../../../../packages/shared-constants/src/engineerLabels';
 import type { EngineerRootStackParamList } from '../../types/navigation';
 import { AppButton, colors, EmptyState, radius, spacing } from '../../shared/mobileShared';
@@ -112,8 +112,14 @@ export default function EngineerHistoryScreen({ navigation }: Props) {
       ) : null}
 
       {!isLoading && !error && tasks.length > 0 ? (
-        <ScrollView
+        <FlatList
+          data={tasks}
+          keyExtractor={(task) => task.id}
           contentContainerStyle={styles.list}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={5}
+          removeClippedSubviews
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -122,12 +128,10 @@ export default function EngineerHistoryScreen({ navigation }: Props) {
               tintColor={colors.primary}
             />
           }
-        >
-          {tasks.map((task) => {
+          renderItem={({ item: task }) => {
             const historyMeta = getHistoryMeta(task);
             return (
               <Pressable
-                key={task.id}
                 onPress={() => navigation.navigate('EngineerTaskDetail', { reportId: task.id })}
                 style={({ pressed }) => [styles.item, pressed && styles.itemPressed]}
               >
@@ -146,8 +150,8 @@ export default function EngineerHistoryScreen({ navigation }: Props) {
                 </View>
               </Pressable>
             );
-          })}
-        </ScrollView>
+          }}
+        />
       ) : null}
     </View>
   );

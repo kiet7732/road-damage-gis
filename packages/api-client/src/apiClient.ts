@@ -239,12 +239,38 @@ const getApiErrorMessage = (
   responseData: Partial<ApiErrorPayload> | undefined,
   fallback: string,
 ): string => {
-  if (responseData?.message) {
-    return responseData.message;
+  if (typeof responseData?.message === 'string' && responseData.message.trim()) {
+    return responseData.message.trim();
   }
 
-  if (typeof responseData?.detail === 'string') {
-    return responseData.detail;
+  if (typeof responseData?.detail === 'string' && responseData.detail.trim()) {
+    return responseData.detail.trim();
+  }
+
+  if (Array.isArray(responseData?.detail) && responseData.detail.length > 0) {
+    const messages = responseData.detail
+      .map((item) => {
+        if (typeof item === 'string') return item.trim();
+        if (item && typeof item === 'object') {
+          const msg = typeof (item as { msg?: unknown }).msg === 'string'
+            ? (item as { msg: string }).msg.trim()
+            : '';
+          const loc = Array.isArray((item as { loc?: unknown[] }).loc)
+            ? (item as { loc: unknown[] }).loc
+                .filter((segment) => segment !== 'body' && segment !== 'query' && segment !== 'path')
+                .map(String)
+                .join('.')
+            : '';
+          if (msg && loc) return `${loc}: ${msg}`;
+          return msg;
+        }
+        return '';
+      })
+      .filter(Boolean);
+
+    if (messages.length > 0) {
+      return `Dữ liệu không hợp lệ: ${messages.slice(0, 2).join('; ')}`;
+    }
   }
 
   return fallback;
@@ -399,7 +425,6 @@ apiClient.interceptors.response.use(
       try {
         refreshPromise = refreshPromise || refreshTokenHandler();
         const newAccessToken = await refreshPromise;
-        refreshPromise = null;
 
         if (newAccessToken) {
           await authTokenStorage.setAccessToken(newAccessToken);
@@ -411,12 +436,13 @@ apiClient.interceptors.response.use(
           return apiClient.request(originalRequest);
         }
       } catch (refreshError) {
-        refreshPromise = null;
         await handleAuthFailure(normalizeApiError(refreshError));
         if (shouldEmitGlobalError(normalizedError, originalRequest)) {
           emitApiError(normalizedError);
         }
         return Promise.reject(normalizedError);
+      } finally {
+        refreshPromise = null;
       }
     }
 

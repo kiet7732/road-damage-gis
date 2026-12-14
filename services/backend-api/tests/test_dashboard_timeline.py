@@ -6,6 +6,23 @@ import unittest
 from app.modules.reports.repository import ReportRepository
 
 
+CREATE_USERS_TABLE_SQL = """
+CREATE TABLE users (
+    id TEXT PRIMARY KEY,
+    full_name TEXT,
+    email TEXT,
+    phone TEXT,
+    password_hash TEXT,
+    role TEXT,
+    managed_province TEXT,
+    managed_district TEXT,
+    managed_ward TEXT,
+    is_active INTEGER DEFAULT 1,
+    created_at TEXT,
+    updated_at TEXT
+)
+""".strip()
+
 CREATE_REPORTS_TABLE_SQL = """
 CREATE TABLE reports (
     id TEXT PRIMARY KEY,
@@ -14,6 +31,8 @@ CREATE TABLE reports (
     latitude REAL NOT NULL,
     longitude REAL NOT NULL,
     gps_accuracy REAL,
+    location_source TEXT,
+    location_recorded_at TEXT,
     note TEXT,
     ai_status TEXT NOT NULL,
     status TEXT NOT NULL,
@@ -22,6 +41,30 @@ CREATE TABLE reports (
     admin_note TEXT,
     corrected_damage_type TEXT,
     is_ai_overridden INTEGER DEFAULT 0,
+    admin_approved_for_survey INTEGER DEFAULT 1,
+    road_name TEXT,
+    ward TEXT,
+    district TEXT,
+    province TEXT,
+    formatted_address TEXT,
+    assigned_engineer_id TEXT,
+    claimed_by_engineer_id TEXT,
+    claimed_at TEXT,
+    claim_expires_at TEXT,
+    claim_status TEXT,
+    claim_source TEXT,
+    field_status TEXT,
+    survey_started_at TEXT,
+    survey_completed_at TEXT,
+    field_verified_damage_type TEXT,
+    field_severity TEXT,
+    field_priority TEXT,
+    field_note TEXT,
+    field_checked_in_latitude REAL,
+    field_checked_in_longitude REAL,
+    field_checked_in_accuracy REAL,
+    field_checked_in_distance_meters REAL,
+    field_checked_in_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 )
@@ -32,6 +75,7 @@ class DashboardTimelineOrderingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.connection = sqlite3.connect(":memory:")
         self.connection.row_factory = sqlite3.Row
+        self.connection.execute(CREATE_USERS_TABLE_SQL)
         self.connection.execute(CREATE_REPORTS_TABLE_SQL)
         self.repository = ReportRepository(self.connection)
 

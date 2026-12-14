@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import AppButton from '../../../components/AppButton';
 import AppIcon from '../../../components/AppIcon';
@@ -13,6 +13,7 @@ import {
   type ReportStatus,
 } from '../../../constants/theme';
 import { getDamageTypeDisplayLabel } from '../../../services/reportService';
+import { formatGpsCoordinates } from '../../../services/locationService';
 import type { Report } from '../../../types/roadDamage';
 
 type MapSelectedReportCardProps = {
@@ -28,6 +29,12 @@ export default function MapSelectedReportCard({
   onOpenDetail,
   bottomOffset,
 }: MapSelectedReportCardProps) {
+  const [thumbFailed, setThumbFailed] = useState(false);
+
+  useEffect(() => {
+    setThumbFailed(false);
+  }, [selectedReport?.id, selectedReport?.photoUri]);
+
   const selectedReportStatusTheme =
     reportStatusTheme[selectedReport.status as ReportStatus] ?? reportStatusTheme.pending;
   const selectedReportDamageTheme =
@@ -98,11 +105,12 @@ export default function MapSelectedReportCard({
         </View>
 
         <View style={styles.selectedReportBodyHorizontal}>
-          {selectedReport.photoUri ? (
+          {selectedReport.photoUri && !thumbFailed ? (
             <Image
               source={{ uri: selectedReport.photoUri }}
               style={styles.selectedReportThumbnail}
               resizeMode="cover"
+              onError={() => setThumbFailed(true)}
             />
           ) : (
             <View
@@ -129,12 +137,11 @@ export default function MapSelectedReportCard({
               📍 {selectedReport.formattedAddress ||
                 selectedReport.address ||
                 selectedReport.roadName ||
-                `${selectedReport.gps.latitude.toFixed(6)}, ${selectedReport.gps.longitude.toFixed(6)}`}
+                formatGpsCoordinates(selectedReport.gps?.latitude, selectedReport.gps?.longitude, 6)}
             </Text>
 
             <Text selectable numberOfLines={1} style={styles.selectedReportMeta}>
               {selectedReport.createdAt}
-              {selectedReportConfidence != null ? ` • AI: ${selectedReportConfidence}%` : ''}
             </Text>
           </View>
         </View>

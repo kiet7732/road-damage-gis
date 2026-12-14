@@ -149,3 +149,83 @@ class ChangePasswordWorkflowTests(unittest.TestCase):
         # Login with new password on mobile context
         new_token = self._login("reporter.cp@roadgis.local", "Citizen@New456", context="mobile-app")
         self.assertTrue(bool(new_token))
+
+    def test_refresh_rejects_locked_or_revoked_user_and_register_handles_pg_unique_error(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch
+        from pydantic import ValidationError
+        from app.config import Settings
+        from app.database import get_connection
+
+        # 1. Production JWT default secret rejected
+        with self.assertRaises(ValidationError):
+            Settings(APP_ENV="production", JWT_SECRET_KEY="change-me-in-production")
+
+        # 2. Refresh rejects locked user (is_active=0)
+        login_res = self.client.post(
+            "/api/auth/login",
+            json={"email": "reporter.cp@roadgis.local", "password": "Citizen@Old123"},
+            headers={"X-Auth-Context": "mobile-app"},
+        )
+        self.assertEqual(login_res.status_code, 200)
+        refresh_tok = login_res.json()["refreshToken"]
+
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE users SET is_active = 0 WHERE email = ?",
+                ("reporter.cp@roadgis.local",),
+            )
+
+        locked_refresh = self.client.post(
+            "/api/auth/refresh",
+            json={"refreshToken": refresh_tok},
+            headers={"X-Auth-Context": "mobile-app"},
+        )
+        self.assertEqual(locked_refresh.status_code, 403, locked_refresh.text)
+
+        # 3. Refresh rejects token issued before auth_revoked_at
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE users SET is_active = 1 WHERE email = ?",
+                ("reporter.cp@roadgis.local",),
+            )
+        login_res2 = self.client.post(
+            "/api/auth/login",
+            json={"email": "reporter.cp@roadgis.local", "password": "Citizen@Old123"},
+            headers={"X-Auth-Context": "mobile-app"},
+        )
+        self.assertEqual(login_res2.status_code, 200)
+        refresh_tok2 = login_res2.json()["refreshToken"]
+
+        future_revoked = (datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat()
+        with get_connection() as conn:
+            conn.execute(
+                "UPDATE users SET auth_revoked_at = ? WHERE email = ?",
+                (future_revoked, "reporter.cp@roadgis.local"),
+            )
+
+        revoked_refresh = self.client.post(
+            "/api/auth/refresh",
+            json={"refreshToken": refresh_tok2},
+            headers={"X-Auth-Context": "mobile-app"},
+        )
+        self.assertEqual(revoked_refresh.status_code, 401, revoked_refresh.text)
+
+        # 4. Postgres UniqueViolation-style IntegrityError maps to 409 on register
+        class UniqueViolation(Exception):
+            sqlstate = "23505"
+
+        with patch(
+            "app.modules.auth.repository.AuthRepository.create_user",
+            side_effect=UniqueViolation("duplicate key value"),
+        ):
+            reg_res = self.client.post(
+                "/api/auth/register",
+                json={
+                    "fullName": "Race User",
+                    "email": "race.unique@roadgis.local",
+                    "password": "Password@123",
+                    "phone": "0909888777",
+                },
+            )
+            self.assertEqual(reg_res.status_code, 409, reg_res.text)

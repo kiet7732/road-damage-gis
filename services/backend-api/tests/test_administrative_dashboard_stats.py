@@ -198,3 +198,16 @@ class AdministrativeDashboardStatsTests(TestCase):
         self.assertEqual(data["filtered_district"], "Quận 3")
         for d in data["district_stats"]:
             self.assertEqual(d["district"], "Quận 3")
+
+    def test_inverted_date_range_returns_422(self) -> None:
+        app.dependency_overrides[get_current_user] = lambda: self.super_admin
+        app.dependency_overrides[get_admin_user] = lambda: self.super_admin
+        client = TestClient(app)
+
+        for path in (
+            "/api/admin/dashboard?from_date=2026-12-01&to_date=2026-11-30",
+            "/api/admin/dashboard/administrative-stats?from_date=2026-12-01&to_date=2026-11-30",
+            "/api/admin/reports?from_date=2026-12-01&to_date=2026-11-30",
+        ):
+            res = client.get(path)
+            self.assertEqual(res.status_code, 422, f"{path} -> {res.text}")

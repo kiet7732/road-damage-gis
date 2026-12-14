@@ -13,7 +13,15 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppIcon, colors, radius, spacing, embedGisExifToPhoto } from '../../../shared/mobileShared';
+import {
+  AppIcon,
+  colors,
+  radius,
+  spacing,
+  embedGisExifToPhoto,
+  isValidGpsCoordinates,
+  normalizeGpsAccuracy,
+} from '../../../shared/mobileShared';
 import type { EngineerTask } from '../../../services/engineerReportService';
 
 const MAX_IMAGE_DIMENSION = 1600;
@@ -38,6 +46,8 @@ export default function EngineerCameraView({
     latitude: number;
     longitude: number;
     accuracy: number;
+    altitude?: number | null;
+    heading?: number | null;
   } | null>(null);
 
   const [isCapturing, setIsCapturing] = useState(false);
@@ -51,13 +61,26 @@ export default function EngineerCameraView({
         const { status } = await Location.getForegroundPermissionsAsync();
         if (status === 'granted') {
           const loc = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.Balanced,
+            accuracy: Location.Accuracy.High,
           });
-          if (isMountedRef.current) {
+          if (loc.mocked) {
+            if (isMountedRef.current) {
+              setCameraError(
+                'Phát hiện thiết bị đang bật vị trí giả lập (Mock Location). Vui lòng tắt giả lập GPS trước khi chụp ảnh đối chứng.',
+              );
+            }
+            return;
+          }
+          if (
+            isMountedRef.current &&
+            isValidGpsCoordinates(loc.coords.latitude, loc.coords.longitude)
+          ) {
             setCurrentGps({
               latitude: loc.coords.latitude,
               longitude: loc.coords.longitude,
-              accuracy: Math.round(loc.coords.accuracy ?? 5),
+              accuracy: normalizeGpsAccuracy(loc.coords.accuracy) ?? 5,
+              altitude: loc.coords.altitude ?? null,
+              heading: loc.coords.heading ?? null,
             });
           }
         }
@@ -124,25 +147,43 @@ export default function EngineerCameraView({
       }
 
       let deviceGps = currentGps;
-      if (!deviceGps) {
-        try {
-          const { status } = await Location.getForegroundPermissionsAsync();
-          if (status === 'granted') {
-            const loc = await Promise.race([
-              Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
-              new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
-            ]);
-            if (loc?.coords) {
-              deviceGps = {
-                latitude: loc.coords.latitude,
-                longitude: loc.coords.longitude,
-                accuracy: Math.round(loc.coords.accuracy ?? 0),
-              };
-            }
+      let isMockDetected = false;
+      try {
+        const { status } = await Location.getForegroundPermissionsAsync();
+        if (status === 'granted') {
+          const loc = await Promise.race([
+            Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+          ]);
+          if (loc?.mocked) {
+            isMockDetected = true;
+          } else if (
+            loc?.coords &&
+            isValidGpsCoordinates(loc.coords.latitude, loc.coords.longitude)
+          ) {
+            deviceGps = {
+              latitude: loc.coords.latitude,
+              longitude: loc.coords.longitude,
+              accuracy: normalizeGpsAccuracy(loc.coords.accuracy) ?? 5,
+              altitude: loc.coords.altitude ?? null,
+              heading: loc.coords.heading ?? null,
+            };
           }
-        } catch {
-          // Ignore GPS fetch failure
         }
+      } catch {
+        // Ignore GPS refresh failure and fall back to currentGps
+      }
+
+      if (isMockDetected) {
+        try {
+          const optFile = new ExpoFile(optimized.uri) as unknown as { exists: boolean; delete: () => void };
+          if (optFile.exists) optFile.delete();
+        } catch {
+          // Ignore cleanup error
+        }
+        throw new Error(
+          'Phát hiện thiết bị đang bật vị trí giả lập (Mock Location). Vui lòng tắt giả lập GPS để chụp ảnh đối chứng.',
+        );
       }
 
       const finalPhotoUri = deviceGps
@@ -152,6 +193,8 @@ export default function EngineerCameraView({
               latitude: deviceGps.latitude,
               longitude: deviceGps.longitude,
               accuracy: deviceGps.accuracy,
+              altitude: deviceGps.altitude ?? null,
+              heading: deviceGps.heading ?? null,
               capturedAt: new Date().toISOString(),
               source: 'camera_gps',
             },
@@ -162,9 +205,25 @@ export default function EngineerCameraView({
           )
         : optimized.uri;
 
+      if (optimized.uri !== finalPhotoUri) {
+        try {
+          const optFile = new ExpoFile(optimized.uri) as unknown as { exists: boolean; delete: () => void };
+          if (optFile.exists) optFile.delete();
+        } catch {
+          // Ignore intermediate temp cleanup error
+        }
+      }
+
       if (isMountedRef.current) {
         setIsCapturing(false);
         onCapturePhoto(finalPhotoUri);
+      } else {
+        try {
+          const orphanFile = new ExpoFile(finalPhotoUri) as unknown as { exists: boolean; delete: () => void };
+          if (orphanFile.exists) orphanFile.delete();
+        } catch {
+          // Ignore orphan cleanup error
+        }
       }
     } catch (err) {
       if (isMountedRef.current) {
@@ -189,6 +248,15 @@ export default function EngineerCameraView({
           style={styles.camera}
           facing="back"
           animateShutter={false}
+          onMountError={(event) => {
+            if (isMountedRef.current) {
+              setCameraError(
+                event?.message
+                  ? `Không khởi động được camera: ${event.message}`
+                  : 'Không thể khởi động camera trên thiết bị. Vui lòng thử lại.',
+              );
+            }
+          }}
         />
 
         <View pointerEvents="none" style={styles.overlay} />

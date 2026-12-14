@@ -127,6 +127,7 @@ export default function ReportDetailPhotoViewerModal({
                 },
               ]}
               resizeMode="contain"
+              onError={onClose}
             />
           </ScrollView>
         </View>

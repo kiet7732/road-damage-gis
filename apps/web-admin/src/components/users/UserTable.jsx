@@ -78,12 +78,19 @@ export default function UserTable({
                 };
                 const RoleIcon = roleConfig.icon;
                 const isActive = u.isActive !== false;
-                const initials = (u.fullName || u.email)
-                  .split(' ')
+                const displaySeed = String(u.fullName || u.email || 'U').trim() || 'U';
+                const initials = displaySeed
+                  .split(/\s+/)
+                  .filter(Boolean)
                   .map((n) => n[0])
                   .join('')
                   .substring(0, 2)
                   .toUpperCase();
+                const parsedCreatedAt = u.createdAt ? new Date(u.createdAt) : null;
+                const createdAtLabel =
+                  parsedCreatedAt && !Number.isNaN(parsedCreatedAt.getTime())
+                    ? parsedCreatedAt.toLocaleDateString('vi-VN')
+                    : '—';
 
                 return (
                   <tr key={u.id} style={styles.tableRow}>
@@ -152,9 +159,7 @@ export default function UserTable({
 
                     {/* Created At */}
                     <td style={styles.td}>
-                      <span style={styles.dateText}>
-                        {u.createdAt ? new Date(u.createdAt).toLocaleDateString('vi-VN') : '—'}
-                      </span>
+                      <span style={styles.dateText}>{createdAtLabel}</span>
                     </td>
 
                     {/* Actions */}

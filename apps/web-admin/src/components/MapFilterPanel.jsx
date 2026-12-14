@@ -1,4 +1,4 @@
-import { FiX, FiRefreshCw, FiXCircle } from 'react-icons/fi';
+import { FiEye, FiEyeOff, FiRefreshCw, FiX, FiXCircle } from 'react-icons/fi';
 import { DAMAGE_TYPES, STATUS_COLORS, UI_COLORS } from '../constants/statusColors';
 import StatusBadge from './StatusBadge';
 import WebButton from './WebButton';
@@ -19,6 +19,10 @@ export default function MapFilterPanel({
   isCompact = false,
   layoutMode = 'desktop',
   canFitResults = false,
+  showDamageMarkers = true,
+  onToggleDamageMarkers,
+  showRoadRestrictions = true,
+  onToggleRoadRestrictions,
   onChange,
   onStatusChange,
   onDamageTypeChange,
@@ -89,8 +93,8 @@ export default function MapFilterPanel({
             <strong style={styles.summaryStatValue}>{summary?.processing ?? 0}</strong>
           </div>
           <div style={styles.summaryStatCard}>
-            <span style={styles.summaryStatLabel}>Đã sửa chữa</span>
-            <strong style={styles.summaryStatValue}>{summary?.repaired ?? 0}</strong>
+            <span style={styles.summaryStatLabel}>Mới ghi nhận</span>
+            <strong style={styles.summaryStatValue}>{summary?.newCount ?? 0}</strong>
           </div>
           <div style={styles.summaryStatCard} title={summary?.topDamageLabel ?? 'Chưa xác định'}>
             <span style={styles.summaryStatLabel}>Loại phổ biến</span>
@@ -99,6 +103,65 @@ export default function MapFilterPanel({
         </div>
       </div>
 
+      {(onToggleDamageMarkers || onToggleRoadRestrictions) ? (
+        <div style={styles.filterGroup}>
+          <div style={styles.filterTitle}>Hiển thị lớp bản đồ</div>
+          <div style={styles.layerToggleList}>
+            {onToggleDamageMarkers ? (
+              <button
+                type="button"
+                onClick={onToggleDamageMarkers}
+                style={{
+                  ...styles.layerToggleBtn,
+                  ...(showDamageMarkers ? styles.layerToggleBtnOn : styles.layerToggleBtnOff),
+                }}
+                aria-pressed={showDamageMarkers}
+                title={showDamageMarkers ? 'Ẩn toàn bộ các điểm hư hỏng trên bản đồ' : 'Hiển thị lại các điểm hư hỏng trên bản đồ'}
+              >
+                <span style={styles.layerToggleLeft}>
+                  {showDamageMarkers ? <FiEye size={14} /> : <FiEyeOff size={14} />}
+                  <span>Điểm phản ánh hư hỏng</span>
+                </span>
+                <span
+                  style={{
+                    ...styles.layerTogglePill,
+                    ...(showDamageMarkers ? styles.layerTogglePillOn : styles.layerTogglePillOff),
+                  }}
+                >
+                  {showDamageMarkers ? 'Đang bật' : 'Đã tắt'}
+                </span>
+              </button>
+            ) : null}
+
+            {onToggleRoadRestrictions ? (
+              <button
+                type="button"
+                onClick={onToggleRoadRestrictions}
+                style={{
+                  ...styles.layerToggleBtn,
+                  ...(showRoadRestrictions ? styles.layerToggleBtnOn : styles.layerToggleBtnOff),
+                }}
+                aria-pressed={showRoadRestrictions}
+                title={showRoadRestrictions ? 'Ẩn các đoạn đường hạn chế trên bản đồ' : 'Hiển thị lại các đoạn đường hạn chế trên bản đồ'}
+              >
+                <span style={styles.layerToggleLeft}>
+                  {showRoadRestrictions ? <FiEye size={14} /> : <FiEyeOff size={14} />}
+                  <span>Đoạn đường hạn chế</span>
+                </span>
+                <span
+                  style={{
+                    ...styles.layerTogglePill,
+                    ...(showRoadRestrictions ? styles.layerTogglePillOn : styles.layerTogglePillOff),
+                  }}
+                >
+                  {showRoadRestrictions ? 'Đang bật' : 'Đã tắt'}
+                </span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
       <div style={styles.filterGroup}>
         <div style={styles.filterTitle}>Trạng thái xử lý</div>
         <select
@@ -106,15 +169,14 @@ export default function MapFilterPanel({
           onChange={(event) => handleStatusChange(event.target.value)}
           style={styles.select}
         >
-          <option value="">Tất cả trạng thái</option>
+          <option value="">Tất cả chưa sửa chữa</option>
           <option value="pending">Chờ xác minh</option>
           <option value="processing">Đang xử lý</option>
-          <option value="repaired">Đã sửa chữa</option>
         </select>
 
         <div style={styles.statusLegend}>
           {Object.keys(STATUS_COLORS)
-            .filter((key) => ['pending', 'processing', 'repaired'].includes(key))
+            .filter((key) => ['pending', 'processing'].includes(key))
             .map((key) => {
               const color = STATUS_COLORS[key];
               const isSelected = filters?.status === key;
@@ -332,6 +394,57 @@ const styles = {
     fontWeight: 800,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+  },
+  layerToggleList: {
+    display: 'grid',
+    gap: 6,
+  },
+  layerToggleBtn: {
+    width: '100%',
+    minHeight: 36,
+    padding: '6px 10px',
+    borderRadius: 10,
+    border: `1px solid ${UI_COLORS.border}`,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    cursor: 'pointer',
+    fontSize: 12,
+    fontWeight: 700,
+    boxSizing: 'border-box',
+    transition: 'all 0.15s ease',
+  },
+  layerToggleBtnOn: {
+    background: '#EFF6FF',
+    borderColor: '#BFDBFE',
+    color: '#1E3A8A',
+  },
+  layerToggleBtnOff: {
+    background: UI_COLORS.surfaceMuted,
+    borderColor: UI_COLORS.border,
+    color: UI_COLORS.textMuted,
+  },
+  layerToggleLeft: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 7,
+    minWidth: 0,
+  },
+  layerTogglePill: {
+    padding: '2px 8px',
+    borderRadius: 999,
+    fontSize: 10.5,
+    fontWeight: 800,
+    flexShrink: 0,
+  },
+  layerTogglePillOn: {
+    background: '#1D4ED8',
+    color: '#FFFFFF',
+  },
+  layerTogglePillOff: {
+    background: '#E2E8F0',
+    color: '#475569',
   },
   select: {
     minHeight: 38,

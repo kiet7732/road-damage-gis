@@ -36,6 +36,10 @@ export default function ReportsPage({ mode = 'all' }) {
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    setPage(1);
+  }, [mode]);
+
+  useEffect(() => {
     if (managedProvince && adminFilters.province !== managedProvince) {
       setAdminFilters((current) => ({
         ...current,
@@ -98,7 +102,14 @@ export default function ReportsPage({ mode = 'all' }) {
     queryState.reloadKey,
   ]);
 
-  const reportItems = Array.isArray(data?.items) ? data.items : [];
+  const reportItems = useMemo(() => {
+    const rawItems = Array.isArray(data?.items) ? data.items : [];
+    const isRepaired = (item) => {
+      const s = String(item?.status || '').trim().toLowerCase();
+      return s === 'repaired' || s === 'resolved' || s === 'done';
+    };
+    return [...rawItems].sort((a, b) => Number(isRepaired(a)) - Number(isRepaired(b)));
+  }, [data?.items]);
 
   const handleSearchSubmit = (event) => {
     event.preventDefault();

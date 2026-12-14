@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { FiDownload, FiEye, FiMapPin, FiRefreshCw, FiSearch, FiUserCheck } from 'react-icons/fi';
 import { DAMAGE_TYPES, DAMAGE_TYPE_COLORS, UI_COLORS } from '../constants/statusColors';
+import { formatLocalDateYmd } from '../constants/statisticsConstants';
 import { exportReports, getReportImageUrl } from '../services/reportAdminService';
 import { formatAccuracy, formatCoordinate, formatDateTime } from '../utils/formatters';
 import {
@@ -204,11 +205,24 @@ export default function ReportTable({
                             <img
                               src={getReportImageUrl(report.image_url)}
                               alt={report?.id ?? 'Ảnh báo cáo'}
+                              loading="lazy"
+                              decoding="async"
                               style={styles.thumbnail}
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                                const fallback = e.currentTarget.nextElementSibling;
+                                if (fallback) fallback.style.display = 'flex';
+                              }}
                             />
-                          ) : (
-                            <div style={styles.thumbnailFallback}>N/A</div>
-                          )}
+                          ) : null}
+                          <div
+                            style={{
+                              ...styles.thumbnailFallback,
+                              display: report?.image_url ? 'none' : 'flex',
+                            }}
+                          >
+                            N/A
+                          </div>
                         </div>
                       </td>
 
@@ -315,8 +329,13 @@ export default function ReportTable({
                           <StatusBadge status={report?.status ?? 'new'} size="sm" />
                           {(() => {
                             const normalizedStatus = String(report?.status || '').toLowerCase();
+                            const normalizedFieldStatus = String(report?.field_status || '').trim().toLowerCase();
+                            const isSurveyCompleted =
+                              ['survey_completed', 'surveyed'].includes(normalizedFieldStatus)
+                              || Boolean(report?.survey_completed_at);
+                            const isInProgressField = ['inspection_in_progress', 'in_progress'].includes(normalizedFieldStatus);
                             const isTerminal = normalizedStatus === 'repaired' || normalizedStatus === 'rejected';
-                            if (report?.field_status === 'survey_completed') {
+                            if (isSurveyCompleted) {
                               return (
                                 <span
                                   style={{
@@ -333,6 +352,26 @@ export default function ReportTable({
                                   }}
                                 >
                                   Đã khảo sát hiện trường
+                                </span>
+                              );
+                            }
+                            if (isInProgressField && !isTerminal) {
+                              return (
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    padding: '2px 8px',
+                                    borderRadius: 999,
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    color: '#6D28D9',
+                                    background: '#F5F3FF',
+                                    border: '1px solid #DDD6FE',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  Đang kiểm tra thực địa
                                 </span>
                               );
                             }
@@ -447,12 +486,12 @@ export default function ReportTable({
         totalCount={safeItems.length}
         title="Xuất danh sách phản ánh hư hỏng"
         subTitle={`Sẽ xuất ${safeItems.length} sự cố đang hiển thị trên bảng`}
-        onExport={({ format, includeImage }) => {
-          exportReports({
+        onExport={async ({ format, includeImage }) => {
+          await exportReports({
             reports: safeItems,
             format,
             includeImage,
-            customFilename: `Danh_sach_su_co_mat_duong_${new Date().toISOString().slice(0, 10)}`,
+            customFilename: `Danh_sach_su_co_mat_duong_${formatLocalDateYmd()}`,
             title: 'DANH SÁCH PHẢN ÁNH SỰ CỐ HƯ HỎNG MẶT ĐƯỜNG',
           });
           setIsExportModalOpen(false);

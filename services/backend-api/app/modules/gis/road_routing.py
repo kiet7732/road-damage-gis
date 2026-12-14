@@ -7,6 +7,7 @@ import math
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -168,7 +169,7 @@ def _query_osrm_route(
         f"{start_lng:.6f},{start_lat:.6f};{end_lng:.6f},{end_lat:.6f}"
         f"?overview=full&geometries=geojson&alternatives=true&steps=true"
     )
-    data = _fetch_json(url, timeout=5.0)
+    data = _fetch_json(url, timeout=3.5)
     if not isinstance(data, dict) or data.get("code") != "Ok":
         return None
     routes = data.get("routes") or []
@@ -206,9 +207,12 @@ def preview_best_road_route(
 ) -> dict[str, Any]:
     direct_m = haversine_meters(start_lat, start_lng, end_lat, end_lng)
 
-    # 1. Snap both endpoints first so start/end pins hug the exact road centerline
-    snap_a = snap_point_to_road(start_lat, start_lng)
-    snap_b = snap_point_to_road(end_lat, end_lng)
+    # 1. Snap both endpoints in parallel so start/end pins hug the exact road centerline faster
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        future_a = executor.submit(snap_point_to_road, start_lat, start_lng)
+        future_b = executor.submit(snap_point_to_road, end_lat, end_lng)
+        snap_a = future_a.result()
+        snap_b = future_b.result()
 
     s_lat = snap_a["snapped_latitude"]
     s_lng = snap_a["snapped_longitude"]
@@ -343,6 +347,36 @@ def _parse_iso_datetime(raw: Any, *, end_of_day_if_date: bool = False) -> dateti
     return parsed
 
 
+def _has_explicit_timezone(raw: Any) -> bool:
+    if isinstance(raw, datetime):
+        return raw.tzinfo is not None
+    if not raw:
+        return False
+    text = str(raw).strip()
+    if not text:
+        return False
+    if text.endswith("Z"):
+        return True
+    normalized = text
+    try:
+        parsed = datetime.fromisoformat(normalized)
+        return parsed.tzinfo is not None
+    except ValueError:
+        return False
+
+
+def is_restriction_expired(
+    end_date: Any,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    end_dt = _parse_iso_datetime(end_date, end_of_day_if_date=True)
+    return end_dt is not None and end_dt < current
+
+
 def is_restriction_currently_active(
     is_active: bool | int | None,
     start_date: Any,
@@ -350,7 +384,7 @@ def is_restriction_currently_active(
     *,
     now: datetime | None = None,
 ) -> bool:
-    """Return True if restriction is enabled and has not expired (tolerating minor start TZ skew)."""
+    """Return True if restriction is enabled and within its scheduled [start_date, end_date] window."""
     if not bool(is_active):
         return False
 
@@ -363,7 +397,29 @@ def is_restriction_currently_active(
         return False
 
     start_dt = _parse_iso_datetime(start_date, end_of_day_if_date=False)
-    if start_dt is not None and start_dt > current + timedelta(hours=12):
-        return False
+    if start_dt is not None:
+        leeway = timedelta(seconds=60) if _has_explicit_timezone(start_date) else timedelta(hours=12)
+        if start_dt > current + leeway:
+            return False
 
     return True
+
+
+def get_restriction_schedule_status(
+    is_active: bool | int | None,
+    start_date: Any,
+    end_date: Any,
+    *,
+    now: datetime | None = None,
+) -> Literal["active", "scheduled", "expired", "inactive"]:
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+
+    if is_restriction_expired(end_date, now=current):
+        return "expired"
+    if not bool(is_active):
+        return "inactive"
+    if not is_restriction_currently_active(is_active, start_date, end_date, now=current):
+        return "scheduled"
+    return "active"

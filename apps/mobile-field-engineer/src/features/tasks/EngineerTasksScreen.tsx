@@ -44,6 +44,15 @@ export default function EngineerTasksScreen({ route, navigation }: Props) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState('');
   const scopeCacheRef = useRef<Partial<Record<EngineerTaskScope, EngineerTask[]>>>({});
+  const isMountedRef = useRef(true);
+  const latestRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const paramScope = (route?.params as { scope?: EngineerTaskScope } | undefined)?.scope;
   useEffect(() => {
@@ -64,6 +73,7 @@ export default function EngineerTasksScreen({ route, navigation }: Props) {
   }, []);
 
   const loadTasks = useCallback(async (scope: EngineerTaskScope, isRefresh = false) => {
+    const requestId = ++latestRequestIdRef.current;
     if (isRefresh) {
       setIsRefreshing(true);
       delete scopeCacheRef.current[scope];
@@ -80,16 +90,24 @@ export default function EngineerTasksScreen({ route, navigation }: Props) {
 
     try {
       const result = await fetchEngineerTasksByScope(scope);
+      if (!isMountedRef.current || requestId !== latestRequestIdRef.current) {
+        return;
+      }
       scopeCacheRef.current[scope] = result.items;
       setTasks(result.items);
     } catch (loadError) {
+      if (!isMountedRef.current || requestId !== latestRequestIdRef.current) {
+        return;
+      }
       setError(loadError instanceof Error ? loadError.message : getFieldEngineerUiLabel('taskListLoadError'));
       if (!isRefresh && scopeCacheRef.current[scope] === undefined) {
         setTasks([]);
       }
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (isMountedRef.current && requestId === latestRequestIdRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, []);
 
@@ -104,20 +122,28 @@ export default function EngineerTasksScreen({ route, navigation }: Props) {
     }, [activeScope, loadTasks]),
   );
 
-  // Extract distinct administrative wards for quick filtering
+  // Extract distinct administrative wards/communes/townships for quick filtering
+  const normalizeAdminUnitName = useCallback((raw: string) => {
+    const cleaned = raw.trim();
+    if (/^(phường|xã|thị trấn|đặc khu)\s+/i.test(cleaned)) {
+      return cleaned;
+    }
+    return `Phường ${cleaned}`;
+  }, []);
+
   const wardList = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const t of tasks) {
       const w = t.ward?.trim();
       if (w) {
-        const normalized = /^phường\s*/i.test(w) ? w : `Phường ${w}`;
+        const normalized = normalizeAdminUnitName(w);
         counts[normalized] = (counts[normalized] || 0) + 1;
       }
     }
     return Object.entries(counts)
       .map(([wardName, count]) => ({ wardName, count }))
       .sort((a, b) => b.count - a.count);
-  }, [tasks]);
+  }, [tasks, normalizeAdminUnitName]);
 
   // Filter tasks based on selected ward
   const displayedTasks = useMemo(() => {
@@ -127,10 +153,10 @@ export default function EngineerTasksScreen({ route, navigation }: Props) {
     return tasks.filter((t) => {
       const w = t.ward?.trim();
       if (!w) return false;
-      const normalized = /^phường\s*/i.test(w) ? w : `Phường ${w}`;
+      const normalized = normalizeAdminUnitName(w);
       return normalized.toLowerCase() === selectedWard.toLowerCase();
     });
-  }, [tasks, selectedWard]);
+  }, [tasks, selectedWard, normalizeAdminUnitName]);
 
   const pagedTasks = useMemo(() => {
     return displayedTasks.slice(0, visibleCount);

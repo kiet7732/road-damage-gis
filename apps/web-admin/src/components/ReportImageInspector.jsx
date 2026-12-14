@@ -23,6 +23,8 @@ export default function ReportImageInspector({ report }) {
   const [naturalDims, setNaturalDims] = useState(null);
   const [showBoxes, setShowBoxes] = useState(true);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+  const [imageLoadError, setImageLoadError] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const detections = Array.isArray(report?.ai_result?.detections) ? report.ai_result.detections : [];
   const imageWidth = Number(report?.ai_result?.image_width);
@@ -80,13 +82,29 @@ export default function ReportImageInspector({ report }) {
       .filter(Boolean);
   }, [canDrawBoxes, detections, effectiveHeight, effectiveWidth]);
 
-  const imageUrl = report?.image_url ? getReportImageUrl(report.image_url) : '';
+  const rawImageUrl = report?.image_url ? getReportImageUrl(report.image_url) : '';
+  const imageUrl = useMemo(() => {
+    if (!rawImageUrl) {
+      return '';
+    }
+    if (!reloadNonce) {
+      return rawImageUrl;
+    }
+    const separator = rawImageUrl.includes('?') ? '&' : '?';
+    return `${rawImageUrl}${separator}retry=${reloadNonce}`;
+  }, [rawImageUrl, reloadNonce]);
+
+  useEffect(() => {
+    setNaturalDims(null);
+    setImageLoadError(false);
+    setReloadNonce(0);
+  }, [rawImageUrl]);
 
   return (
     <div style={styles.container}>
       {/* Khung hiển thị ảnh tối ưu cho cả ảnh chụp dọc và ngang */}
       <div style={styles.imageStage}>
-        {imageUrl ? (
+        {imageUrl && !imageLoadError ? (
           <>
             {/* Lớp nền mờ Ambient Backdrop tạo chiều sâu thẩm mỹ khi xem ảnh dọc */}
             {isPortrait ? (
@@ -95,6 +113,9 @@ export default function ReportImageInspector({ report }) {
                 alt=""
                 aria-hidden="true"
                 style={styles.ambientBlur}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
               />
             ) : null}
 
@@ -104,12 +125,16 @@ export default function ReportImageInspector({ report }) {
                 src={imageUrl}
                 alt={report?.id || 'Ảnh báo cáo hiện trường'}
                 onLoad={(e) => {
+                  setImageLoadError(false);
                   if (!naturalDims) {
                     setNaturalDims({
                       width: e.target.naturalWidth,
                       height: e.target.naturalHeight,
                     });
                   }
+                }}
+                onError={() => {
+                  setImageLoadError(true);
                 }}
                 style={isPortrait ? styles.imagePortrait : styles.imageLandscape}
               />
@@ -181,6 +206,22 @@ export default function ReportImageInspector({ report }) {
               </div>
             </div>
           </>
+        ) : imageLoadError ? (
+          <div style={styles.empty}>
+            <div style={{ textAlign: 'center', display: 'grid', gap: 10, justifyItems: 'center' }}>
+              <span>Không thể tải ảnh hiện trường (tệp bị lỗi hoặc tạm gián đoạn).</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setImageLoadError(false);
+                  setReloadNonce((prev) => prev + 1);
+                }}
+                style={styles.floatingBtn}
+              >
+                Thử tải lại ảnh
+              </button>
+            </div>
+          </div>
         ) : (
           <div style={styles.empty}>Không có ảnh báo cáo hiện trường</div>
         )}
@@ -266,6 +307,10 @@ export default function ReportImageInspector({ report }) {
                 <img
                   src={imageUrl}
                   alt={report?.id || 'Ảnh chi tiết'}
+                  onError={() => {
+                    setImageLoadError(true);
+                    setIsLightboxOpen(false);
+                  }}
                   style={styles.lightboxImg}
                 />
                 {canDrawBoxes && showBoxes ? (

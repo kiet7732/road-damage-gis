@@ -16,6 +16,7 @@ import EngineerCheckInScreen from '../features/tasks/EngineerCheckInScreen';
 import EngineerSurveyScreen from '../features/tasks/EngineerSurveyScreen';
 import EngineerAttachmentsScreen from '../features/tasks/EngineerAttachmentsScreen';
 import EngineerHistoryScreen from '../features/tasks/EngineerHistoryScreen';
+import EngineerNotificationsScreen from '../features/profile/EngineerNotificationsScreen';
 import EngineerProfileScreen from '../features/profile/EngineerProfileScreen';
 import EngineerTabBar from '../components/EngineerTabBar';
 import type { EngineerAuthStackParamList, EngineerBottomTabParamList, EngineerRootStackParamList } from '../types/navigation';
@@ -229,6 +230,11 @@ function RootNavigator({ onLogout }: { onLogout: () => void }) {
         name="EngineerHistory"
         component={EngineerHistoryScreen}
         options={{ title: 'Nhật ký tác nghiệp' }}
+      />
+      <RootStack.Screen
+        name="EngineerNotifications"
+        component={EngineerNotificationsScreen}
+        options={{ title: 'Thông báo điều phối' }}
       />
     </RootStack.Navigator>
   );

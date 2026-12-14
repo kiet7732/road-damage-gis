@@ -1,3 +1,4 @@
+import math
 from pydantic import BaseModel, Field, model_validator
 from typing import Literal
 
@@ -280,12 +281,25 @@ class EngineerReportListResponse(BaseModel):
 
 
 class EngineerCheckInRequest(BaseModel):
-    latitude: float
-    longitude: float
+    latitude: float = Field(ge=-90.0, le=90.0)
+    longitude: float = Field(ge=-180.0, le=180.0)
     gps_accuracy: float = Field(gt=0)
     source: str | None = None
     is_mocked: bool = False
-    distance_meters: float | None = None
+    distance_meters: float | None = Field(default=None, ge=0.0)
+
+    @model_validator(mode="after")
+    def validate_checkin_coordinates(self) -> "EngineerCheckInRequest":
+        if not all(
+            math.isfinite(val)
+            for val in (self.latitude, self.longitude, self.gps_accuracy)
+        ):
+            raise ValueError("Tọa độ và độ chính xác GPS check-in phải là số hữu hạn.")
+        if self.latitude == 0.0 and self.longitude == 0.0:
+            raise ValueError("Tọa độ check-in (0, 0) không hợp lệ.")
+        if self.distance_meters is not None and not math.isfinite(self.distance_meters):
+            raise ValueError("distance_meters phải là số không âm hữu hạn.")
+        return self
 
 
 class EngineerSurveyRequest(BaseModel):

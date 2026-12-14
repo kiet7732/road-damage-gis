@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { FiUserPlus } from 'react-icons/fi';
 import PageHeader from '../../components/PageHeader';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import { useToast } from '../../components/ToastProvider';
 import { UI_COLORS } from '../../constants/statusColors';
 import useAsyncData from '../../hooks/useAsyncData';
@@ -195,19 +196,29 @@ export default function UsersManagementPage() {
     }
   };
 
-  const handleToggleStatus = async (user) => {
+  const [pendingToggleUser, setPendingToggleUser] = useState(null);
+  const [isTogglingStatus, setIsTogglingStatus] = useState(false);
+
+  const handleToggleStatus = (user) => {
+    setPendingToggleUser(user);
+  };
+
+  const handleConfirmToggleStatus = async () => {
+    if (!pendingToggleUser || isTogglingStatus) return;
+    const user = pendingToggleUser;
     const isCurrentlyActive = user.isActive !== false;
     const actionText = isCurrentlyActive ? 'khóa' : 'mở khóa';
-    if (!window.confirm(`Bạn có chắc chắn muốn ${actionText} tài khoản "${user.fullName || user.email}"?`)) {
-      return;
-    }
+    setIsTogglingStatus(true);
 
     try {
       await toggleUserStatus(user.id, !isCurrentlyActive);
       showToast(`Đã ${actionText} tài khoản thành công!`);
+      setPendingToggleUser(null);
       setReloadKey((prev) => prev + 1);
     } catch (err) {
-      alert(getUserErrorMessage(err));
+      showToast(getUserErrorMessage(err), 'error');
+    } finally {
+      setIsTogglingStatus(false);
     }
   };
 
@@ -435,6 +446,21 @@ export default function UsersManagementPage() {
         onSubmit={handleResetPasswordSubmit}
         actionLoading={actionLoading}
         actionError={actionError}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingToggleUser)}
+        title={pendingToggleUser?.isActive !== false ? 'Khóa tài khoản' : 'Mở khóa tài khoản'}
+        message={
+          pendingToggleUser
+            ? `Bạn có chắc chắn muốn ${pendingToggleUser.isActive !== false ? 'khóa' : 'mở khóa'} tài khoản "${pendingToggleUser.fullName || pendingToggleUser.email}"?`
+            : ''
+        }
+        confirmLabel={pendingToggleUser?.isActive !== false ? 'Khóa tài khoản' : 'Mở khóa'}
+        tone={pendingToggleUser?.isActive !== false ? 'danger' : 'primary'}
+        isProcessing={isTogglingStatus}
+        onConfirm={handleConfirmToggleStatus}
+        onCancel={() => setPendingToggleUser(null)}
       />
     </div>
   );

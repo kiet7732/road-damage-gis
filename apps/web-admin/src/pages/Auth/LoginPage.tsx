@@ -85,14 +85,6 @@ export default function LoginPage({ isAuthenticated, onLogin }: LoginPageProps) 
     }
   };
 
-  const handleFillDemo = (demoEmail: string, demoPass: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPass);
-    setEmailError('');
-    setPasswordError('');
-    setSubmitError('');
-  };
-
   return (
     <main style={styles.page}>
       <form style={styles.card} onSubmit={handleSubmit} noValidate>
@@ -199,36 +191,6 @@ export default function LoginPage({ isAuthenticated, onLogin }: LoginPageProps) 
           >
             {isSubmitting ? 'ĐANG XÁC THỰC...' : 'ĐĂNG NHẬP QUẢN TRỊ'}
           </WebButton>
-        </div>
-
-        {/* Quick Demo Login Section */}
-        <div style={styles.demoSection}>
-          <span style={styles.demoTitle}>TÀI KHOẢN TRẢI NGHIỆM NHANH</span>
-          <div style={styles.demoChipsRow}>
-            <button
-              type="button"
-              style={styles.demoChip}
-              onClick={() => handleFillDemo('admin.demo@roadgis.local', 'Admin@123')}
-            >
-              🛡️ Quản trị viên HT
-            </button>
-            <button
-              type="button"
-              style={styles.demoChip}
-              onClick={() => handleFillDemo('province.dongnai@roadgis.local', 'Admin@123')}
-              title="Quản lý cấp tỉnh Đồng Nai (gộp Đồng Nai + Bình Phước)"
-            >
-              🏛️ Cán bộ Đồng Nai
-            </button>
-            <button
-              type="button"
-              style={styles.demoChip}
-              onClick={() => handleFillDemo('province.tphcm@roadgis.local', 'Admin@123')}
-              title="Quản lý cấp tỉnh TP. Hồ Chí Minh (gộp TP.HCM + Bình Dương + Bà Rịa - Vũng Tàu)"
-            >
-              🏙️ Cán bộ TP.HCM
-            </button>
-          </div>
         </div>
       </form>
     </main>
@@ -408,38 +370,5 @@ const styles = {
     fontWeight: 800,
     letterSpacing: '0.3px',
     marginTop: 4,
-  },
-  demoSection: {
-    marginTop: 6,
-    paddingTop: 16,
-    borderTop: '1px solid #E2E8F0',
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: 10,
-  },
-  demoTitle: {
-    fontSize: 11,
-    fontWeight: 700,
-    color: UI_COLORS.textMuted,
-    letterSpacing: '0.8px',
-    textTransform: 'uppercase',
-  },
-  demoChipsRow: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  demoChip: {
-    background: '#F8FAFC',
-    borderRadius: 9999,
-    padding: '7px 16px',
-    border: '1px solid #CBD5E1',
-    color: '#334155',
-    fontSize: 13,
-    fontWeight: 600,
-    cursor: 'pointer',
-    transition: 'all 0.15s ease',
   },
 } satisfies Record<string, CSSProperties>;

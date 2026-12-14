@@ -156,21 +156,45 @@ def get_user_managed_district(user: AuthUser) -> str | None:
     return managed_district or None
 
 
+def _normalize_district_core(district: str | None) -> str:
+    if not district:
+        return ""
+    cleaned = " ".join(district.strip().split()).lower()
+    for prefix in (
+        "thành phố ",
+        "tp. ",
+        "tp ",
+        "thị xã ",
+        "tx. ",
+        "tx ",
+        "quận ",
+        "q. ",
+        "q ",
+        "huyện ",
+        "h. ",
+    ):
+        if cleaned.startswith(prefix):
+            stripped = cleaned[len(prefix) :].strip()
+            return stripped or cleaned
+    return cleaned
+
+
+def _districts_match(left: str | None, right: str | None) -> bool:
+    left_clean = " ".join((left or "").strip().split()).lower()
+    right_clean = " ".join((right or "").strip().split()).lower()
+    if not left_clean or not right_clean:
+        return False
+    if left_clean == right_clean:
+        return True
+    return _normalize_district_core(left_clean) == _normalize_district_core(right_clean)
+
+
 def _infer_province_from_district(district: str | None) -> str | None:
     if not district or not district.strip():
         return None
-    clean_dist = district.strip().lower()
     for prov, districts in PROVINCE_DISTRICT_HIERARCHY.items():
         for d in districts:
-            d_low = d.lower()
-            d_short = (
-                d_low.replace("thành phố ", "")
-                .replace("thị xã ", "")
-                .replace("quận ", "")
-                .replace("huyện ", "")
-                .strip()
-            )
-            if clean_dist == d_low or clean_dist == d_short:
+            if _districts_match(district, d):
                 return prov
     return None
 
@@ -262,7 +286,7 @@ def enforce_spatial_district_access(
 
     if requested_district and requested_district.strip():
         req = requested_district.strip()
-        if req.lower() != user_district.lower():
+        if not _districts_match(req, user_district):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Cán bộ không có quyền truy cập dữ liệu ngoài địa bàn quản lý.",
@@ -315,8 +339,28 @@ def verify_report_spatial_access(
     if not user_district:
         return
 
+    expected_province = (
+        get_user_managed_province(current_user)
+        or _infer_province_from_district(user_district)
+    )
+    effective_report_province = (
+        normalize_province_name(report_province)
+        or _infer_province_from_district(report_district)
+        or infer_province_from_address(report_formatted_address)
+        or infer_province_from_coordinates(report_latitude, report_longitude)
+    )
+    if (
+        expected_province
+        and effective_report_province
+        and effective_report_province.lower() != expected_province.lower()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Không có quyền {action_description} hồ sơ phản ánh thuộc tỉnh/thành khác.",
+        )
+
     report_dist = (report_district or "").strip()
-    if not report_dist or report_dist.lower() != user_district.lower():
+    if not report_dist or not _districts_match(report_dist, user_district):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Không có quyền {action_description} hồ sơ phản ánh thuộc địa bàn khác.",

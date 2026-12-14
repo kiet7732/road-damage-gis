@@ -10,7 +10,7 @@ type ReportDetailAiCardProps = {
   aiResult: ReportDetail['aiResult'];
 };
 
-export default function ReportDetailAiCard({ aiStatus, aiResult }: ReportDetailAiCardProps) {
+export default function ReportDetailAiCard({ aiResult }: ReportDetailAiCardProps) {
   const priorityAssessment = computePriorityAssessment(aiResult);
   const sortedDetections = [...(aiResult.detections || [])].sort(
     (a, b) => Number(b.confidence || 0) - Number(a.confidence || 0),
@@ -19,17 +19,11 @@ export default function ReportDetailAiCard({ aiStatus, aiResult }: ReportDetailA
   return (
     <InfoCard>
       <Text selectable style={styles.sectionTitle}>
-        Kết quả nhận dạng & Đánh giá Mức độ ưu tiên (S_priority)
+        Kết quả nhận dạng & Mức độ ưu tiên
       </Text>
-      <Text selectable style={styles.meta}>
-        Trạng thái xử lý ảnh: {aiStatus}
-      </Text>
-      <Text selectable style={styles.meta}>
-        Thông báo: {aiResult.message}
-      </Text>
-      {aiResult.processingTimeMs ? (
+      {aiResult.message ? (
         <Text selectable style={styles.meta}>
-          Thời gian xử lý: {aiResult.processingTimeMs}ms
+          {aiResult.message}
         </Text>
       ) : null}
 
@@ -47,13 +41,7 @@ export default function ReportDetailAiCard({ aiStatus, aiResult }: ReportDetailA
             <Text selectable style={[styles.priorityLevelTitle, { color: priorityAssessment.color }]}>
               {priorityAssessment.levelLabel}
             </Text>
-            <Text selectable style={[styles.priorityScoreBadge, { color: priorityAssessment.color }]}>
-              S_priority = {priorityAssessment.scorePercent}%
-            </Text>
           </View>
-          <Text selectable style={styles.priorityFormulaText}>
-            {priorityAssessment.formulaText}
-          </Text>
           <Text selectable style={styles.priorityCitizenText}>
             {priorityAssessment.citizenSummary}
           </Text>
@@ -67,7 +55,6 @@ export default function ReportDetailAiCard({ aiStatus, aiResult }: ReportDetailA
               key={`${detection.damageType}-${index}`}
               detection={detection}
               index={index}
-              isTopContributor={index < 2}
             />
           ))}
         </View>
@@ -85,11 +72,9 @@ export default function ReportDetailAiCard({ aiStatus, aiResult }: ReportDetailA
 function DetectionRow({
   detection,
   index,
-  isTopContributor,
 }: {
   detection: DamageDetection;
   index: number;
-  isTopContributor: boolean;
 }) {
   const damageTheme = damageTypeTheme[detection.damageType as keyof typeof damageTypeTheme];
   const label =
@@ -97,22 +82,14 @@ function DetectionRow({
     detection.className ||
     damageTheme?.label ||
     detection.damageType;
-  const confidencePercent = (detection.confidence * 100).toFixed(1);
 
   return (
     <View style={styles.detectionRow}>
       <View style={styles.detectionHeader}>
         <Text selectable style={styles.detectionTitle}>
-          #{index + 1} {label}{' '}
-          {isTopContributor ? '★ (Gộp vào S_priority)' : ''}
-        </Text>
-        <Text selectable style={styles.confidence}>
-          {confidencePercent}%
+          #{index + 1} {label}
         </Text>
       </View>
-      <Text selectable style={styles.bbox}>
-        BBox: x1 {Math.round(detection.bbox.x1)}, y1 {Math.round(detection.bbox.y1)}, x2 {Math.round(detection.bbox.x2)}, y2 {Math.round(detection.bbox.y2)}
-      </Text>
     </View>
   );
 }

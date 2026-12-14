@@ -53,11 +53,16 @@ export default function EngineerTaskDetailScreen({ route, navigation }: Props) {
   });
   const hasLoadedRef = useRef(false);
   const isMountedRef = useRef(true);
+  const copyAddressTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (copyAddressTimeoutRef.current) {
+        clearTimeout(copyAddressTimeoutRef.current);
+        copyAddressTimeoutRef.current = null;
+      }
     };
   }, []);
 
@@ -156,7 +161,16 @@ export default function EngineerTaskDetailScreen({ route, navigation }: Props) {
 
   const handleCopyAddress = async () => {
     if (!task) return;
-    const textToCopy = task.formattedAddress || task.address || `${task.gps.latitude}, ${task.gps.longitude}`;
+    const hasValidGps =
+      typeof task.gps?.latitude === 'number' &&
+      typeof task.gps?.longitude === 'number' &&
+      Number.isFinite(task.gps.latitude) &&
+      Number.isFinite(task.gps.longitude);
+    const textToCopy =
+      task.formattedAddress ||
+      task.address ||
+      (hasValidGps ? `${task.gps.latitude}, ${task.gps.longitude}` : '');
+    if (!textToCopy) return;
     try {
       if (Platform.OS === 'web' && typeof navigator !== 'undefined' && (navigator as any).clipboard?.writeText) {
         await (navigator as any).clipboard.writeText(textToCopy);
@@ -166,8 +180,17 @@ export default function EngineerTaskDetailScreen({ route, navigation }: Props) {
           title: 'Địa chỉ điểm hư hỏng',
         });
       }
-      setCopiedAddress(true);
-      setTimeout(() => setCopiedAddress(false), 2000);
+      if (isMountedRef.current) {
+        setCopiedAddress(true);
+        if (copyAddressTimeoutRef.current) {
+          clearTimeout(copyAddressTimeoutRef.current);
+        }
+        copyAddressTimeoutRef.current = setTimeout(() => {
+          if (isMountedRef.current) {
+            setCopiedAddress(false);
+          }
+        }, 2000);
+      }
     } catch (copyErr) {
       console.warn('Failed to copy address:', copyErr);
     }

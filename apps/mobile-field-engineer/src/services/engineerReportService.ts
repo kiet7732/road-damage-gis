@@ -11,7 +11,11 @@ import type {
   ProvinceBoundaryGeoJson,
   RoadRestrictionOverlay,
 } from '../../../../packages/mobile-shared/src/map/RoadDamageMapView.types';
-import { openGoogleMapsNavigation } from '../../../../packages/mobile-shared/src/locationService';
+import {
+  formatGpsCoordinates,
+  openGoogleMapsNavigation,
+} from '../../../../packages/mobile-shared/src/locationService';
+import { appendImageFileToFormData } from '../../../../packages/mobile-shared/src/exifService';
 
 type BackendDamageDetection = {
   damage_type?: string | null;
@@ -239,7 +243,7 @@ const buildAiSummary = (report: BackendEngineerReport): string => {
   return getFieldEngineerUiLabel('noData');
 };
 
-const formatDateTime = (value?: string | null): string => {
+export const formatDateTime = (value?: string | null): string => {
   if (!value) {
     return 'Chưa có dữ liệu';
   }
@@ -270,33 +274,6 @@ const buildImageUrl = (imageUrl?: string | null): string | undefined => {
   const backendOrigin = getApiBaseURL().replace(/\/api\/?$/i, '');
   const normalizedPath = imageUrl.startsWith('/') ? imageUrl : `/${imageUrl}`;
   return `${backendOrigin}${normalizedPath}`;
-};
-
-const getFileNameFromUri = (uri: string): string => {
-  const cleanUri = uri.split('?')[0];
-  return cleanUri.substring(cleanUri.lastIndexOf('/') + 1) || `engineer-survey-${Date.now()}.jpg`;
-};
-
-const getMimeTypeFromUri = (uri: string): string => {
-  const lowerUri = uri.toLowerCase();
-
-  if (lowerUri.endsWith('.png')) {
-    return 'image/png';
-  }
-
-  if (lowerUri.endsWith('.webp')) {
-    return 'image/webp';
-  }
-
-  return 'image/jpeg';
-};
-
-const appendPhotoToFormData = (formData: FormData, fieldName: string, photoUri: string): void => {
-  formData.append(fieldName, {
-    uri: photoUri,
-    name: getFileNameFromUri(photoUri),
-    type: getMimeTypeFromUri(photoUri),
-  } as unknown as Blob);
 };
 
 export const openExternalNavigation = async (location: {
@@ -351,8 +328,11 @@ export const formatTaskDisplayAddress = (task: {
   return {
     primaryAddress: 'Đang xác định địa chỉ...',
     secondaryAddress:
-      typeof task.latitude === 'number' && typeof task.longitude === 'number'
-        ? `Tọa độ: ${task.latitude.toFixed(6)}, ${task.longitude.toFixed(6)}`
+      typeof task.latitude === 'number' &&
+      typeof task.longitude === 'number' &&
+      Number.isFinite(task.latitude) &&
+      Number.isFinite(task.longitude)
+        ? `Tọa độ: ${formatGpsCoordinates(task.latitude, task.longitude)}`
         : undefined,
     isPending: true,
   };
@@ -380,9 +360,11 @@ const mapBackendReportToEngineerTask = (report: BackendEngineerReport): Engineer
     if (parts.length > 0) {
       displayAddress = parts.join(', ');
     } else {
-      displayAddress = isAddressPending
-        ? 'Đang xác định địa chỉ...'
-        : `Tọa độ: ${report.latitude.toFixed(6)}, ${report.longitude.toFixed(6)}`;
+      const coordsText = formatGpsCoordinates(report.latitude, report.longitude, 6, '');
+      displayAddress =
+        isAddressPending || !coordsText
+          ? 'Đang xác định địa chỉ...'
+          : `Tọa độ: ${coordsText}`;
     }
   }
 
@@ -574,6 +556,9 @@ export async function fetchEngineerMapTasks(): Promise<EngineerTask[]> {
 
     const merged = new Map<string, EngineerTask>();
     [...available.items, ...assigned.items, ...inProgress.items].forEach((item) => {
+      if (String(item.status || '').trim().toLowerCase() === 'repaired') {
+        return;
+      }
       merged.set(item.id, item);
     });
 
@@ -606,6 +591,9 @@ type BackendRoadRestriction = {
   restriction_type?: string | null;
   severity?: string | null;
   reason?: string | null;
+  is_active?: boolean;
+  is_currently_effective?: boolean;
+  end_date?: string | null;
   line_geojson?: { coordinates?: Array<[number, number]> } | null;
   coordinates?: Array<[number, number]> | null;
 };
@@ -617,12 +605,23 @@ export async function fetchEngineerRoadRestrictions(
     const response = await api.get<{ items?: BackendRoadRestriction[] }>('/gis/road-restrictions', {
       params: {
         is_active: true,
+        currently_effective: true,
         ...(province?.trim() ? { province: province.trim() } : {}),
       },
       suppressGlobalError: true,
     });
     const items = Array.isArray(response?.items) ? response.items : [];
+    const nowMs = Date.now();
     return items
+      .filter((item) => {
+        if (item.is_currently_effective === false) return false;
+        if (item.is_active === false) return false;
+        if (item.end_date) {
+          const endMs = new Date(item.end_date).getTime();
+          if (!Number.isNaN(endMs) && endMs < nowMs) return false;
+        }
+        return true;
+      })
       .map((item) => {
         const coordinates = Array.isArray(item.line_geojson?.coordinates)
           ? item.line_geojson.coordinates
@@ -734,13 +733,36 @@ export async function updateEngineerSurvey(
   }
 }
 
+const getAttachmentUploadErrorMessage = (error: unknown): string => {
+  if (error instanceof ApiClientError) {
+    if (error.code === 'NETWORK_ERROR') {
+      return 'Không thể kết nối tới hệ thống. Vui lòng kiểm tra mạng rồi thử lại.';
+    }
+    if (error.code === 'TIMEOUT_ERROR') {
+      return 'Tải ảnh quá thời gian phản hồi. Vui lòng thử lại.';
+    }
+    if (error.status === 413) {
+      return error.message || 'Ảnh tải lên vượt quá dung lượng hoặc kích thước cho phép.';
+    }
+    if (error.status === 400 || error.status === 404 || error.status === 409) {
+      return error.message || getFieldEngineerUiLabel('attachmentsUploadError');
+    }
+    if (error.status === 403) {
+      return error.message || 'Bạn không có quyền tải ảnh lên báo cáo này.';
+    }
+    return error.message || getFieldEngineerUiLabel('attachmentsUploadError');
+  }
+
+  return getFieldEngineerUiLabel('attachmentsUploadError');
+};
+
 export async function uploadEngineerSurveyAttachment(
   reportId: string,
   payload: EngineerSurveyAttachmentPayload,
 ): Promise<BackendEngineerAttachment[]> {
   try {
     const formData = new FormData();
-    appendPhotoToFormData(formData, 'files', payload.photoUri);
+    await appendImageFileToFormData(formData, 'files', payload.photoUri, 'engineer-survey');
     formData.append('note', payload.note?.trim() || '');
     formData.append('image_source', payload.imageSource || 'camera_live');
     formData.append('captured_at', payload.capturedAt || new Date().toISOString());
@@ -756,7 +778,7 @@ export async function uploadEngineerSurveyAttachment(
 
     return Array.isArray(response?.items) ? response.items : [];
   } catch (error) {
-    throw new Error(getListErrorMessage(error));
+    throw new Error(getAttachmentUploadErrorMessage(error));
   }
 }
 
@@ -899,4 +921,47 @@ export function getEngineerTaskActionBlockReason(
     default:
       return null;
   }
+}
+
+export type EngineerNotificationItem = {
+  id: number;
+  user_id: string;
+  notification_type: string;
+  title: string;
+  message: string;
+  metadata?: {
+    report_id?: string;
+    action?: string;
+    province?: string;
+    [key: string]: unknown;
+  };
+  is_read: boolean;
+  created_at: string;
+  read_at?: string | null;
+};
+
+export type EngineerNotificationListResult = {
+  items: EngineerNotificationItem[];
+  total: number;
+  unread_count: number;
+};
+
+export async function fetchEngineerNotifications(limit = 50): Promise<EngineerNotificationListResult> {
+  const response = await api.get<EngineerNotificationListResult>('/notifications', {
+    params: { limit },
+    suppressGlobalError: true,
+  });
+  return {
+    items: Array.isArray(response?.items) ? response.items : [],
+    total: Number(response?.total ?? 0),
+    unread_count: Number(response?.unread_count ?? 0),
+  };
+}
+
+export async function markEngineerNotificationAsRead(notificationId: number): Promise<void> {
+  await api.patch(`/notifications/${encodeURIComponent(String(notificationId))}/read`, {});
+}
+
+export async function markAllEngineerNotificationsAsRead(): Promise<void> {
+  await api.patch('/notifications/read-all', {});
 }

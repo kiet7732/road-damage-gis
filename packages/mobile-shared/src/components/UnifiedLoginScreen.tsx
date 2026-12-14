@@ -299,40 +299,7 @@ export default function UnifiedLoginScreen({ onLogin, onRegisterPress, expectedA
               </View>
             )}
 
-            {/* Quick Demo Login Chips */}
-            <View style={styles.demoSection}>
-              <Text style={styles.demoTitle}>TÀI KHOẢN TRẢI NGHIỆM NHANH</Text>
-              <View style={styles.demoChipsRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Chọn tài khoản Người dân"
-                  style={({ pressed }) => [styles.demoChip, pressed && styles.pressed]}
-                  onPress={() => {
-                    setEmail('reporter1.demo@roadgis.local');
-                    setPassword('Reporter@123');
-                    setEmailError('');
-                    setPasswordError('');
-                    setSubmitError('');
-                  }}
-                >
-                  <Text style={styles.demoChipText}>👤 Người dân</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Chọn tài khoản Kỹ sư"
-                  style={({ pressed }) => [styles.demoChip, pressed && styles.pressed]}
-                  onPress={() => {
-                    setEmail('engineer.a.demo@roadgis.local');
-                    setPassword('Engineer@123');
-                    setEmailError('');
-                    setPasswordError('');
-                    setSubmitError('');
-                  }}
-                >
-                  <Text style={styles.demoChipText}>👷 Kỹ sư</Text>
-                </Pressable>
-              </View>
-
+            <View style={styles.portalFooterSection}>
               <View style={styles.adminNoticeContainer}>
                 <Text style={styles.adminNoticeText}>
                   🛡️ Cán bộ Quản trị vui lòng sử dụng Cổng Web Quản lý (Web Admin).
@@ -600,39 +567,12 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     fontWeight: '500',
   },
-  demoSection: {
+  portalFooterSection: {
     marginTop: 14,
     paddingTop: 14,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#E2E8F0',
     alignItems: 'center',
-    gap: 8,
-  },
-  demoTitle: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: colors.textMuted,
-    letterSpacing: 0.8,
-  },
-  demoChipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  demoChip: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: radius.full,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    ...(Platform.OS === 'web' ? { cursor: 'pointer' as any } : {}),
-  },
-  demoChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#334155',
   },
   pressed: {
     opacity: 0.8,

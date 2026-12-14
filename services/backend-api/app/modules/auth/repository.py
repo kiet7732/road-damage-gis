@@ -160,6 +160,51 @@ class AuthRepository:
         )
         self.connection.commit()
 
+    @staticmethod
+    def _parse_utc_datetime(raw: str | None) -> datetime | None:
+        if not raw:
+            return None
+        text = str(raw).strip()
+        if not text:
+            return None
+        if text.endswith("Z"):
+            text = f"{text[:-1]}+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+
+    def cleanup_expired_password_reset_otps(self, *, now: datetime | None = None) -> int:
+        current_dt = now or datetime.now(timezone.utc)
+        if current_dt.tzinfo is None:
+            current_dt = current_dt.replace(tzinfo=timezone.utc)
+
+        rows = self.connection.execute(
+            "SELECT id, is_used, expires_at FROM password_reset_otps"
+        ).fetchall()
+        stale_ids: list[str] = []
+        for row in rows:
+            if row["is_used"] in (1, True):
+                stale_ids.append(str(row["id"]))
+                continue
+            exp_dt = self._parse_utc_datetime(row["expires_at"])
+            if exp_dt is not None and exp_dt < current_dt:
+                stale_ids.append(str(row["id"]))
+
+        if not stale_ids:
+            return 0
+
+        placeholders = ", ".join("?" for _ in stale_ids)
+        cursor = self.connection.execute(
+            f"DELETE FROM password_reset_otps WHERE id IN ({placeholders})",
+            tuple(stale_ids),
+        )
+        self.connection.commit()
+        return int(cursor.rowcount)
+
     def create_password_reset_otp(
         self,
         *,
@@ -167,6 +212,7 @@ class AuthRepository:
         otp_code: str,
         expires_at: str,
     ) -> str:
+        self.cleanup_expired_password_reset_otps()
         otp_id = str(uuid4())
         now = datetime.now(timezone.utc).isoformat()
         self.connection.execute(
@@ -186,26 +232,52 @@ class AuthRepository:
         self.connection.commit()
         return otp_id
 
+    def get_latest_active_password_reset_otp(
+        self,
+        *,
+        email: str,
+    ) -> sqlite3.Row | None:
+        current_dt = datetime.now(timezone.utc)
+        rows = self.connection.execute(
+            """
+            SELECT *
+            FROM password_reset_otps
+            WHERE lower(email) = lower(?)
+              AND is_used = 0
+            ORDER BY created_at DESC
+            LIMIT 5
+            """,
+            (email.strip().lower(),),
+        ).fetchall()
+        for row in rows:
+            exp_dt = self._parse_utc_datetime(row["expires_at"])
+            if exp_dt is not None and exp_dt >= current_dt:
+                return row
+        return None
+
     def get_valid_password_reset_otp(
         self,
         *,
         email: str,
         otp_code: str,
     ) -> sqlite3.Row | None:
-        now = datetime.now(timezone.utc).isoformat()
-        return self.connection.execute(
+        current_dt = datetime.now(timezone.utc)
+        rows = self.connection.execute(
             """
             SELECT *
             FROM password_reset_otps
             WHERE lower(email) = lower(?)
               AND otp_code = ?
               AND is_used = 0
-              AND expires_at >= ?
             ORDER BY created_at DESC
-            LIMIT 1
             """,
-            (email.strip().lower(), otp_code.strip(), now),
-        ).fetchone()
+            (email.strip().lower(), otp_code.strip()),
+        ).fetchall()
+        for row in rows:
+            exp_dt = self._parse_utc_datetime(row["expires_at"])
+            if exp_dt is not None and exp_dt >= current_dt:
+                return row
+        return None
 
     def mark_password_reset_otp_used(self, otp_id: str) -> None:
         self.connection.execute(

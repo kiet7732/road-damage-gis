@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FiAlertTriangle, FiBarChart2, FiTrendingUp } from 'react-icons/fi';
 import DashboardLineChart from '../../components/DashboardLineChart';
 import EmptyState from '../../components/EmptyState';
@@ -15,7 +15,7 @@ import {
 } from '../../services/dashboardService';
 import { exportReports, fetchAdminReports } from '../../services/reportAdminService';
 import ExportModal from '../../components/ExportModal';
-import { PRESETS, getPresetDates } from '../../constants/statisticsConstants';
+import { ALL_DISTRICTS, PRESETS, PROVINCE_DISTRICTS, formatLocalDateYmd, getPresetDates } from '../../constants/statisticsConstants';
 import StatisticsFilterBar from '../../components/statistics/StatisticsFilterBar';
 import StatisticsKpiCards from '../../components/statistics/StatisticsKpiCards';
 import DamageTypeDistributionCard from '../../components/statistics/DamageTypeDistributionCard';
@@ -29,13 +29,24 @@ export default function StatisticsPage() {
   const [selectedPreset, setSelectedPreset] = useState('30days');
   const [customFromDate, setCustomFromDate] = useState(() => {
     const d = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    return d.toISOString().slice(0, 10);
+    return formatLocalDateYmd(d);
   });
-  const [customToDate, setCustomToDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [customToDate, setCustomToDate] = useState(() => formatLocalDateYmd());
   const [activeTab, setActiveTab] = useState('roads'); // 'roads' | 'wards'
   const [isExporting, setIsExporting] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [exportNotice, setExportNotice] = useState('');
+  const [exportNoticeTone, setExportNoticeTone] = useState('success');
+  const exportNoticeTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (exportNoticeTimerRef.current) {
+        clearTimeout(exportNoticeTimerRef.current);
+        exportNoticeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Đồng bộ managedDistrict nếu tài khoản bị khóa theo quận
   useEffect(() => {
@@ -46,24 +57,44 @@ export default function StatisticsPage() {
 
   const activeProvince = managedProvince || null;
   const activeDistrict = managedDistrict || selectedDistrict || null;
+  const districtOptions = useMemo(() => {
+    if (activeProvince && PROVINCE_DISTRICTS[activeProvince]) {
+      return PROVINCE_DISTRICTS[activeProvince];
+    }
+    return ALL_DISTRICTS;
+  }, [activeProvince]);
 
   // Xác định khoảng ngày hiệu lực
-  const { effectiveFromDate, effectiveToDate } = useMemo(() => {
+  const { effectiveFromDate, effectiveToDate, dateRangeError } = useMemo(() => {
     if (selectedPreset === 'custom') {
+      const fromVal = customFromDate || '';
+      const toVal = customToDate || '';
+      if (fromVal && toVal && fromVal > toVal) {
+        return {
+          effectiveFromDate: fromVal,
+          effectiveToDate: toVal,
+          dateRangeError: 'Ngày bắt đầu không được lớn hơn ngày kết thúc. Vui lòng chọn lại khoảng thời gian hợp lệ.',
+        };
+      }
       return {
-        effectiveFromDate: customFromDate || '',
-        effectiveToDate: customToDate || '',
+        effectiveFromDate: fromVal,
+        effectiveToDate: toVal,
+        dateRangeError: '',
       };
     }
     const dates = getPresetDates(selectedPreset);
     return {
       effectiveFromDate: dates?.fromDate || '',
       effectiveToDate: dates?.toDate || '',
+      dateRangeError: '',
     };
   }, [selectedPreset, customFromDate, customToDate]);
 
-  // Tải dữ liệu thống kê từ backend
+  // Chỉ tải dữ liệu thống kê khi đang mở tab 'analytics' và khoảng ngày hợp lệ
   const loadStatsData = useCallback(async () => {
+    if (viewMode !== 'analytics' || dateRangeError) {
+      return null;
+    }
     try {
       const [dash, admin] = await Promise.all([
         fetchAdminDashboard({
@@ -83,7 +114,7 @@ export default function StatisticsPage() {
     } catch (err) {
       throw new Error(getDashboardErrorMessage(err));
     }
-  }, [activeProvince, activeDistrict, effectiveFromDate, effectiveToDate]);
+  }, [viewMode, dateRangeError, activeProvince, activeDistrict, effectiveFromDate, effectiveToDate]);
 
   const {
     data: bundle,
@@ -92,7 +123,7 @@ export default function StatisticsPage() {
     isError,
     error,
     reload,
-  } = useAsyncData(loadStatsData, [activeProvince, activeDistrict, effectiveFromDate, effectiveToDate]);
+  } = useAsyncData(loadStatsData, [viewMode, dateRangeError, activeProvince, activeDistrict, effectiveFromDate, effectiveToDate]);
 
   const dashboard = bundle?.dashboard;
   const adminStats = bundle?.adminStats;
@@ -110,8 +141,23 @@ export default function StatisticsPage() {
   const topRoads = Array.isArray(adminStats?.top_roads) ? adminStats.top_roads : [];
   const wardStats = Array.isArray(adminStats?.ward_stats) ? adminStats.ward_stats : [];
 
+  const showTimedExportNotice = (message, tone = 'success') => {
+    setExportNotice(message);
+    setExportNoticeTone(tone);
+    if (exportNoticeTimerRef.current) {
+      clearTimeout(exportNoticeTimerRef.current);
+    }
+    exportNoticeTimerRef.current = setTimeout(() => {
+      setExportNotice('');
+    }, 5000);
+  };
+
   // Xử lý xuất file báo cáo Excel (.xlsx) / CSV (.csv)
   const handleExport = async ({ format = 'xlsx', includeImage = false } = {}) => {
+    if (dateRangeError) {
+      showTimedExportNotice(dateRangeError, 'error');
+      return;
+    }
     try {
       setIsExporting(true);
       setExportNotice('');
@@ -127,7 +173,7 @@ export default function StatisticsPage() {
 
       const reports = res?.items || [];
       if (reports.length === 0) {
-        setExportNotice('Không có sự cố nào trong khoảng thời gian đã chọn để xuất file.');
+        showTimedExportNotice('Không có sự cố nào trong khoảng thời gian đã chọn để xuất file.', 'warning');
         setIsExportModalOpen(false);
         return;
       }
@@ -135,12 +181,12 @@ export default function StatisticsPage() {
       const districtTag = activeDistrict ? `-${activeDistrict.replace(/\s+/g, '_')}` : '';
       const dateTag = effectiveFromDate && effectiveToDate
         ? `-${effectiveFromDate}_den_${effectiveToDate}`
-        : `-${new Date().toISOString().slice(0, 10)}`;
+        : `-${formatLocalDateYmd()}`;
       const ext = format === 'csv' ? 'csv' : 'xlsx';
       const filename = `Bao_cao_thong_ke_hu_hong_mat_duong${districtTag}${dateTag}.${ext}`;
       const reportTitle = `BÁO CÁO THỐNG KÊ HƯ HỎNG MẶT ĐƯỜNG${activeDistrict ? ` - ${activeDistrict.toUpperCase()}` : ''}`;
 
-      exportReports({
+      await exportReports({
         reports,
         format,
         includeImage,
@@ -149,11 +195,10 @@ export default function StatisticsPage() {
       });
 
       setIsExportModalOpen(false);
-      setExportNotice(`Đã xuất thành công ${reports.length} bản ghi ra file "${filename}"!`);
-      setTimeout(() => setExportNotice(''), 5000);
+      showTimedExportNotice(`Đã xuất thành công ${reports.length} bản ghi ra file "${filename}"!`, 'success');
     } catch (err) {
       console.error('Lỗi khi xuất báo cáo thống kê:', err);
-      setExportNotice('Có lỗi xảy ra khi tải dữ liệu xuất báo cáo. Vui lòng thử lại.');
+      showTimedExportNotice('Có lỗi xảy ra khi tải dữ liệu xuất báo cáo. Vui lòng thử lại.', 'error');
     } finally {
       setIsExporting(false);
     }
@@ -226,6 +271,9 @@ export default function StatisticsPage() {
             setCustomFromDate={setCustomFromDate}
             customToDate={customToDate}
             setCustomToDate={setCustomToDate}
+            dateRangeError={dateRangeError}
+            activeProvince={activeProvince || ''}
+            districtOptions={districtOptions}
             activeDistrict={activeDistrict}
             setSelectedDistrict={setSelectedDistrict}
             managedDistrict={managedDistrict}
@@ -237,6 +285,7 @@ export default function StatisticsPage() {
             isRefreshing={isRefreshing}
             onReload={reload}
             exportNotice={exportNotice}
+            exportNoticeTone={exportNoticeTone}
           />
 
           {/* Hộp thoại tùy chọn xuất báo cáo XLSX / CSV */}

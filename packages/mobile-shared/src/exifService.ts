@@ -8,23 +8,40 @@ type ExpoFileSystemFileHandle = {
   write: (content: string | Uint8Array, options?: { encoding?: string }) => void;
 };
 
+const DMS_SECONDS_SCALE = 10_000;
+
+function encodeAsciiSafeJson(payload: Record<string, unknown>): string {
+  return JSON.stringify(payload).replace(/[^\x20-\x7E]/g, (char) =>
+    `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
 /**
  * Chuyển đổi tọa độ thập phân sang cấu trúc 3 phân số [Độ, Phút, Giây] chuẩn EXIF.
- * Ví dụ: 10.762622 -> [[10, 1], [45, 1], [4544, 100]] (10° 45' 45.44")
+ * Dùng thang 1/10000 giây (~0.002m) và dồn tràn khi giây làm tròn chạm 60.
  */
 export function convertDecimalToDms(
   decimal: number,
 ): [[number, number], [number, number], [number, number]] {
   const abs = Math.abs(decimal);
-  const degrees = Math.floor(abs);
+  let degrees = Math.floor(abs);
   const minutesFloat = (abs - degrees) * 60;
-  const minutes = Math.floor(minutesFloat);
-  const seconds = Math.round((minutesFloat - minutes) * 60 * 100);
+  let minutes = Math.floor(minutesFloat);
+  let secondsScaled = Math.round((minutesFloat - minutes) * 60 * DMS_SECONDS_SCALE);
+
+  if (secondsScaled >= 60 * DMS_SECONDS_SCALE) {
+    secondsScaled = 0;
+    minutes += 1;
+  }
+  if (minutes >= 60) {
+    minutes = 0;
+    degrees += 1;
+  }
 
   return [
     [degrees, 1],
     [minutes, 1],
-    [seconds, 100],
+    [secondsScaled, DMS_SECONDS_SCALE],
   ];
 }
 
@@ -49,8 +66,21 @@ export async function embedGisExifToPhoto(
     return photoUri;
   }
 
+  if (
+    !Number.isFinite(gps.latitude) ||
+    !Number.isFinite(gps.longitude) ||
+    gps.latitude < -90 ||
+    gps.latitude > 90 ||
+    gps.longitude < -180 ||
+    gps.longitude > 180 ||
+    (gps.latitude === 0 && gps.longitude === 0)
+  ) {
+    return photoUri;
+  }
+
   try {
-    const d = gps.capturedAt ? new Date(gps.capturedAt) : new Date();
+    const parsedDate = gps.capturedAt ? new Date(gps.capturedAt) : new Date();
+    const d = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
     const timeStamp: [[number, number], [number, number], [number, number]] = [
       [d.getUTCHours(), 1],
       [d.getUTCMinutes(), 1],
@@ -75,7 +105,7 @@ export async function embedGisExifToPhoto(
     gpsIfd[piexif.GPSIFD.GPSDateStamp] = dateStamp;
 
     // 4. Sai số vị trí GPS (GPSHPositioningError)
-    if (typeof gps.accuracy === 'number' && gps.accuracy > 0) {
+    if (typeof gps.accuracy === 'number' && Number.isFinite(gps.accuracy) && gps.accuracy > 0) {
       gpsIfd[piexif.GPSIFD.GPSHPositioningError] = [Math.round(gps.accuracy * 10), 10];
     }
 
@@ -86,16 +116,21 @@ export async function embedGisExifToPhoto(
     }
 
     // 6. Hướng camera la bàn số (GPSImgDirection)
-    if (typeof gps.heading === 'number' && Number.isFinite(gps.heading) && gps.heading >= 0) {
+    if (
+      typeof gps.heading === 'number' &&
+      Number.isFinite(gps.heading) &&
+      gps.heading >= 0 &&
+      gps.heading <= 360
+    ) {
       gpsIfd[piexif.GPSIFD.GPSImgDirectionRef] = 'T';
       gpsIfd[piexif.GPSIFD.GPSImgDirection] = [Math.round(gps.heading * 10), 10];
     }
 
-    // 7. Thẻ thông tin bổ sung (ImageDescription)
+    // 7. Thẻ thông tin bổ sung (ImageDescription - ASCII-safe JSON)
     const zerothIfd: Record<number, any> = {};
-    zerothIfd[piexif.ImageIFD.ImageDescription] = JSON.stringify({
+    zerothIfd[piexif.ImageIFD.ImageDescription] = encodeAsciiSafeJson({
       source: customMetadata?.source || 'road_damage_mobile',
-      captured_at: gps.capturedAt,
+      captured_at: d.toISOString(),
       accuracy_meters: gps.accuracy,
       ...customMetadata,
     });
@@ -129,12 +164,15 @@ export async function embedGisExifToPhoto(
       return photoUri;
     }
 
-    // Native: Android / iOS dùng API File của Expo
+    // Native: Android / iOS dùng API File của Expo (chỉ chèn EXIF cho ảnh JPEG thực tế)
     const file = new ExpoFile(photoUri) as unknown as ExpoFileSystemFileHandle;
     const base64 = await file.base64();
+    if (!base64.startsWith('/9j/')) {
+      return photoUri;
+    }
     const dataUri = `data:image/jpeg;base64,${base64}`;
     const taggedDataUri = piexif.insert(exifBytes, dataUri);
-    const rawBase64 = taggedDataUri.replace(/^data:image\/jpeg;base64,/, '');
+    const rawBase64 = taggedDataUri.replace(/^data:image\/jpe?g;base64,/i, '');
 
     file.write(rawBase64, { encoding: 'base64' });
 
@@ -143,4 +181,57 @@ export async function embedGisExifToPhoto(
     console.warn('Lỗi dán EXIF Metadata vào ảnh:', error);
     return photoUri;
   }
+}
+
+function resolveMimeTypeFromUri(uri: string): string {
+  const lower = uri.toLowerCase();
+  if (lower.startsWith('data:image/png') || lower.endsWith('.png')) {
+    return 'image/png';
+  }
+  if (lower.startsWith('data:image/webp') || lower.endsWith('.webp')) {
+    return 'image/webp';
+  }
+  return 'image/jpeg';
+}
+
+function resolveUploadFileName(uri: string, mimeType: string, fallbackPrefix: string): string {
+  if (!uri.startsWith('data:') && !uri.startsWith('blob:')) {
+    const cleanUri = uri.split('?')[0];
+    const segment = cleanUri.substring(cleanUri.lastIndexOf('/') + 1);
+    if (segment) {
+      return segment;
+    }
+  }
+  const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+  return `${fallbackPrefix}-${Date.now()}.${ext}`;
+}
+
+/**
+ * Đính kèm ảnh vào FormData tương thích cả React Native (file URI) và Expo Web (data/blob URI -> Blob).
+ */
+export async function appendImageFileToFormData(
+  formData: FormData,
+  fieldName: string,
+  photoUri: string,
+  fallbackPrefix = 'road-damage',
+): Promise<void> {
+  const isWebOrDataUri =
+    Platform.OS === 'web' || photoUri.startsWith('data:') || photoUri.startsWith('blob:');
+
+  if (isWebOrDataUri) {
+    const response = await fetch(photoUri);
+    const blob = await response.blob();
+    const mimeType = blob.type || resolveMimeTypeFromUri(photoUri);
+    const fileName = resolveUploadFileName(photoUri, mimeType, fallbackPrefix);
+    formData.append(fieldName, blob, fileName);
+    return;
+  }
+
+  const mimeType = resolveMimeTypeFromUri(photoUri);
+  const fileName = resolveUploadFileName(photoUri, mimeType, fallbackPrefix);
+  formData.append(fieldName, {
+    uri: photoUri,
+    name: fileName,
+    type: mimeType,
+  } as unknown as Blob);
 }

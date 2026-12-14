@@ -1,6 +1,7 @@
 import { ApiClientError, api, getApiBaseURL } from '../../../../packages/api-client/src';
-import * as XLSX from 'xlsx';
 import { DAMAGE_TYPES } from '../constants/statusColors';
+import { formatLocalDateYmd } from '../constants/statisticsConstants';
+import { escapeCsvField, sanitizeSpreadsheetCell } from '../utils/exportSanitizer';
 import {
   getEffectiveDamageType,
   getEffectiveDamageTypeLabel,
@@ -129,17 +130,6 @@ export async function fetchAdminReports({
   };
 }
 
-const escapeCsvField = (value) => {
-  if (value === null || value === undefined) {
-    return '""';
-  }
-  const stringValue = String(value);
-  if (stringValue.includes('"') || stringValue.includes(',') || stringValue.includes('\n') || stringValue.includes('\r')) {
-    return `"${stringValue.replace(/"/g, '""')}"`;
-  }
-  return `"${stringValue}"`;
-};
-
 const STATUS_DISPLAY_MAP = {
   pending: 'Chờ tiếp nhận (pending)',
   in_progress: 'Đang kiểm tra (in_progress)',
@@ -215,7 +205,7 @@ export function buildReportExportRowData(report, includeImage = false) {
     row.push(fullImgUrl);
   }
 
-  return row;
+  return row.map(sanitizeSpreadsheetCell);
 }
 
 function triggerBrowserDownload(blob, filename) {
@@ -232,12 +222,13 @@ function triggerBrowserDownload(blob, filename) {
   }
 }
 
-export function exportReportsToXlsx({
+export async function exportReportsToXlsx({
   reports = [],
   includeImage = false,
   customFilename = '',
   title = 'BÁO CÁO CHI TIẾT SỰ CỐ HƯ HỎNG MẶT ĐƯỜNG',
 } = {}) {
+  const XLSX = await import('xlsx');
   const headers = includeImage
     ? [...REPORT_EXPORT_HEADERS, REPORT_EXPORT_IMAGE_HEADER]
     : [...REPORT_EXPORT_HEADERS];
@@ -248,7 +239,7 @@ export function exportReportsToXlsx({
 
   const sheetData = [
     ['HỆ THỐNG QUẢN LÝ VÀ THEO DÕI HƯ HỎNG MẶT ĐƯỜNG (ROAD DAMAGE GIS)'],
-    [title],
+    [sanitizeSpreadsheetCell(title)],
     [`Thời gian xuất: ${exportTimeStr}`, '', `Tổng số bản ghi: ${countStr}`],
     [],
     headers,
@@ -303,7 +294,7 @@ export function exportReportsToXlsx({
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Danh sách sự cố');
 
-  const baseName = customFilename || `Bao_cao_su_co_mat_duong_${now.toISOString().slice(0, 10)}`;
+  const baseName = customFilename || `Bao_cao_su_co_mat_duong_${formatLocalDateYmd(now)}`;
   const finalFilename = baseName.endsWith('.xlsx') ? baseName : `${baseName.replace(/\.csv$/i, '')}.xlsx`;
 
   const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
@@ -339,13 +330,13 @@ export function exportReportsToCsv(reportsOrOptions = [], legacyFilename = '') {
 
   const csvContent = `\uFEFF${headers.map(escapeCsvField).join(',')}\n${rows.join('\n')}`;
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const baseName = customFilename || `Bao_cao_su_co_mat_duong_${new Date().toISOString().slice(0, 10)}`;
+  const baseName = customFilename || `Bao_cao_su_co_mat_duong_${formatLocalDateYmd()}`;
   const finalFilename = baseName.endsWith('.csv') ? baseName : `${baseName.replace(/\.xlsx$/i, '')}.csv`;
 
   triggerBrowserDownload(blob, finalFilename);
 }
 
-export function exportReports({
+export async function exportReports({
   reports = [],
   format = 'xlsx',
   includeImage = false,
@@ -355,7 +346,7 @@ export function exportReports({
   if (format === 'csv') {
     return exportReportsToCsv({ reports, includeImage, customFilename });
   }
-  return exportReportsToXlsx({ reports, includeImage, customFilename, title });
+  return await exportReportsToXlsx({ reports, includeImage, customFilename, title });
 }
 
 export function getReportImageUrl(imageUrl) {

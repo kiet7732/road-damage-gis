@@ -83,9 +83,10 @@ export default function CapturedPhotoPreview({
           style={StyleSheet.absoluteFillObject}
           blurRadius={20}
           resizeMode="cover"
+          onError={() => {}}
         />
         <View style={styles.photoBackdropOverlay} />
-        <Image source={{ uri: photoUri }} style={styles.photo} resizeMode="contain" />
+        <Image source={{ uri: photoUri }} style={styles.photo} resizeMode="contain" onError={() => {}} />
         {predictionLabel ? (
           <View style={styles.detectOverlay}>
             <Text selectable numberOfLines={1} ellipsizeMode="tail" style={styles.detectLabel}>
@@ -187,6 +188,7 @@ export default function CapturedPhotoPreview({
                   },
                 ]}
                 resizeMode="contain"
+                onError={() => setIsViewerOpen(false)}
               />
             </ScrollView>
           </View>

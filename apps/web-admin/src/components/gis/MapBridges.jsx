@@ -181,11 +181,24 @@ export function MapFocusBridge({ focusTarget, fitBoundsTarget }) {
       return;
     }
 
+    const swLat = Number(fitBoundsTarget.bounds.southWest.lat);
+    const swLng = Number(fitBoundsTarget.bounds.southWest.lng);
+    const neLat = Number(fitBoundsTarget.bounds.northEast.lat);
+    const neLng = Number(fitBoundsTarget.bounds.northEast.lng);
+    if (
+      !Number.isFinite(swLat) ||
+      !Number.isFinite(swLng) ||
+      !Number.isFinite(neLat) ||
+      !Number.isFinite(neLng)
+    ) {
+      return;
+    }
+
     map.invalidateSize({ pan: false, animate: false });
     map.fitBounds(
       [
-        [fitBoundsTarget.bounds.southWest.lat, fitBoundsTarget.bounds.southWest.lng],
-        [fitBoundsTarget.bounds.northEast.lat, fitBoundsTarget.bounds.northEast.lng],
+        [swLat, swLng],
+        [neLat, neLng],
       ],
       {
         paddingTopLeft: [24, 58],
@@ -202,8 +215,22 @@ export function MapFocusBridge({ focusTarget, fitBoundsTarget }) {
       return;
     }
 
+    if (
+      focusTarget.latitude === null ||
+      focusTarget.latitude === undefined ||
+      focusTarget.longitude === null ||
+      focusTarget.longitude === undefined
+    ) {
+      return;
+    }
+    const lat = Number(focusTarget.latitude);
+    const lng = Number(focusTarget.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return;
+    }
+
     map.invalidateSize({ pan: false, animate: false });
-    map.setView([focusTarget.latitude, focusTarget.longitude], focusTarget.zoom ?? Math.max(map.getZoom(), 16), {
+    map.setView([lat, lng], focusTarget.zoom ?? Math.max(map.getZoom(), 16), {
       animate: true,
     });
     lastFocusedRef.current = focusSignature;

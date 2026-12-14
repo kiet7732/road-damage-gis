@@ -1,6 +1,7 @@
 import json
 import re
 import sqlite3
+from datetime import datetime, timezone
 from typing import Any
 
 from app.config import get_settings
@@ -35,6 +36,7 @@ from app.modules.reports.repository_constants import (
     SQL_STATUS_EXPRESSION,
     STATUS_COLORS,
     STATUS_LABELS,
+    parse_detections_json,
 )
 from app.modules.reports.repository_engineer import ReportEngineerMixin
 from app.modules.reports.repository_gis import ReportGisMixin
@@ -178,6 +180,8 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
         user_id: str | None = None,
         include_admin_fields: bool = False,
     ) -> ReporterReportResponse | AdminReportResponse | None:
+        if include_admin_fields and hasattr(self, "expire_stale_claims"):
+            self.expire_stale_claims(updated_at=datetime.now(timezone.utc).isoformat())
         where_clauses = ["reports.id = ?"]
         params: list[object] = [report_id]
 
@@ -335,6 +339,8 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
         to_date: str | None = None,
         include_admin_fields: bool = False,
     ) -> tuple[list[ReporterReportResponse] | list[AdminReportResponse], int]:
+        if include_admin_fields and hasattr(self, "expire_stale_claims"):
+            self.expire_stale_claims(updated_at=datetime.now(timezone.utc).isoformat())
         where_clauses, params = self._build_report_filters(
             user_id=user_id,
             exclude_repaired=exclude_repaired,
@@ -353,6 +359,14 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
         )
 
         where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+        order_by_sql = """
+            ORDER BY
+                CASE
+                    WHEN LOWER(TRIM(COALESCE(reports.status, ''))) IN ('repaired', 'resolved', 'done') THEN 1
+                    ELSE 0
+                END ASC,
+                reports.created_at DESC
+        """.strip()
         normalized_priority = (priority_level or "").strip().lower()
 
         if normalized_priority:
@@ -361,7 +375,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
                     f"""
                     {SQL_REPORT_SELECT}
                     {where_sql}
-                    ORDER BY reports.created_at DESC
+                    {order_by_sql}
                     """,
                     params,
                 ).fetchall()
@@ -378,7 +392,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
                             NULL AS claimed_by_engineer_name
                         FROM reports
                         {where_sql}
-                        ORDER BY reports.created_at DESC
+                        {order_by_sql}
                         """,
                         params,
                     ).fetchall()
@@ -412,7 +426,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
                 f"""
                 {SQL_REPORT_SELECT}
                 {where_sql}
-                ORDER BY reports.created_at DESC
+                {order_by_sql}
                 LIMIT ? OFFSET ?
                 """,
                 [*params, limit, offset],
@@ -430,7 +444,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
                         NULL AS claimed_by_engineer_name
                     FROM reports
                     {where_sql}
-                    ORDER BY reports.created_at DESC
+                    {order_by_sql}
                     LIMIT ? OFFSET ?
                     """,
                     [*params, limit, offset],
@@ -482,7 +496,27 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
             params.append(normalized_damage_type)
 
         normalized_ai_status = (ai_status or "").strip().lower()
-        if normalized_ai_status:
+        if normalized_ai_status == "no_damage_detected":
+            if self.settings.gis_backend == "postgis":
+                where_clauses.append(
+                    "(LOWER(TRIM(COALESCE(reports.ai_status, ''))) = 'no_damage_detected' "
+                    "OR (LOWER(TRIM(COALESCE(reports.ai_status, ''))) = 'success' AND COALESCE((reports.detections_json->>'detections_count')::int, 0) = 0))"
+                )
+            else:
+                where_clauses.append(
+                    "(LOWER(TRIM(COALESCE(reports.ai_status, ''))) = 'no_damage_detected' "
+                    "OR (LOWER(TRIM(COALESCE(reports.ai_status, ''))) = 'success' AND COALESCE(CAST(json_extract(reports.detections_json, '$.detections_count') AS INTEGER), 0) = 0))"
+                )
+        elif normalized_ai_status == "success":
+            if self.settings.gis_backend == "postgis":
+                where_clauses.append(
+                    "(LOWER(TRIM(COALESCE(reports.ai_status, ''))) = 'success' AND COALESCE((reports.detections_json->>'detections_count')::int, 0) > 0)"
+                )
+            else:
+                where_clauses.append(
+                    "(LOWER(TRIM(COALESCE(reports.ai_status, ''))) = 'success' AND COALESCE(CAST(json_extract(reports.detections_json, '$.detections_count') AS INTEGER), 0) > 0)"
+                )
+        elif normalized_ai_status:
             where_clauses.append("LOWER(TRIM(COALESCE(reports.ai_status, ''))) = ?")
             params.append(normalized_ai_status)
 
@@ -580,7 +614,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
         *,
         include_admin_fields: bool = False,
     ) -> ReporterReportResponse | AdminReportResponse:
-        raw_ai_result = row["detections_json"] if isinstance(row["detections_json"], dict) else json.loads(row["detections_json"])
+        raw_ai_result = parse_detections_json(row["detections_json"])
         row_keys = row.keys() if hasattr(row, "keys") else ()
 
         raw_district = row["district"] if "district" in row_keys else None

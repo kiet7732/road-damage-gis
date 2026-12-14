@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   FiAlertCircle,
   FiCheckCircle,
@@ -46,6 +46,16 @@ export default function AccountPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [changeError, setChangeError] = useState('');
   const [changeSuccess, setChangeSuccess] = useState('');
+  const successTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+        successTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const displayName = currentUser?.fullName?.trim() || currentUser?.name?.trim() || 'Tài khoản';
   const rawRole = (currentUser?.role || '').trim().toLowerCase();
@@ -98,7 +108,10 @@ export default function AccountPage() {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      setTimeout(() => setChangeSuccess(''), 6000);
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+      successTimerRef.current = setTimeout(() => setChangeSuccess(''), 6000);
     } catch (err) {
       setChangeError(err?.message || 'Có lỗi xảy ra khi đổi mật khẩu. Vui lòng kiểm tra lại mật khẩu hiện tại.');
     } finally {

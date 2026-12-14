@@ -5,7 +5,7 @@ import * as Location from 'expo-location';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppButton from '../../components/AppButton';
 import AppIcon from '../../components/AppIcon';
@@ -18,7 +18,12 @@ import {
   MAX_REPORT_IMAGE_DIMENSION,
   previewRoadDamageDetection,
 } from '../../services/reportService';
-import { ensureLocationReady } from '../../services/locationService';
+import {
+  ensureLocationReady,
+  formatGpsCoordinates,
+  isValidGpsCoordinates,
+  normalizeGpsAccuracy,
+} from '../../services/locationService';
 import { embedGisExifToPhoto } from '../../services/exifService';
 import type { GpsLocation, RootStackParamList } from '../../types/navigation';
 import FocusFrame from './components/FocusFrame';
@@ -123,19 +128,19 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
 
       const latitude = location.coords.latitude;
       const longitude = location.coords.longitude;
-      const accuracy = Math.round(location.coords.accuracy ?? 0);
+      const accuracy = normalizeGpsAccuracy(location.coords.accuracy) ?? 0;
       const altitude = location.coords.altitude ?? null;
       const heading = location.coords.heading ?? null;
-
-      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-        setGps(null);
-        setGpsError('Không đọc được vị trí hợp lệ. Vui lòng thử lại.');
-        return;
-      }
 
       if (latitude === 0 && longitude === 0) {
         setGps(null);
         setGpsError('Thiết bị đang trả về vị trí 0,0. Vui lòng di chuyển đến vị trí thực tế và thử lại.');
+        return;
+      }
+
+      if (!isValidGpsCoordinates(latitude, longitude)) {
+        setGps(null);
+        setGpsError('Không đọc được vị trí hợp lệ. Vui lòng thử lại.');
         return;
       }
 
@@ -210,6 +215,27 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
       // Fall back to authoritative check on ConfirmReportScreen / POST /reports.
     }
 
+    let rawCapturedUri: string | null = null;
+    let optimizedCapturedUri: string | null = null;
+    let didNavigate = false;
+
+    const deleteTempFileQuietly = (uri: string | null) => {
+      if (!uri || uri.startsWith('data:') || uri.startsWith('blob:') || uri.startsWith('http')) {
+        return;
+      }
+      try {
+        const tempFile = new ExpoFile(uri) as unknown as {
+          exists: boolean;
+          delete: () => void;
+        };
+        if (tempFile.exists) {
+          tempFile.delete();
+        }
+      } catch {
+        // Ignore temp cleanup errors
+      }
+    };
+
     try {
       setIsCapturing(true);
 
@@ -221,6 +247,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
       if (!photo?.uri) {
         throw new Error('Không chụp được ảnh.');
       }
+      rawCapturedUri = photo.uri;
 
       // Ghi nhận trạng thái vị trí thời gian thực NGAY TẠI THỜI ĐIỂM CHỤP
       let snapshotGps: GpsLocation = {
@@ -229,41 +256,56 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
         source: 'camera_gps',
       };
 
-      try {
-        const freshLocation = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.High,
-        });
+      // Chỉ gọi làm mới GPS nếu tọa độ hiện tại đã cũ (> 10s) hoặc sai số chưa thật tốt (> 20m)
+      const existingGpsAgeMs = gps.capturedAt ? Date.now() - Date.parse(gps.capturedAt) : Number.POSITIVE_INFINITY;
+      const shouldRefreshGps =
+        !Number.isFinite(existingGpsAgeMs) ||
+        existingGpsAgeMs > 10_000 ||
+        !Number.isFinite(gps.accuracy) ||
+        gps.accuracy > 20;
 
-        if (freshLocation.mocked) {
-          throw new Error('Phát hiện thiết bị đang bật định vị giả lập (Mock Location). Vui lòng tắt để tiếp tục phản ánh.');
-        }
+      if (shouldRefreshGps) {
+        try {
+          const freshLocation = await Promise.race([
+            Location.getCurrentPositionAsync({
+              accuracy: Location.Accuracy.High,
+            }),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1800)),
+          ]);
 
-        const freshLat = freshLocation.coords.latitude;
-        const freshLon = freshLocation.coords.longitude;
-        const freshAccuracy = Math.round(freshLocation.coords.accuracy ?? gps.accuracy);
-        if (
-          Number.isFinite(freshLat) &&
-          Number.isFinite(freshLon) &&
-          !(freshLat === 0 && freshLon === 0) &&
-          Number.isFinite(freshAccuracy) &&
-          freshAccuracy > 0 &&
-          freshAccuracy <= MAX_GPS_ACCURACY_METERS
-        ) {
-          snapshotGps = {
-            latitude: freshLat,
-            longitude: freshLon,
-            accuracy: freshAccuracy,
-            altitude: freshLocation.coords.altitude ?? gps.altitude ?? null,
-            heading: freshLocation.coords.heading ?? gps.heading ?? null,
-            capturedAt: new Date(freshLocation.timestamp || Date.now()).toISOString(),
-            source: 'camera_gps',
-          };
+          if (freshLocation) {
+            if (freshLocation.mocked) {
+              throw new Error('Phát hiện thiết bị đang bật định vị giả lập (Mock Location). Vui lòng tắt để tiếp tục phản ánh.');
+            }
+
+            const freshLat = freshLocation.coords.latitude;
+            const freshLon = freshLocation.coords.longitude;
+            const freshAccuracy =
+              normalizeGpsAccuracy(freshLocation.coords.accuracy) ??
+              normalizeGpsAccuracy(gps.accuracy) ??
+              0;
+            if (
+              isValidGpsCoordinates(freshLat, freshLon) &&
+              freshAccuracy > 0 &&
+              freshAccuracy <= MAX_GPS_ACCURACY_METERS
+            ) {
+              snapshotGps = {
+                latitude: freshLat,
+                longitude: freshLon,
+                accuracy: freshAccuracy,
+                altitude: freshLocation.coords.altitude ?? gps.altitude ?? null,
+                heading: freshLocation.coords.heading ?? gps.heading ?? null,
+                capturedAt: new Date(freshLocation.timestamp || Date.now()).toISOString(),
+                source: 'camera_gps',
+              };
+            }
+          }
+        } catch (freshErr) {
+          if (freshErr instanceof Error && freshErr.message.includes('Mock Location')) {
+            throw freshErr;
+          }
+          // Giữ nguyên snapshotGps đã kiểm tra hợp lệ nếu việc refresh vị trí nền timeout/lỗi tạm thời
         }
-      } catch (freshErr) {
-        if (freshErr instanceof Error && freshErr.message.includes('Mock Location')) {
-          throw freshErr;
-        }
-        // Giữ nguyên snapshotGps đã kiểm tra hợp lệ nếu việc refresh vị trí nền timeout/lỗi tạm thời
       }
 
       const photoWidth = Number.isFinite(photo.width) ? photo.width : undefined;
@@ -290,25 +332,24 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
       if (!optimizedPhoto?.uri) {
         throw new Error('Không tối ưu được ảnh.');
       }
+      optimizedCapturedUri = optimizedPhoto.uri;
 
       // DÁN EXIF METADATA VÀO ẢNH NGAY LẬP TỨC TẠI THỜI ĐIỂM CHỤP
       const finalPhotoUri = await embedGisExifToPhoto(optimizedPhoto.uri, snapshotGps);
+      const intermediateOptimizedUri = optimizedPhoto.uri;
+      optimizedCapturedUri = finalPhotoUri;
 
-      if (photo.uri !== finalPhotoUri && photo.uri !== optimizedPhoto.uri) {
-        try {
-          const rawPhoto = new ExpoFile(photo.uri) as unknown as {
-            exists: boolean;
-            delete: () => void;
-          };
-          if (rawPhoto.exists) {
-            rawPhoto.delete();
-          }
-        } catch {
-          // Ignore temp cleanup errors
-        }
+      if (photo.uri !== finalPhotoUri && photo.uri !== intermediateOptimizedUri) {
+        deleteTempFileQuietly(photo.uri);
+        rawCapturedUri = null;
+      }
+      if (intermediateOptimizedUri !== finalPhotoUri) {
+        deleteTempFileQuietly(intermediateOptimizedUri);
       }
 
       if (!isMountedRef.current) {
+        deleteTempFileQuietly(rawCapturedUri);
+        deleteTempFileQuietly(optimizedCapturedUri);
         return;
       }
 
@@ -318,9 +359,12 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
         const initialPreviewResult = await previewRoadDamageDetection(finalPhotoUri);
 
         if (!isMountedRef.current) {
+          deleteTempFileQuietly(rawCapturedUri);
+          deleteTempFileQuietly(optimizedCapturedUri);
           return;
         }
 
+        didNavigate = true;
         navigation.navigate('ConfirmReportScreen', {
           photoUri: finalPhotoUri,
           gps: snapshotGps,
@@ -330,10 +374,13 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
         });
       } catch (error) {
         if (!isMountedRef.current) {
+          deleteTempFileQuietly(rawCapturedUri);
+          deleteTempFileQuietly(optimizedCapturedUri);
           return;
         }
 
         const previewErrorMessage = getSubmitReportErrorMessage(error);
+        didNavigate = true;
         navigation.navigate('ConfirmReportScreen', {
           photoUri: finalPhotoUri,
           gps: snapshotGps,
@@ -343,6 +390,12 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
         });
       }
     } catch (error) {
+      if (!didNavigate) {
+        deleteTempFileQuietly(rawCapturedUri);
+        if (optimizedCapturedUri && optimizedCapturedUri !== rawCapturedUri) {
+          deleteTempFileQuietly(optimizedCapturedUri);
+        }
+      }
       if (!isMountedRef.current) {
         return;
       }
@@ -368,6 +421,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
   }
 
   if (!cameraPermission.granted) {
+    const isPermanentlyDenied = cameraPermission.canAskAgain === false;
     return (
       <View style={styles.permissionContainer}>
         <AppIcon name="camera-outline" size={56} color={colors.primaryDark} containerSize={56} />
@@ -375,9 +429,25 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
           Cần quyền truy cập camera
         </Text>
         <Text selectable style={styles.permissionDescription}>
-          Bạn cần chụp ảnh trực tiếp tại hiện trường, không chọn ảnh từ thư viện.
+          {isPermanentlyDenied
+            ? 'Quyền camera đã bị từ chối trên thiết bị. Vui lòng mở Cài đặt ứng dụng để cấp lại quyền chụp ảnh hiện trường.'
+            : 'Bạn cần chụp ảnh trực tiếp tại hiện trường, không chọn ảnh từ thư viện.'}
         </Text>
-        <AppButton label="Cấp quyền camera" onPress={requestCameraPermission} />
+        <AppButton
+          label={isPermanentlyDenied ? 'Mở Cài đặt thiết bị' : 'Cấp quyền camera'}
+          onPress={() => {
+            if (isPermanentlyDenied) {
+              void Linking.openSettings();
+            } else {
+              void requestCameraPermission();
+            }
+          }}
+        />
+        <AppButton
+          label="Quay lại"
+          variant="outline"
+          onPress={() => navigation.goBack()}
+        />
       </View>
     );
   }
@@ -393,6 +463,15 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
           style={styles.camera}
           facing="back"
           animateShutter={false}
+          onMountError={(event) => {
+            if (isMountedRef.current) {
+              setCameraError(
+                event?.message
+                  ? `Không khởi động được camera: ${event.message}`
+                  : 'Không thể khởi động camera trên thiết bị. Vui lòng thử lại.',
+              );
+            }
+          }}
         />
       )}
       <View pointerEvents="none" style={styles.overlay} />
@@ -418,7 +497,11 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
                 <View style={[styles.headerStatusDot, gps ? styles.dotReady : styles.dotPending]} />
                 <Text numberOfLines={1} style={styles.headerBadgeText}>
                   {gps
-                    ? `${gps.latitude.toFixed(6)}, ${gps.longitude.toFixed(6)} (±${gps.accuracy}m)`
+                    ? `${formatGpsCoordinates(gps.latitude, gps.longitude, 6)}${
+                        typeof gps.accuracy === 'number' && Number.isFinite(gps.accuracy)
+                          ? ` (±${Math.round(gps.accuracy)}m)`
+                          : ''
+                      }`
                     : isGettingGps
                     ? 'Đang lấy vị trí GPS...'
                     : 'Chưa xác định vị trí'}

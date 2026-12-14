@@ -520,6 +520,523 @@ class AiDamageFlowIsolationTests(unittest.TestCase):
         self.assertTrue(reclaimed.can_check_in)
         self.assertTrue(reclaimed.can_release_claim)
 
+    def test_07_legacy_field_status_in_progress_and_surveyed_normalization(self):
+        """Bản ghi legacy mang field_status='in_progress' / 'surveyed' và claim_status='claimed' phải lọc đúng tab và chuẩn hóa cờ thao tác."""
+        in_prog_id = f"test-leg-ip-{uuid4().hex[:8]}"
+        surveyed_id = f"test-leg-sv-{uuid4().hex[:8]}"
+        self.created_report_ids.extend([in_prog_id, surveyed_id])
+
+        ai_result = AiDetectionResult(
+            success=True,
+            detections_count=1,
+            detections=[{
+                "class_id": 3,
+                "damage_type": "D40",
+                "class_name": "Ổ gà",
+                "confidence": 0.9,
+                "bbox": {"x1": 10.0, "y1": 10.0, "x2": 50.0, "y2": 50.0},
+            }],
+            message="AI phát hiện 1 ổ gà.",
+        )
+
+        for rid in (in_prog_id, surveyed_id):
+            self.repository.create_report(
+                report_id=rid,
+                user_id="citizen-01",
+                image_path="test/pothole.jpg",
+                latitude=10.98,
+                longitude=106.68,
+                gps_accuracy=5.0,
+                location_source="camera_gps",
+                location_recorded_at="2026-10-20T10:00:00Z",
+                note="Legacy seed test",
+                ai_status="success",
+                status="processing",
+                province="TP. Hồ Chí Minh",
+                ai_result=ai_result,
+                admin_approved_for_survey=1,
+                created_at="2099-01-04T10:00:00Z",
+                updated_at="2099-01-04T10:00:00Z",
+            )
+
+        self.connection.execute(
+            """
+            UPDATE reports
+            SET assigned_engineer_id = ?, claimed_by_engineer_id = ?, claim_status = 'claimed', field_status = 'in_progress'
+            WHERE id = ?
+            """,
+            ("eng-leg-01", "eng-leg-01", in_prog_id),
+        )
+        self.connection.execute(
+            """
+            UPDATE reports
+            SET assigned_engineer_id = ?, claimed_by_engineer_id = ?, claim_status = 'claimed', field_status = 'surveyed',
+                survey_completed_at = '2099-01-04T12:00:00Z'
+            WHERE id = ?
+            """,
+            ("eng-leg-01", "eng-leg-01", surveyed_id),
+        )
+        self.connection.commit()
+
+        assigned_items, _ = self.repository.list_engineer_reports(
+            scope="assigned",
+            engineer_id="eng-leg-01",
+            engineer_province="TP. Hồ Chí Minh",
+            limit=50,
+        )
+        assigned_ids = {item.id for item in assigned_items}
+        self.assertNotIn(in_prog_id, assigned_ids)
+        self.assertNotIn(surveyed_id, assigned_ids)
+
+        in_prog_items, _ = self.repository.list_engineer_reports(
+            scope="in_progress",
+            engineer_id="eng-leg-01",
+            engineer_province="TP. Hồ Chí Minh",
+            limit=50,
+        )
+        in_prog_ids = {item.id for item in in_prog_items}
+        self.assertIn(in_prog_id, in_prog_ids)
+        self.assertNotIn(surveyed_id, in_prog_ids)
+
+        in_prog_detail = self.repository.get_engineer_report(
+            in_prog_id, engineer_id="eng-leg-01", engineer_province="TP. Hồ Chí Minh"
+        )
+        surveyed_detail = self.repository.get_engineer_report(
+            surveyed_id, engineer_id="eng-leg-01", engineer_province="TP. Hồ Chí Minh"
+        )
+        assert in_prog_detail is not None and surveyed_detail is not None
+        self.assertEqual(in_prog_detail.field_status, "inspection_in_progress")
+        self.assertEqual(surveyed_detail.field_status, "survey_completed")
+        self.assertFalse(surveyed_detail.can_check_in)
+        self.assertFalse(surveyed_detail.can_claim)
+
+    def test_08_assign_revoke_and_status_update_emit_notifications(self):
+        """Phân công/thu hồi kỹ sư và cập nhật trạng thái báo cáo phải tạo bản ghi user_notifications."""
+        report_id = f"test-notif-{uuid4().hex[:8]}"
+        eng_id = f"eng-notif-{uuid4().hex[:8]}"
+        citizen_id = f"cit-notif-{uuid4().hex[:8]}"
+        self.created_report_ids.append(report_id)
+
+        self.connection.execute(
+            """
+            INSERT INTO users (id, full_name, email, password_hash, role, managed_province, is_active, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'field_engineer', 'TP. Hồ Chí Minh', 1, '2099-01-05T08:00:00Z', '2099-01-05T08:00:00Z')
+            """,
+            (eng_id, "Kỹ sư Thông báo", f"{eng_id}@roadgis.local", "hash"),
+        )
+        self.connection.execute(
+            """
+            INSERT INTO users (id, full_name, email, password_hash, role, is_active, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'reporter', 1, '2099-01-05T08:00:00Z', '2099-01-05T08:00:00Z')
+            """,
+            (citizen_id, "Người dân Thông báo", f"{citizen_id}@roadgis.local", "hash"),
+        )
+        self.connection.commit()
+
+        try:
+            self.repository.create_report(
+                report_id=report_id,
+                user_id=citizen_id,
+                image_path="test/pothole.jpg",
+                latitude=10.77,
+                longitude=106.70,
+                gps_accuracy=4.0,
+                location_source="camera_gps",
+                location_recorded_at="2099-01-05T08:00:00Z",
+                note="Test notification",
+                ai_status="success",
+                status="pending",
+                province="TP. Hồ Chí Minh",
+                ai_result=AiDetectionResult(
+                    success=True,
+                    detections_count=1,
+                    detections=[{"class_id": 3, "damage_type": "D40", "class_name": "Ổ gà", "confidence": 0.9, "bbox": {"x1": 1, "y1": 1, "x2": 10, "y2": 10}}],
+                    message="Phát hiện ổ gà",
+                ),
+                admin_approved_for_survey=0,
+                created_at="2099-01-05T08:00:00Z",
+                updated_at="2099-01-05T08:00:00Z",
+            )
+
+            admin_user = AuthUser(id="admin-01", fullName="Admin", email="admin@roadgis.local", role="system_admin")
+            eng_user = AuthUser(id=eng_id, fullName="KS", email=f"{eng_id}@roadgis.local", role="field_engineer", managedProvince="TP. Hồ Chí Minh")
+            cit_user = AuthUser(id=citizen_id, fullName="Citizen", email=f"{citizen_id}@roadgis.local", role="reporter")
+
+            client = TestClient(app)
+            app.dependency_overrides[get_admin_user] = lambda: admin_user
+            try:
+                res_assign = client.patch(f"/api/admin/reports/{report_id}/assign-engineer", json={"engineer_id": eng_id})
+                self.assertEqual(res_assign.status_code, 200)
+                res_revoke = client.patch(f"/api/admin/reports/{report_id}/revoke-engineer")
+                self.assertEqual(res_revoke.status_code, 200)
+                res_status = client.patch(f"/api/admin/reports/{report_id}/status", json={"status": "processing", "admin_note": "Đang xử lý"})
+                self.assertEqual(res_status.status_code, 200)
+            finally:
+                app.dependency_overrides.clear()
+
+            app.dependency_overrides[get_current_user] = lambda: eng_user
+            try:
+                eng_notifs = client.get("/api/notifications").json()
+                notif_types = [item["notification_type"] for item in eng_notifs.get("items", [])]
+                self.assertIn("engineer_assigned", notif_types)
+                self.assertIn("engineer_revoked", notif_types)
+            finally:
+                app.dependency_overrides.clear()
+
+            app.dependency_overrides[get_current_user] = lambda: cit_user
+            try:
+                cit_notifs = client.get("/api/notifications").json()
+                cit_types = [item["notification_type"] for item in cit_notifs.get("items", [])]
+                self.assertIn("report_status_updated", cit_types)
+            finally:
+                app.dependency_overrides.clear()
+        finally:
+            self.connection.execute("DELETE FROM user_notifications WHERE user_id IN (?, ?)", (eng_id, citizen_id))
+            self.connection.execute("DELETE FROM users WHERE id IN (?, ?)", (eng_id, citizen_id))
+            self.connection.commit()
+
+    def test_09_engineer_attachment_upload_validation(self):
+        """Upload ảnh bổ sung Kỹ sư phải chặn file rỗng, sai định dạng và quá dung lượng."""
+        from app.config import get_settings
+
+        report_id = f"test-att-{uuid4().hex[:8]}"
+        self.created_report_ids.append(report_id)
+        self.repository.create_report(
+            report_id=report_id,
+            user_id="citizen-01",
+            image_path="test/nodamage.jpg",
+            latitude=10.77,
+            longitude=106.70,
+            gps_accuracy=4.0,
+            location_source="camera_gps",
+            location_recorded_at="2099-01-06T08:00:00Z",
+            note="Attachment validation",
+            ai_status="no_damage_detected",
+            status="pending",
+            province="TP. Hồ Chí Minh",
+            ai_result=AiDetectionResult(success=True, detections_count=0, detections=[], message="OK"),
+            admin_approved_for_survey=0,
+            created_at="2099-01-06T08:00:00Z",
+            updated_at="2099-01-06T08:00:00Z",
+        )
+
+        eng_user = AuthUser(
+            id="eng-att-01",
+            fullName="KS Attachment",
+            email="eng.att@roadgis.local",
+            role="field_engineer",
+            managedProvince="TP. Hồ Chí Minh",
+        )
+        client = TestClient(app)
+        app.dependency_overrides[get_engineer_user] = lambda: eng_user
+        uploaded_paths = []
+        try:
+            # 1. File rỗng -> 400
+            res_empty = client.post(
+                f"/api/engineer/reports/{report_id}/survey-attachments",
+                files={"files": ("empty.jpg", b"", "image/jpeg")},
+            )
+            self.assertEqual(res_empty.status_code, 400)
+
+            # 2. Sai định dạng -> 400
+            res_bad_ext = client.post(
+                f"/api/engineer/reports/{report_id}/survey-attachments",
+                files={"files": ("malware.exe", b"MZ123", "application/octet-stream")},
+            )
+            self.assertEqual(res_bad_ext.status_code, 400)
+
+            # 3. Quá dung lượng -> 413
+            oversized_bytes = b"a" * (get_settings().max_upload_size_bytes + 10)
+            res_big = client.post(
+                f"/api/engineer/reports/{report_id}/survey-attachments",
+                files={"files": ("huge.jpg", oversized_bytes, "image/jpeg")},
+            )
+            self.assertEqual(res_big.status_code, 413)
+
+            # 4. Ảnh hợp lệ -> 200
+            from io import BytesIO
+            from PIL import Image
+
+            buf = BytesIO()
+            Image.new("RGB", (16, 16), color=(120, 120, 120)).save(buf, format="JPEG")
+            res_ok = client.post(
+                f"/api/engineer/reports/{report_id}/survey-attachments",
+                files={"files": ("valid.jpg", buf.getvalue(), "image/jpeg")},
+            )
+            self.assertEqual(res_ok.status_code, 200)
+            items = res_ok.json().get("items", [])
+            self.assertEqual(len(items), 1)
+            file_url = items[0]["file_url"]
+            rel = file_url.split("/uploads/")[-1]
+            uploaded_paths.append(get_settings().resolved_upload_dir.parent / rel)
+        finally:
+            app.dependency_overrides.clear()
+            for p in uploaded_paths:
+                if p.exists():
+                    p.unlink()
+
+    def test_10_corrupted_detections_json_and_geocode_background_safe(self):
+        """detections_json hỏng/None và background geocoding lỗi không được làm sập 500."""
+        import asyncio
+        from unittest.mock import patch
+        from app.config import get_settings
+        from app.modules.reports.repository_constants import parse_detections_json
+        from app.modules.reports.service import geocode_report_background
+
+        # Kiểm tra helper parse_detections_json khi JSON hỏng / None / không phải dict
+        self.assertEqual(parse_detections_json(None)["detections_count"], 0)
+        self.assertEqual(parse_detections_json("{not-valid-json")["detections_count"], 0)
+        self.assertEqual(parse_detections_json("[]")["detections_count"], 0)
+
+        report_id = f"test-badjson-{uuid4().hex[:8]}"
+        self.created_report_ids.append(report_id)
+        self.repository.create_report(
+            report_id=report_id,
+            user_id="citizen-01",
+            image_path="test/bad.jpg",
+            latitude=10.77,
+            longitude=106.70,
+            gps_accuracy=4.0,
+            location_source="camera_gps",
+            location_recorded_at="2099-01-07T08:00:00Z",
+            note="Corrupt JSON",
+            ai_status="manual_review_required",
+            status="pending",
+            province="TP. Hồ Chí Minh",
+            ai_result=AiDetectionResult(success=True, detections_count=0, detections=[], message="OK"),
+            admin_approved_for_survey=0,
+            created_at="2099-01-07T08:00:00Z",
+            updated_at="2099-01-07T08:00:00Z",
+        )
+        self.connection.execute(
+            "UPDATE reports SET detections_json = ? WHERE id = ?",
+            ("null", report_id),
+        )
+        self.connection.commit()
+
+        rep = self.repository.get_report(report_id, include_admin_fields=True)
+        self.assertIsNotNone(rep)
+        eng_rep = self.repository.get_engineer_report(
+            report_id,
+            engineer_id="eng-01",
+            engineer_province="TP. Hồ Chí Minh",
+        )
+        self.assertIsNotNone(eng_rep)
+        dashboard = self.repository.get_admin_dashboard(province="TP. Hồ Chí Minh")
+        self.assertGreaterEqual(dashboard.total_reports, 1)
+
+        with patch(
+            "app.modules.reports.service.ReverseGeocodingService.reverse_geocode",
+            side_effect=RuntimeError("simulated geocoder crash"),
+        ):
+            fallback = asyncio.run(
+                geocode_report_background(report_id, 10.77, 106.70, get_settings())
+            )
+            self.assertEqual(fallback.source, "fallback")
+
+    def test_11_ai_status_no_damage_includes_zero_detection_success(self):
+        """Lọc ai_status='no_damage_detected' phải bao gồm cả bản ghi ai_status='success' nhưng detections_count=0."""
+        zero_succ_id = f"test-zsucc-{uuid4().hex[:8]}"
+        self.created_report_ids.append(zero_succ_id)
+        self.repository.create_report(
+            report_id=zero_succ_id,
+            user_id="citizen-01",
+            image_path="test/zero.jpg",
+            latitude=10.78,
+            longitude=106.71,
+            gps_accuracy=5.0,
+            location_source="camera_gps",
+            location_recorded_at="2099-01-08T08:00:00Z",
+            note="Zero detection success",
+            ai_status="success",
+            status="pending",
+            province="TP. Hồ Chí Minh",
+            ai_result=AiDetectionResult(success=True, detections_count=0, detections=[], message="OK"),
+            admin_approved_for_survey=0,
+            created_at="2099-01-08T08:00:00Z",
+            updated_at="2099-01-08T08:00:00Z",
+        )
+
+        no_dmg_items, _ = self.repository.list_reports(ai_status="no_damage_detected", limit=100)
+        self.assertIn(zero_succ_id, {item.id for item in no_dmg_items})
+
+        succ_items, _ = self.repository.list_reports(ai_status="success", limit=100)
+        self.assertNotIn(zero_succ_id, {item.id for item in succ_items})
+
+    def test_12_admin_read_expires_stale_claims_and_disk_preview_cache_persists(self):
+        """Admin GET phải tự nhả claim quá hạn và preview cache đọc được qua disk giữa các worker."""
+        from datetime import datetime, timedelta, timezone
+        from app.modules.reports.ai_client import AiServiceClient
+        from app.modules.reports.service import ReportService
+
+        rep_id = f"test-stale-admin-{uuid4().hex[:8]}"
+        self.created_report_ids.append(rep_id)
+        self.repository.create_report(
+            report_id=rep_id,
+            user_id="citizen-01",
+            image_path="test/stale.jpg",
+            latitude=10.77,
+            longitude=106.70,
+            gps_accuracy=5.0,
+            location_source="camera_gps",
+            location_recorded_at="2099-01-09T08:00:00Z",
+            note="Stale claim test",
+            ai_status="no_damage_detected",
+            status="pending",
+            province="TP. Hồ Chí Minh",
+            ai_result=AiDetectionResult(success=True, detections_count=0, detections=[], message="OK"),
+            admin_approved_for_survey=0,
+            created_at="2099-01-09T08:00:00Z",
+            updated_at="2099-01-09T08:00:00Z",
+        )
+        past_expiry_z = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.connection.execute(
+            """
+            UPDATE reports
+            SET claimed_by_engineer_id = ?,
+                claimed_at = ?,
+                claim_expires_at = ?,
+                claim_status = 'active',
+                field_status = 'claimed_by_engineer'
+            WHERE id = ?
+            """,
+            ("eng-01", past_expiry_z, past_expiry_z, rep_id),
+        )
+        self.connection.commit()
+
+        admin_view = self.repository.get_report(rep_id, include_admin_fields=True)
+        self.assertIsNotNone(admin_view)
+        self.assertIsNone(admin_view.claimed_by_engineer_id)
+        self.assertEqual(admin_view.claim_status, "expired")
+        self.assertEqual(admin_view.field_status, "available_for_inspection")
+
+        # Cross-worker disk preview cache check
+        settings = self.repository.settings
+        svc1 = ReportService(settings=settings, repository=self.repository, ai_client=AiServiceClient(settings))
+        svc2 = ReportService(settings=settings, repository=self.repository, ai_client=AiServiceClient(settings))
+        token = f"tok-{uuid4().hex}"
+        sample_result = AiDetectionResult(success=True, detections_count=1, detections=[], message="Cached OK")
+        svc1._store_cached_preview(preview_token=token, image_hash="abc123", result=sample_result)
+        self.assertFalse((settings.resolved_upload_dir.parent / ".ai_preview_cache" / f"{token}.json").exists())
+        self.assertTrue((svc1._preview_cache_dir() / f"{token}.json").exists())
+        svc2._preview_cache.clear()
+        recovered = svc2._consume_cached_preview(preview_token=token, image_hash="abc123")
+        self.assertIsNotNone(recovered)
+        self.assertEqual(recovered.message, "Cached OK")
+        self.assertIsNone(svc2._consume_cached_preview(preview_token=token, image_hash="abc123"))
+
+    def test_13_upload_cleanup_on_failure_leaves_no_orphan_files(self):
+        """Lỗi DB khi tạo report hoặc file lỗi trong batch upload kỹ sư phải xóa ảnh tạm đã ghi."""
+        import asyncio
+        import io
+        from unittest.mock import AsyncMock, patch
+        from fastapi import UploadFile
+        from fastapi.testclient import TestClient
+        from PIL import Image
+        from app.main import app
+        from app.modules.auth.dependencies import get_engineer_user
+        from app.modules.auth.schemas import AuthUser
+        from app.modules.reports.ai_client import AiServiceClient
+        from app.modules.reports.service import ReportService
+
+        citizen = AuthUser(
+            id="citizen-01",
+            fullName="Citizen 01",
+            email="citizen01@roadgis.local",
+            role="reporter",
+            phone="0900000010",
+        )
+        settings = self.repository.settings
+        svc = ReportService(settings=settings, repository=self.repository, ai_client=AiServiceClient(settings))
+        img_buf = io.BytesIO()
+        Image.new("RGB", (32, 32), color=(80, 90, 100)).save(img_buf, format="JPEG")
+        jpeg_bytes = img_buf.getvalue()
+
+        upload = UploadFile(
+            filename="orphan-check.jpg",
+            file=io.BytesIO(jpeg_bytes),
+            headers={"content-type": "image/jpeg"},
+        )
+        before_files = set(settings.resolved_upload_dir.rglob("*"))
+        with patch.object(self.repository, "create_report", side_effect=RuntimeError("db fail")), patch.object(
+            svc.ai_client,
+            "detect_road_damage",
+            new=AsyncMock(return_value=AiDetectionResult(success=True, detections_count=0, detections=[], message="OK")),
+        ):
+            with self.assertRaises(RuntimeError):
+                asyncio.run(
+                    svc.create_report(
+                        current_user=citizen,
+                        image=upload,
+                        latitude=10.77,
+                        longitude=106.70,
+                        gps_accuracy=5.0,
+                        location_source="camera_gps",
+                        location_recorded_at=None,
+                        note="test",
+                        preview_token=None,
+                    )
+                )
+        after_files = set(settings.resolved_upload_dir.rglob("*"))
+        self.assertEqual(before_files, after_files)
+
+        # Batch engineer attachment: file #1 valid JPEG, file #2 invalid payload -> file #1 deleted from disk
+        rep_id = f"test-attach-cleanup-{uuid4().hex[:8]}"
+        self.created_report_ids.append(rep_id)
+        self.repository.create_report(
+            report_id=rep_id,
+            user_id="citizen-01",
+            image_path="test/attach-clean.jpg",
+            latitude=10.77,
+            longitude=106.70,
+            gps_accuracy=5.0,
+            location_source="camera_gps",
+            location_recorded_at="2099-01-10T08:00:00Z",
+            note="Cleanup test",
+            ai_status="no_damage_detected",
+            status="pending",
+            province="TP. Hồ Chí Minh",
+            ai_result=AiDetectionResult(success=True, detections_count=0, detections=[], message="OK"),
+            admin_approved_for_survey=0,
+            created_at="2099-01-10T08:00:00Z",
+            updated_at="2099-01-10T08:00:00Z",
+        )
+        eng_user = AuthUser(
+            id="eng-cleanup-01",
+            fullName="KS Cleanup",
+            email="eng.cleanup@roadgis.local",
+            role="field_engineer",
+            managedProvince="TP. Hồ Chí Minh",
+        )
+        self.repository.claim_engineer_report(
+            rep_id,
+            engineer_id=eng_user.id,
+            engineer_province="TP. Hồ Chí Minh",
+            updated_at="2099-01-10T08:05:00Z",
+        )
+
+        survey_dir = settings.resolved_upload_dir.parent / "engineer-survey"
+        before_survey = set(survey_dir.glob("*")) if survey_dir.exists() else set()
+        app.dependency_overrides[get_engineer_user] = lambda: eng_user
+        client = TestClient(app)
+        try:
+            res = client.post(
+                f"/api/engineer/reports/{rep_id}/survey-attachments",
+                files=[
+                    ("files", ("good.jpg", jpeg_bytes, "image/jpeg")),
+                    ("files", ("bad.exe", b"MZ-not-an-image", "application/octet-stream")),
+                ],
+            )
+            self.assertEqual(res.status_code, 400, res.text)
+        finally:
+            app.dependency_overrides.clear()
+
+        after_survey = set(survey_dir.glob("*")) if survey_dir.exists() else set()
+        self.assertEqual(before_survey, after_survey)
+        timeline_after = self.repository.list_engineer_timeline(rep_id)
+        attachment_actions = [a for a in timeline_after if a.action_type == "upload_attachment"]
+        self.assertEqual(attachment_actions, [])
+
 
 if __name__ == "__main__":
     unittest.main()

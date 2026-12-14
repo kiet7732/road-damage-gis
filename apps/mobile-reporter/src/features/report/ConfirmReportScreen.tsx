@@ -7,6 +7,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import AppIcon from '../../components/AppIcon';
 import BlockingOverlay from '../../components/BlockingOverlay';
 import { colors, iconSize, radius, spacing, touchTarget } from '../../constants/theme';
+import { clearAsyncDataCache } from '../../hooks/useAsyncData';
 import {
   checkRestrictedZone,
   DEFAULT_NEARBY_REPORT_RADIUS_METERS,
@@ -370,6 +371,8 @@ export default function ConfirmReportScreen({ navigation, route }: ConfirmReport
       );
 
       hasSubmittedRef.current = true;
+      clearAsyncDataCache('report_history');
+      clearAsyncDataCache('nearby_unrepaired_reports');
 
       const successContent = buildSubmitSuccessContent(createdReport);
 
@@ -440,7 +443,7 @@ export default function ConfirmReportScreen({ navigation, route }: ConfirmReport
   return (
     <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
       <KeyboardAvoidingView
-        behavior={Platform.select({ ios: 'padding', default: undefined })}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.keyboardView}
       >
         <ScrollView

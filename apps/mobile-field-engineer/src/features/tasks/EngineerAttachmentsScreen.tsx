@@ -1,10 +1,15 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
 import { useCameraPermissions } from 'expo-camera';
-import { useCallback, useRef, useState } from 'react';
+import { File as ExpoFile } from 'expo-file-system';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -38,21 +43,57 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
   const [attachmentNote, setAttachmentNote] = useState('');
   const [error, setError] = useState('');
   const [isUploading, setIsUploading] = useState(false);
+  const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
   const hasLoadedRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const latestRequestIdRef = useRef(0);
+  const capturedUriRef = useRef<string | null>(null);
+  capturedUriRef.current = capturedPhotoUri;
+
+  const cleanupTempPhoto = useCallback((uri?: string | null) => {
+    if (!uri || uri.startsWith('data:') || uri.startsWith('blob:') || uri.startsWith('http')) {
+      return;
+    }
+    try {
+      const tempFile = new ExpoFile(uri) as unknown as { exists: boolean; delete: () => void };
+      if (tempFile.exists) {
+        tempFile.delete();
+      }
+    } catch {
+      // Bỏ qua lỗi dọn file tạm
+    }
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      cleanupTempPhoto(capturedUriRef.current);
+    };
+  }, [cleanupTempPhoto]);
 
   const loadTask = useCallback(async () => {
+    const requestId = ++latestRequestIdRef.current;
     if (!hasLoadedRef.current) {
       setIsLoading(true);
     }
     setError('');
     try {
       const detail = await fetchEngineerTaskDetail(reportId);
+      if (!isMountedRef.current || requestId !== latestRequestIdRef.current) {
+        return;
+      }
       setTask(detail);
       hasLoadedRef.current = true;
     } catch (loadError) {
+      if (!isMountedRef.current || requestId !== latestRequestIdRef.current) {
+        return;
+      }
       setError(loadError instanceof Error ? loadError.message : getFieldEngineerUiLabel('attachmentsLoadError'));
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && requestId === latestRequestIdRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [reportId]);
 
@@ -67,18 +108,41 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
       return true;
     }
 
+    if (cameraPermission?.canAskAgain === false) {
+      setError('Quyền camera đã bị từ chối. Vui lòng mở Cài đặt ứng dụng để cấp quyền chụp ảnh.');
+      Alert.alert(
+        'Cần quyền truy cập camera',
+        'Quyền camera đã bị từ chối trên thiết bị. Bạn có muốn mở Cài đặt ứng dụng để cấp lại quyền không?',
+        [
+          { text: 'Để sau', style: 'cancel' },
+          { text: 'Mở Cài đặt', onPress: () => void Linking.openSettings() },
+        ],
+      );
+      return false;
+    }
+
     const nextPermission = await requestCameraPermission();
     if (!nextPermission.granted) {
+      if (nextPermission.canAskAgain === false) {
+        Alert.alert(
+          'Cần quyền truy cập camera',
+          'Quyền camera đã bị từ chối. Vui lòng mở Cài đặt ứng dụng để bật lại quyền camera.',
+          [
+            { text: 'Để sau', style: 'cancel' },
+            { text: 'Mở Cài đặt', onPress: () => void Linking.openSettings() },
+          ],
+        );
+      }
       setError(getFieldEngineerUiLabel('attachmentsCameraPermissionRequired'));
       return false;
     }
 
     return true;
-  }, [cameraPermission?.granted, requestCameraPermission]);
+  }, [cameraPermission?.canAskAgain, cameraPermission?.granted, requestCameraPermission]);
 
   const handleOpenCamera = async () => {
     const granted = await ensureCameraPermission();
-    if (!granted) {
+    if (!granted || !isMountedRef.current) {
       return;
     }
 
@@ -94,19 +158,28 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
     setIsUploading(true);
     setError('');
     try {
+      const uploadedUri = capturedPhotoUri;
       await uploadEngineerSurveyAttachment(task.id, {
-        photoUri: capturedPhotoUri,
+        photoUri: uploadedUri,
         note: attachmentNote,
         imageSource: 'camera_live',
         capturedAt: new Date().toISOString(),
       });
+      cleanupTempPhoto(uploadedUri);
+      if (!isMountedRef.current) {
+        return;
+      }
       setCapturedPhotoUri(null);
       setAttachmentNote('');
       await loadTask();
     } catch (uploadError) {
-      setError(uploadError instanceof Error ? uploadError.message : getFieldEngineerUiLabel('attachmentsUploadError'));
+      if (isMountedRef.current) {
+        setError(uploadError instanceof Error ? uploadError.message : getFieldEngineerUiLabel('attachmentsUploadError'));
+      }
     } finally {
-      setIsUploading(false);
+      if (isMountedRef.current) {
+        setIsUploading(false);
+      }
     }
   };
 
@@ -135,8 +208,11 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
   const uploadBlockedReason = getEngineerTaskActionBlockReason(task, 'upload_attachment');
 
   return (
-    <>
-      <ScrollView contentContainerStyle={styles.content}>
+    <KeyboardAvoidingView
+      style={styles.keyboardWrap}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <View style={styles.card}>
           <Text style={styles.title}>{getFieldEngineerUiLabel('surveyAttachmentsOpen')}</Text>
           <Text style={styles.description}>
@@ -157,9 +233,10 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
                 style={StyleSheet.absoluteFillObject}
                 blurRadius={20}
                 resizeMode="cover"
+                onError={() => {}}
               />
               <View style={styles.photoBackdropOverlay} />
-              <Image source={{ uri: capturedPhotoUri }} style={styles.previewImage} resizeMode="contain" />
+              <Image source={{ uri: capturedPhotoUri }} style={styles.previewImage} resizeMode="contain" onError={() => {}} />
             </Pressable>
             <TextInput
               placeholder="Ghi chú ngắn cho ảnh bổ sung (nếu cần)"
@@ -178,7 +255,9 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
                 label="Chụp lại"
                 variant="outline"
                 onPress={() => {
+                  const previousUri = capturedPhotoUri;
                   setCapturedPhotoUri(null);
+                  cleanupTempPhoto(previousUri);
                   void handleOpenCamera();
                 }}
                 disabled={isUploading}
@@ -208,7 +287,20 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
                   onPress={() => setViewerImageUri(attachment.file_url)}
                   style={({ pressed }) => [styles.attachmentRow, pressed && styles.attachmentRowPressed]}
                 >
-                  <Image source={{ uri: attachment.file_url }} style={styles.attachmentThumb} resizeMode="cover" />
+                  {failedImageIds[attachment.id] ? (
+                    <View style={[styles.attachmentThumb, styles.attachmentThumbFallback]}>
+                      <AppIcon name="image-outline" size={20} color={colors.textMuted} containerSize={24} />
+                    </View>
+                  ) : (
+                    <Image
+                      source={{ uri: attachment.file_url }}
+                      style={styles.attachmentThumb}
+                      resizeMode="cover"
+                      onError={() =>
+                        setFailedImageIds((prev) => ({ ...prev, [attachment.id]: true }))
+                      }
+                    />
+                  )}
                   <View style={styles.attachmentMeta}>
                     <Text style={styles.attachmentTitle}>{getFieldEngineerUiLabel('surveyAttachmentsOpen')} #{index + 1}</Text>
                     <Text style={styles.attachmentSubtitle}>{formatDate(attachment.created_at)}</Text>
@@ -260,7 +352,7 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
           }}
         />
       ) : null}
-    </>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -284,6 +376,10 @@ function formatDate(value?: string | null) {
 }
 
 const styles = StyleSheet.create({
+  keyboardWrap: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
   content: {
     padding: spacing.lg,
     gap: spacing.lg,
@@ -382,6 +478,13 @@ const styles = StyleSheet.create({
     height: 80,
     borderRadius: radius.md,
     backgroundColor: colors.border,
+  },
+  attachmentThumbFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   attachmentMeta: {
     flex: 1,

@@ -10,8 +10,9 @@ import AppButton from '../../components/AppButton';
 import EmptyState from '../../components/EmptyState';
 import { KpiSkeletonGrid } from '../../components/Skeleton';
 import StateMessage from '../../components/StateMessage';
-import { colors, iconSize, spacing } from '../../constants/theme';
-import { useAsyncData } from '../../hooks/useAsyncData';
+import StatusBadge from '../../components/StatusBadge';
+import { colors, iconSize, radius, spacing } from '../../constants/theme';
+import { getAsyncDataCache, useAsyncData } from '../../hooks/useAsyncData';
 import { fetchCurrentMobileUser } from '../../services/authService';
 import { ensureLocationReady, getOrLoadUserLocation } from '../../services/locationService';
 import {
@@ -107,9 +108,10 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
         return;
       }
 
+      const isCacheInvalidated = getAsyncDataCache('report_history', 60_000) === null;
       const now = Date.now();
-      // Throttle: chỉ tự động revalidate khi focus nếu dữ liệu cũ hơn 45s
-      if (now - lastFocusReloadAtRef.current < 45_000) {
+      // Nếu vừa gửi phản ánh mới (cache đã bị xóa), tải lại ngay lập tức; ngược lại throttle 45s
+      if (!isCacheInvalidated && now - lastFocusReloadAtRef.current < 45_000) {
         return;
       }
       lastFocusReloadAtRef.current = now;
@@ -212,12 +214,12 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
         ) : null}
 
         <View style={styles.sectionHeader}>
-          <View>
+          <View style={styles.sectionHeaderText}>
             <Text selectable style={styles.sectionTitle}>
               Hư hỏng gần bạn
             </Text>
             <Text selectable style={styles.sectionSubtitle}>
-              Trong bán kính 100m từ vị trí hiện tại
+              Trong bán kính {DEFAULT_NEARBY_REPORT_RADIUS_METERS}m từ vị trí hiện tại
             </Text>
           </View>
 
@@ -233,7 +235,7 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
         {nearbyReportState.isLoading ? (
           <StateMessage
             title="Đang tìm điểm hư hỏng gần bạn"
-            description="Hệ thống đang thống kê các điểm trong phạm vi 100m."
+            description={`Hệ thống đang thống kê các điểm trong phạm vi ${DEFAULT_NEARBY_REPORT_RADIUS_METERS}m.`}
             loading
           />
         ) : null}
@@ -265,7 +267,7 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
           <EmptyState
             icon="navigate-outline"
             title="Chưa có điểm hư hỏng gần bạn"
-            description="Trong bán kính 100m hiện chưa có điểm hư hỏng nào cần theo dõi."
+            description={`Trong bán kính ${DEFAULT_NEARBY_REPORT_RADIUS_METERS}m hiện chưa có điểm hư hỏng nào cần theo dõi.`}
           />
         ) : null}
 
@@ -275,7 +277,11 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
           <View style={styles.nearbyList}>
             {nearbyPreviewReports.map((report) => {
               const damageTheme = colorsByDamageType(report.type);
-              const statusMeta = statusMetaByReport(report.status);
+              const locationLabel =
+                report.formattedAddress ||
+                [report.roadName, report.ward, report.district].filter(Boolean).join(', ') ||
+                report.address ||
+                'Chưa có địa chỉ chi tiết';
 
               return (
                 <Pressable
@@ -283,11 +289,13 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
                   accessibilityRole="button"
                   accessibilityLabel={`Xem chi tiết điểm hư hỏng gần bạn ${report.id}`}
                   onPress={() =>
-                    navigation.navigate('ReportDetailScreen', { reportId: report.id })
+                    navigation.navigate('ReportDetailScreen', {
+                      reportId: report.id,
+                      accessScope: 'community',
+                    })
                   }
                   style={({ pressed }) => [
                     styles.nearbyCard,
-                    nearbyPreviewReports.length === 1 && styles.nearbyCardSingle,
                     pressed && styles.pressed,
                   ]}
                 >
@@ -295,7 +303,7 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
                     <View
                       style={[
                         styles.nearbyDamageBadge,
-                        { backgroundColor: `${damageTheme}16`, borderColor: `${damageTheme}55` },
+                        { backgroundColor: `${damageTheme}14`, borderColor: `${damageTheme}4D` },
                       ]}
                     >
                       <View
@@ -309,56 +317,44 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
                       </Text>
                     </View>
 
-                    <AppIcon
-                      name="chevron-forward"
-                      size={16}
-                      color={colors.textMuted}
-                      containerSize={18}
-                    />
+                    <View style={styles.nearbyTopActions}>
+                      <StatusBadge status={report.status} size="sm" />
+                      <AppIcon
+                        name="chevron-forward"
+                        size={16}
+                        color={colors.textMuted}
+                        containerSize={18}
+                      />
+                    </View>
                   </View>
 
-                  <View style={styles.nearbyContent}>
-                    <View style={styles.nearbyTitleContainer}>
-                      <Text selectable numberOfLines={2} style={styles.nearbyTitle}>
-                        {report.title}
+                  <Text selectable numberOfLines={2} style={styles.nearbyTitle}>
+                    {report.title}
+                  </Text>
+
+                  <View style={styles.nearbyBottomSection}>
+                    <View style={styles.nearbyMetaRow}>
+                      <AppIcon
+                        name="location-outline"
+                        size={15}
+                        color={colors.primary}
+                        containerSize={18}
+                      />
+                      <Text selectable numberOfLines={1} ellipsizeMode="tail" style={styles.nearbyMetaText}>
+                        {locationLabel}
                       </Text>
                     </View>
 
-                    <View
-                      style={[
-                        styles.nearbyStatusPill,
-                        { backgroundColor: statusMeta.backgroundColor },
-                      ]}
-                    >
-                      <Text selectable={false} numberOfLines={1} style={[styles.nearbyStatusText, { color: statusMeta.color }]}>
-                        {statusMeta.label}
+                    <View style={styles.nearbyMetaRow}>
+                      <AppIcon
+                        name="time-outline"
+                        size={15}
+                        color={colors.textMuted}
+                        containerSize={18}
+                      />
+                      <Text selectable numberOfLines={1} style={styles.nearbyMetaText}>
+                        {report.createdAt}
                       </Text>
-                    </View>
-
-                    <View style={styles.nearbyBottomSection}>
-                      <View style={styles.nearbyMetaRow}>
-                        <AppIcon
-                          name="location-outline"
-                          size={14}
-                          color={colors.primary}
-                          containerSize={16}
-                        />
-                        <Text selectable numberOfLines={1} ellipsizeMode="tail" style={styles.nearbyMetaText}>
-                          {report.formattedAddress || [report.roadName, report.ward, report.district].filter(Boolean).join(', ') || report.address}
-                        </Text>
-                      </View>
-
-                      <View style={styles.nearbyMetaRow}>
-                        <AppIcon
-                          name="time-outline"
-                          size={14}
-                          color={colors.textMuted}
-                          containerSize={16}
-                        />
-                        <Text selectable numberOfLines={1} style={styles.nearbyMetaText}>
-                          {report.createdAt}
-                        </Text>
-                      </View>
                     </View>
                   </View>
                 </Pressable>
@@ -368,7 +364,7 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
         ) : null}
 
         <View style={styles.sectionHeader}>
-          <View>
+          <View style={styles.sectionHeaderText}>
             <Text selectable style={styles.sectionTitle}>
               Phản ánh gần đây
             </Text>
@@ -468,42 +464,6 @@ function colorsByDamageType(type: Report['type']) {
   );
 }
 
-function statusMetaByReport(status: Report['status']) {
-  switch (status) {
-    case 'pending':
-    case 'new':
-      return {
-        label: 'Chờ xác minh',
-        color: '#7E3FB3',
-        backgroundColor: '#F6EDFF',
-      };
-    case 'processing':
-      return {
-        label: 'Đang xử lý',
-        color: '#0B7F75',
-        backgroundColor: '#E6F7F5',
-      };
-    case 'repaired':
-      return {
-        label: 'Đã xử lý',
-        color: '#119C39',
-        backgroundColor: '#E8F8ED',
-      };
-    case 'rejected':
-      return {
-        label: 'Từ chối',
-        color: '#667085',
-        backgroundColor: '#EEF1F5',
-      };
-    default:
-      return {
-        label: 'Cập nhật',
-        color: colors.primaryDark,
-        backgroundColor: '#EEF5FF',
-      };
-  }
-}
-
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
@@ -588,6 +548,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.md,
   },
+  sectionHeaderText: {
+    flex: 1,
+  },
   sectionTitle: {
     color: colors.text,
     fontSize: 18,
@@ -609,41 +572,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   nearbyList: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
     gap: spacing.md,
   },
   nearbyCard: {
-    flex: 1,
-    minHeight: 220,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-    borderRadius: 22,
+    padding: spacing.md,
+    gap: spacing.sm,
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
-  },
-  nearbyCardSingle: {
-    maxWidth: '48%',
-  },
-  nearbyDamageBadge: {
-    minHeight: 28,
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 6,
-    paddingHorizontal: 10,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  nearbyDamageDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-  },
-  nearbyContent: {
-    flex: 1,
-    marginTop: spacing.xs,
   },
   nearbyTopRow: {
     flexDirection: 'row',
@@ -651,38 +588,40 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  nearbyType: {
-    fontSize: 13,
-    fontWeight: '900',
+  nearbyTopActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
   },
-  nearbyTitleContainer: {
-    minHeight: 38,
-    justifyContent: 'flex-start',
+  nearbyDamageBadge: {
+    minHeight: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 1,
+    gap: 6,
+    paddingHorizontal: 10,
+    borderRadius: radius.full,
+    borderWidth: 1,
+  },
+  nearbyDamageDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  nearbyType: {
+    fontSize: 12,
+    fontWeight: '900',
   },
   nearbyTitle: {
     color: colors.text,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 15,
+    lineHeight: 20,
     fontWeight: '800',
-  },
-  nearbyStatusPill: {
-    minHeight: 24,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 6,
-  },
-  nearbyStatusText: {
-    fontSize: 10,
-    fontWeight: '900',
   },
   nearbyBottomSection: {
     gap: 4,
-    marginTop: 'auto',
-    paddingTop: 6,
-    paddingBottom: 2,
+    paddingTop: 2,
   },
   nearbyMetaRow: {
     flexDirection: 'row',
@@ -692,9 +631,9 @@ const styles = StyleSheet.create({
   nearbyMetaText: {
     flex: 1,
     color: colors.textMuted,
-    fontSize: 11,
-    lineHeight: 16,
-    fontWeight: '700',
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '600',
   },
   recentList: {
     gap: spacing.md,

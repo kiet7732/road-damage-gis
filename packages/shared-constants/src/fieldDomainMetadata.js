@@ -29,6 +29,7 @@ export const FIELD_ENGINEER_SEVERITY_OPTIONS = [
     color: '#047857',
     backgroundColor: '#ECFDF5',
     borderColor: '#A7F3D0',
+    aliases: ['light', 'low', 'nhẹ', 'nhe'],
   },
   {
     key: 'medium',
@@ -37,6 +38,7 @@ export const FIELD_ENGINEER_SEVERITY_OPTIONS = [
     color: '#B45309',
     backgroundColor: '#FFFBEB',
     borderColor: '#FCD34D',
+    aliases: ['medium', 'moderate', 'trung bình', 'trung binh'],
   },
   {
     key: 'heavy',
@@ -45,6 +47,7 @@ export const FIELD_ENGINEER_SEVERITY_OPTIONS = [
     color: '#B91C1C',
     backgroundColor: '#FEF2F2',
     borderColor: '#FECACA',
+    aliases: ['heavy', 'high', 'severe', 'nặng', 'nang'],
   },
 ];
 
@@ -56,11 +59,10 @@ export const PRIORITY_LEVEL_METADATA = {
     value: 'Cấp 1 – Cực kỳ nghiêm trọng',
     label: 'Cấp 1 – Cực kỳ nghiêm trọng',
     shortLabel: 'Cấp 1',
-    thresholdText: 'S_priority ≥ 1.6 (≥ 160%)',
+    thresholdText: 'Mức 1 – Khẩn cấp',
     technicalDescription:
-      'Đại diện cho các trường hợp hệ thống phát hiện đồng thời từ hai nhãn hư hỏng trở lên với độ tin cậy vượt trội (thường trên 80% – 90%). Điển hình là các tổ hợp phá hoại kết cấu phức tạp như ổ gà (D40) xuất hiện song hành cùng nứt lưới mai rùa (D20), trong đó các bounding box thường chiếm tỷ lệ diện tích lớn và rõ nét trên khung hình, phản ánh vùng mặt đường bị hư hại nghiêm trọng cần phát lệnh cảnh báo tức thời.',
-    citizenSummary:
-      'Hệ thống AI ghi nhận tổ hợp hư hỏng ở mức Cấp 1 – Cực kỳ nghiêm trọng. Báo cáo được ưu tiên đẩy lên đầu danh sách khảo sát và xử lý khẩn cấp.',
+      'Hư hỏng nghiêm trọng nhiều vị trí, cần cảnh báo và xử lý khẩn cấp.',
+    citizenSummary: 'Ưu tiên kiểm tra và xử lý khẩn cấp.',
     color: '#BE123C',
     backgroundColor: '#FFF1F2',
     borderColor: '#FDA4AF',
@@ -73,11 +75,10 @@ export const PRIORITY_LEVEL_METADATA = {
     value: 'Cấp 2 – Nghiêm trọng',
     label: 'Cấp 2 – Nghiêm trọng',
     shortLabel: 'Cấp 2',
-    thresholdText: '1.2 ≤ S_priority < 1.6 (120% – < 160%)',
+    thresholdText: 'Mức 2 – Xử lý sớm',
     technicalDescription:
-      'Phản ánh trạng thái đa tổn thương với độ tin cậy ở mức khá-cao (ví dụ hai vết nứt cùng đạt ngưỡng 60% – 75%), hoặc trường hợp một hư hại chính được mô hình nhận diện cực kỳ chuẩn xác (85% – 95%) kèm theo một dấu hiệu hư hại thứ cấp (40% – 65%). Đây là những vị trí mặt đường đã suy giảm chất lượng rõ rệt và có xu hướng lan rộng nhanh chóng nếu không được can thiệp sớm.',
-    citizenSummary:
-      'Hệ thống AI ghi nhận mức độ hư hỏng Cấp 2 – Nghiêm trọng. Vị trí này sẽ được ưu tiên phân công kỹ sư hiện trường kiểm tra sớm.',
+      'Mặt đường xuống cấp rõ rệt, cần kiểm tra sớm để tránh lan rộng.',
+    citizenSummary: 'Ưu tiên phân công kỹ sư kiểm tra sớm.',
     color: '#C2410C',
     backgroundColor: '#FFF7ED',
     borderColor: '#FDBA74',
@@ -90,11 +91,10 @@ export const PRIORITY_LEVEL_METADATA = {
     value: 'Cấp 3 – Cần khắc phục',
     label: 'Cấp 3 – Cần khắc phục',
     shortLabel: 'Cấp 3',
-    thresholdText: '0.8 ≤ S_priority < 1.2 (80% – < 120%)',
+    thresholdText: 'Mức 3 – Bảo trì định kỳ',
     technicalDescription:
-      'Tương ứng với hai kịch bản phát hiện của mô hình: hoặc hệ thống ghi nhận duy nhất một nhãn hư hại đơn lẻ nhưng có độ tin cậy rất cao (80% – 95%), hoặc ghi nhận hai hư hỏng cục bộ có độ tin cậy ở mức trung bình gộp lại (khoảng 40% – 55%). Các điểm này đại diện cho những khuyết tật mặt đường mới phát sinh, cần đưa vào lộ trình khắc phục theo kế hoạch định kỳ.',
-    citizenSummary:
-      'Hệ thống AI ghi nhận hư hỏng ở mức Cấp 3 – Cần khắc phục. Điểm phản ánh đã được đưa vào danh sách kiểm tra và bảo trì định kỳ.',
+      'Hư hỏng mới phát sinh, đưa vào kế hoạch khắc phục định kỳ.',
+    citizenSummary: 'Đưa vào danh sách kiểm tra và sửa chữa.',
     color: '#B45309',
     backgroundColor: '#FFFBEB',
     borderColor: '#FCD34D',
@@ -107,11 +107,10 @@ export const PRIORITY_LEVEL_METADATA = {
     value: 'Cấp 4 – Hư hỏng nhẹ',
     label: 'Cấp 4 – Hư hỏng nhẹ',
     shortLabel: 'Cấp 4',
-    thresholdText: 'S_priority < 0.8 (< 80%)',
+    thresholdText: 'Mức 4 – Theo dõi định kỳ',
     technicalDescription:
-      'Xác định các phát hiện đơn lẻ có độ tin cậy chỉ ở mức trung bình-thấp (50% – 79%) hoặc trường hợp gồm hai đối tượng nhưng cả hai đều nằm sát ngưỡng lọc nhiễu tối thiểu của thuật toán (khoảng 35% – 40%). Mức độ này đóng vai trò cảnh báo sớm các dấu hiệu rạn nứt nhỏ ban đầu và phục vụ công tác giám sát, lưu trữ dữ liệu để đối chiếu tốc độ thoái hóa mặt đường trong các đợt tuần tra kế tiếp.',
-    citizenSummary:
-      'Hệ thống AI ghi nhận dấu hiệu hư hỏng ở mức Cấp 4 – Hư hỏng nhẹ. Dữ liệu đã được lưu trữ phục vụ giám sát và theo dõi chất lượng mặt đường.',
+      'Rạn nứt nhẹ ban đầu, tiếp tục theo dõi trong các đợt tuần tra.',
+    citizenSummary: 'Ghi nhận để theo dõi chất lượng mặt đường.',
     color: '#0F766E',
     backgroundColor: '#F0FDFA',
     borderColor: '#99F6E4',
@@ -159,9 +158,15 @@ export function getRoadDamageTypeOption(value) {
 
 export function getFieldSeverityMeta(value) {
   const normalized = normalizeValue(value);
+  if (!normalized) {
+    return null;
+  }
   return (
     FIELD_ENGINEER_SEVERITY_OPTIONS.find(
-      (item) => normalizeValue(item.value) === normalized || item.key === normalized,
+      (item) =>
+        normalizeValue(item.value) === normalized ||
+        item.key === normalized ||
+        (Array.isArray(item.aliases) && item.aliases.includes(normalized)),
     ) ?? null
   );
 }
@@ -208,12 +213,12 @@ export function computePriorityAssessment(reportOrAiResult, explicitFieldPriorit
       scorePercent: 0,
       levelCode: 'unrated',
       levelNumber: null,
-      levelLabel: 'Chưa xác định mức ưu tiên AI',
+      levelLabel: 'Chưa xác định mức ưu tiên',
       shortLabel: 'Chưa xếp cấp',
-      thresholdText: 'Chưa phát hiện đối tượng hư hỏng (S_priority = 0%)',
-      formulaText: 'Không có nhãn hư hỏng nào được phát hiện trong khung hình',
-      technicalDescription: 'Hệ thống chưa ghi nhận nhãn hư hỏng từ mô hình thị giác máy tính; chờ thẩm định thủ công.',
-      citizenSummary: 'Phản ánh đã được tiếp nhận và chuyển đến bộ phận chuyên môn để kiểm tra, phân loại.',
+      thresholdText: 'Chưa có đánh giá tự động',
+      formulaText: 'Chưa phát hiện hư hỏng rõ ràng trong ảnh',
+      technicalDescription: 'Chưa nhận dạng được hư hỏng từ ảnh; chờ kỹ sư thẩm định.',
+      citizenSummary: 'Phản ánh đã được tiếp nhận và chờ kiểm tra thực tế.',
       color: '#64748B',
       backgroundColor: '#F1F5F9',
       borderColor: '#CBD5E1',
@@ -284,30 +289,26 @@ export function computePriorityAssessment(reportOrAiResult, explicitFieldPriorit
   const aiMeta = PRIORITY_LEVEL_METADATA[levelCode] || null;
   const effectiveMeta = fieldMeta || aiMeta;
 
-  let formulaText = 'Không có nhãn hư hỏng nào được phát hiện trong khung hình';
-  if (topDetections.length === 2) {
-    const [d1, d2] = topDetections;
-    formulaText = `S_priority = ${d1.confidencePercent}% (${d1.damageType}) + ${d2.confidencePercent}% (${d2.damageType}) = ${scorePercent}% (Tổng 2 tỷ lệ cao nhất trong ${totalDetectionsCount} phát hiện)`;
-  } else if (topDetections.length === 1) {
-    const [d1] = topDetections;
-    formulaText = `S_priority = ${d1.confidencePercent}% (${d1.damageType}) (Phát hiện đơn lẻ 1 đối tượng trong khung hình)`;
-  }
+  const formulaText =
+    totalDetectionsCount > 0
+      ? `Phát hiện ${totalDetectionsCount} dấu hiệu hư hỏng trong ảnh`
+      : 'Chưa phát hiện hư hỏng rõ ràng trong ảnh';
 
   return {
     score,
     scorePercent,
     levelCode,
     levelNumber: aiMeta?.levelNumber ?? null,
-    levelLabel: aiMeta?.label ?? 'Chưa xác định mức ưu tiên AI',
+    levelLabel: aiMeta?.label ?? 'Chưa xác định mức ưu tiên',
     shortLabel: aiMeta?.shortLabel ?? 'Chưa xếp cấp',
-    thresholdText: aiMeta?.thresholdText ?? 'Chưa phát hiện đối tượng hư hỏng (S_priority = 0%)',
+    thresholdText: aiMeta?.thresholdText ?? 'Chưa có đánh giá tự động',
     formulaText,
     technicalDescription:
       aiMeta?.technicalDescription ??
-      'Hệ thống chưa ghi nhận nhãn hư hỏng từ mô hình thị giác máy tính; chờ thẩm định thủ công.',
+      'Chưa nhận dạng được hư hỏng từ ảnh; chờ kỹ sư thẩm định.',
     citizenSummary:
       aiMeta?.citizenSummary ??
-      'Phản ánh đã được tiếp nhận và chuyển đến bộ phận chuyên môn để kiểm tra, phân loại.',
+      'Phản ánh đã được tiếp nhận và chờ kiểm tra thực tế.',
     color: effectiveMeta?.color ?? '#64748B',
     backgroundColor: effectiveMeta?.backgroundColor ?? '#F1F5F9',
     borderColor: effectiveMeta?.borderColor ?? '#CBD5E1',

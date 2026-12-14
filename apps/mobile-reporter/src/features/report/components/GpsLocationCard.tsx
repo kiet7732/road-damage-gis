@@ -3,6 +3,7 @@ import AppIcon from '../../../components/AppIcon';
 import IconTitleRow from '../../../components/IconTitleRow';
 import InfoCard from '../../../components/InfoCard';
 import { colors, iconSize, radius, spacing, touchTarget } from '../../../constants/theme';
+import { formatGpsCoordinates } from '../../../services/locationService';
 import { getLocationSourceLabel } from '../../../services/reportService';
 import type { GpsLocation } from '../../../types/navigation';
 
@@ -22,7 +23,7 @@ export default function GpsLocationCard({ gps, address }: GpsLocationCardProps) 
         <View style={styles.inlineIconRow}>
           <AppIcon name="navigate-circle-outline" size={iconSize.inline} color={colors.primaryDark} containerSize={24} />
           <Text selectable numberOfLines={1} style={styles.gpsText}>
-            {gps.latitude.toFixed(6)}, {gps.longitude.toFixed(6)}
+            {formatGpsCoordinates(gps?.latitude, gps?.longitude)}
           </Text>
         </View>
         <View style={styles.metaRow}>

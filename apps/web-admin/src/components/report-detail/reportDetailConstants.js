@@ -1,10 +1,25 @@
 import { getFieldPriorityMeta } from '../../../../../packages/shared-constants/src/fieldDomainMetadata';
 
 export const SEVERITY_CONFIG = {
-  'Nặng': { text: '#B91C1C', background: '#FEF2F2', border: '#FECACA' },
-  'Trung bình': { text: '#B45309', background: '#FFFBEB', border: '#FDE68A' },
-  'Nhẹ': { text: '#15803D', background: '#F0FDF4', border: '#BBF7D0' },
+  'Nặng': { text: '#B91C1C', background: '#FEF2F2', border: '#FECACA', label: 'Nặng' },
+  'Trung bình': { text: '#B45309', background: '#FFFBEB', border: '#FDE68A', label: 'Trung bình' },
+  'Nhẹ': { text: '#15803D', background: '#F0FDF4', border: '#BBF7D0', label: 'Nhẹ' },
+  high: { text: '#B91C1C', background: '#FEF2F2', border: '#FECACA', label: 'Nặng' },
+  medium: { text: '#B45309', background: '#FFFBEB', border: '#FDE68A', label: 'Trung bình' },
+  low: { text: '#15803D', background: '#F0FDF4', border: '#BBF7D0', label: 'Nhẹ' },
 };
+
+export function getSeverityBadgeConfig(value) {
+  const raw = String(value || '').trim();
+  const normalized = raw.toLowerCase();
+  if (SEVERITY_CONFIG[raw]) {
+    return SEVERITY_CONFIG[raw];
+  }
+  if (SEVERITY_CONFIG[normalized]) {
+    return SEVERITY_CONFIG[normalized];
+  }
+  return { ...SEVERITY_CONFIG['Trung bình'], label: raw || 'Chưa đánh giá' };
+}
 
 export const PRIORITY_CONFIG = {
   'Cấp 1 – Cực kỳ nghiêm trọng': { text: '#BE123C', background: '#FFF1F2', border: '#FDA4AF' },

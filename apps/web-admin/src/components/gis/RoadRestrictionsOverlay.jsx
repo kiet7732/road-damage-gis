@@ -12,6 +12,7 @@ import {
   FiX,
 } from 'react-icons/fi';
 import { Link } from 'react-router-dom';
+import { getRestrictionStatusMeta } from '../../utils/restrictionSchedule';
 import { formatDistanceMeters } from './RoadRestrictionsLayer';
 
 const RESTRICTION_TYPE_LABELS = {
@@ -48,7 +49,7 @@ export default function RoadRestrictionsOverlay({
 
   const filteredItems = useMemo(() => {
     return restrictions.filter((item) => {
-      if (activeTab === 'active' && !item.is_active) {
+      if (activeTab === 'active' && !getRestrictionStatusMeta(item).isEffective) {
         return false;
       }
       if (!searchTerm.trim()) {
@@ -167,6 +168,7 @@ export default function RoadRestrictionsOverlay({
           filteredItems.map((item) => {
             const sevColor = SEVERITY_COLORS[item.severity] || SEVERITY_COLORS.warning;
             const typeLabel = RESTRICTION_TYPE_LABELS[item.restriction_type] || item.restriction_type;
+            const statusMeta = getRestrictionStatusMeta(item);
 
             return (
               <div key={item.id} style={styles.card}>
@@ -199,11 +201,11 @@ export default function RoadRestrictionsOverlay({
                   <span
                     style={{
                       ...styles.statusBadge,
-                      backgroundColor: item.is_active ? '#DCFCE7' : '#F1F5F9',
-                      color: item.is_active ? '#15803D' : '#64748B',
+                      backgroundColor: statusMeta.bg,
+                      color: statusMeta.color,
                     }}
                   >
-                    {item.is_active ? '● Đang cấm/hạn chế' : '○ Đã gỡ bỏ'}
+                    {statusMeta.overlayLabel}
                   </span>
                 </div>
 
@@ -236,11 +238,23 @@ export default function RoadRestrictionsOverlay({
                     ) : null}
                     <button
                       type="button"
-                      onClick={() => onToggleStatus?.(item.id, !item.is_active)}
+                      onClick={() => {
+                        if (statusMeta.status === 'expired' && onEditRestriction) {
+                          onEditRestriction(item);
+                        } else {
+                          onToggleStatus?.(item.id, !item.is_active);
+                        }
+                      }}
                       style={styles.actionIconBtn}
-                      title={item.is_active ? 'Gỡ bỏ hạn chế' : 'Kích hoạt lại hạn chế'}
+                      title={
+                        statusMeta.status === 'expired'
+                          ? 'Gia hạn thời gian để kích hoạt lại'
+                          : item.is_active
+                          ? 'Gỡ bỏ hạn chế'
+                          : 'Kích hoạt lại hạn chế'
+                      }
                     >
-                      <FiCheckCircle size={15} color={item.is_active ? '#16A34A' : '#94A3B8'} />
+                      <FiCheckCircle size={15} color={statusMeta.isEffective ? '#16A34A' : '#94A3B8'} />
                     </button>
                     <button
                       type="button"

@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { AppIcon } from '../../../shared/mobileShared';
+import { AppIcon, formatGpsCoordinates } from '../../../shared/mobileShared';
 import { engineerColors, engineerRadius, engineerSpacing } from '../../../styles/engineerTheme';
 import type { EngineerTask } from '../../../services/engineerReportService';
 import { formatDate } from '../utils/engineerTaskUtils';
@@ -77,7 +77,9 @@ export default function TaskLocationDossierCard({
       <View style={styles.coordBox}>
         <Text style={styles.coordLabel}>TỌA ĐỘ BÁO CÁO:</Text>
         <Text style={styles.coordValue}>
-          {task.gps.latitude.toFixed(6)}°N, {task.gps.longitude.toFixed(6)}°E
+          {Number.isFinite(task.gps?.latitude) && Number.isFinite(task.gps?.longitude)
+            ? `${formatGpsCoordinates(task.gps.latitude, task.gps.longitude, 6).replace(', ', '°N, ')}°E`
+            : 'Chưa xác định tọa độ'}
         </Text>
       </View>
 
@@ -90,7 +92,7 @@ export default function TaskLocationDossierCard({
         <View style={styles.checkinEvidenceBox}>
           <View style={styles.checkinEvidenceHeader}>
             <AppIcon name="checkmark-circle" size={16} color={engineerColors.radarGreen} containerSize={18} />
-            <Text style={styles.checkinEvidenceTitle}>ĐÃ CHECK-IN THỰC ĐI THÀNH CÔNG</Text>
+            <Text style={styles.checkinEvidenceTitle}>ĐÃ CHECK-IN THỰC ĐỊA THÀNH CÔNG</Text>
           </View>
           <Text style={styles.evidenceText}>Thời điểm: {formatDate(task.checkedInAt)}</Text>
           <Text style={styles.evidenceText}>

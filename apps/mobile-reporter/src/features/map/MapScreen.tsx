@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, damageTypeTheme, spacing } from '../../constants/theme';
+import { getAsyncDataCache } from '../../hooks/useAsyncData';
 import {
   fetchActiveRoadRestrictions,
   fetchUnrepairedReportMapPoints,
@@ -59,30 +60,33 @@ export default function MapScreen({ navigation }: MapScreenProps) {
   const isMountedRef = useRef(true);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestReportRequestIdRef = useRef(0);
-  const mapDataCacheRef = useRef<Map<string, ReportMapData>>(new Map());
+  const mapDataCacheRef = useRef<Map<string, { data: ReportMapData; timestamp: number }>>(new Map());
+  const reportsRef = useRef<Report[]>([]);
   const hasHandledInitialFocusRef = useRef(false);
   const [activeRestrictions, setActiveRestrictions] = useState<RoadRestrictionMapItem[]>([]);
 
-  useEffect(() => {
-    let active = true;
-    fetchActiveRoadRestrictions()
-      .then((items) => {
-        if (active && isMountedRef.current) {
-          setActiveRestrictions(items);
-        }
-      })
-      .catch(() => {
-        // Non-blocking map overlay fetch.
-      });
-    return () => {
-      active = false;
-    };
+  const loadActiveRestrictions = useCallback(async () => {
+    try {
+      const items = await fetchActiveRoadRestrictions();
+      if (isMountedRef.current) {
+        setActiveRestrictions(items);
+      }
+    } catch {
+      // Non-blocking map overlay fetch.
+    }
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadActiveRestrictions();
+    }, [loadActiveRestrictions]),
+  );
   const userLocationRef = useRef<{ latitude: number; longitude: number } | null>(initialCachedLocation);
   const currentRegionRef = useRef<MapRegion>(initialRegion);
   const [currentRegion, setCurrentRegion] = useState<MapRegion>(initialRegion);
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(initialCachedLocation);
   const [reports, setReports] = useState<Report[]>([]);
+  reportsRef.current = reports;
   const [mapData, setMapData] = useState<ReportMapData | null>(null);
   const [isLoadingLocation, setIsLoadingLocation] = useState(true);
   const [isLoadingReports, setIsLoadingReports] = useState(true);
@@ -138,18 +142,19 @@ export default function MapScreen({ navigation }: MapScreenProps) {
     [],
   );
 
-  const loadReportsForRegion = useCallback(async (region: MapRegion) => {
+  const loadReportsForRegion = useCallback(async (region: MapRegion, forceRefresh = false) => {
     const requestId = latestReportRequestIdRef.current + 1;
     latestReportRequestIdRef.current = requestId;
     const cacheKey = getViewportCacheKey(region);
-    const cachedMapData = mapDataCacheRef.current.get(cacheKey);
+    const cachedEntry = !forceRefresh ? mapDataCacheRef.current.get(cacheKey) : undefined;
+    const isCacheFresh = cachedEntry && Date.now() - cachedEntry.timestamp < 30_000;
 
     setIsLoadingReports(true);
     setReportsError('');
 
-    if (cachedMapData) {
-      setMapData(cachedMapData);
-      setReports(cachedMapData.reports);
+    if (isCacheFresh && cachedEntry) {
+      setMapData(cachedEntry.data);
+      setReports(cachedEntry.data.reports);
       setIsLoadingReports(false);
       return;
     }
@@ -170,7 +175,13 @@ export default function MapScreen({ navigation }: MapScreenProps) {
         return;
       }
 
-      mapDataCacheRef.current.set(cacheKey, nextMapData);
+      if (mapDataCacheRef.current.size >= 30) {
+        const oldestKey = mapDataCacheRef.current.keys().next().value;
+        if (oldestKey !== undefined) {
+          mapDataCacheRef.current.delete(oldestKey);
+        }
+      }
+      mapDataCacheRef.current.set(cacheKey, { data: nextMapData, timestamp: Date.now() });
       setMapData(nextMapData);
       setReports(nextMapData.reports);
     } catch (error) {
@@ -178,7 +189,7 @@ export default function MapScreen({ navigation }: MapScreenProps) {
         return;
       }
 
-      if (reports.length === 0) {
+      if (reportsRef.current.length === 0) {
         setMapData(null);
         setReports([]);
         setReportsError(error instanceof Error ? error.message : getReportHistoryErrorMessage(error));
@@ -346,7 +357,15 @@ export default function MapScreen({ navigation }: MapScreenProps) {
   useFocusEffect(
     useCallback(() => {
       void loadCurrentLocation(false);
-    }, [loadCurrentLocation]),
+      if (hasHandledInitialFocusRef.current) {
+        if (getAsyncDataCache('report_history', 60_000) === null) {
+          mapDataCacheRef.current.clear();
+          void loadReportsForRegion(currentRegionRef.current, true);
+        }
+      } else {
+        hasHandledInitialFocusRef.current = true;
+      }
+    }, [loadCurrentLocation, loadReportsForRegion]),
   );
 
   const handleRegionChangeComplete = (region: MapRegion) => {

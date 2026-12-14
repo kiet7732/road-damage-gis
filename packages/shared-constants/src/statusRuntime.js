@@ -30,9 +30,17 @@ export function getPublicStatusShortLabel(status) {
   return getRoadDamageStatus(status).shortLabel;
 }
 
+const FIELD_STATUS_ALIASES = {
+  available: 'available_for_inspection',
+  claimed: 'inspection_claimed',
+  in_progress: 'inspection_in_progress',
+  surveyed: 'survey_completed',
+};
+
 export function getFieldWorkflowStatus(status) {
   const normalized = String(status || '').trim().toLowerCase();
-  return FIELD_WORKFLOW_STATUS[normalized] ?? null;
+  const canonical = FIELD_STATUS_ALIASES[normalized] ?? normalized;
+  return FIELD_WORKFLOW_STATUS[canonical] ?? null;
 }
 
 export function isFieldWorkflowStatus(status) {

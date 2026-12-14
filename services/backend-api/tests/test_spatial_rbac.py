@@ -593,6 +593,93 @@ class SpatialRbacTests(unittest.TestCase):
             "230 Đại lộ Bình Dương, Phường Phú Hòa, Thủ Dầu Một, TP. Hồ Chí Minh",
         )
 
+    def test_ac08_gis_clusters_route_precedence_and_finite_coordinate_guard(self) -> None:
+        """AC-08: /api/gis/reports/clusters không bị /{report_id} nuốt 404 và chặn NaN/Infinity ở các endpoint tọa độ."""
+        self._insert_report(
+            province="TP. Hồ Chí Minh",
+            district="Quận 1",
+            ward="Phường Bến Nghé",
+            latitude=10.775,
+            longitude=106.701,
+        )
+        app.dependency_overrides[get_current_user] = lambda: self.super_admin
+        client = TestClient(app)
+
+        resp_clusters = client.get("/api/gis/reports/clusters")
+        self.assertEqual(resp_clusters.status_code, 200)
+        self.assertIsInstance(resp_clusters.json(), list)
+
+        resp_nan_check = client.get(
+            "/api/gis/road-restrictions/check",
+            params={"latitude": "nan", "longitude": "106.7"},
+        )
+        self.assertEqual(resp_nan_check.status_code, 422)
+
+        resp_nan_nearby = client.get(
+            "/api/reports/nearby",
+            params={"latitude": "inf", "longitude": "106.7"},
+        )
+        self.assertEqual(resp_nan_nearby.status_code, 422)
+
+        from fastapi import HTTPException
+        from app.config import get_settings
+        from app.modules.reports.ai_client import AiServiceClient
+        from app.modules.reports.repository import ReportRepository
+        from app.modules.reports.service import ReportService
+
+        settings = get_settings()
+        svc = ReportService(
+            settings=settings,
+            repository=ReportRepository(self.connection),
+            ai_client=AiServiceClient(settings),
+        )
+        with self.assertRaises(HTTPException) as ctx_coord:
+            svc._validate_coordinates(float("nan"), 106.7)
+        self.assertEqual(ctx_coord.exception.status_code, 422)
+        with self.assertRaises(HTTPException) as ctx_acc:
+            svc._validate_accuracy(float("inf"))
+        self.assertEqual(ctx_acc.exception.status_code, 422)
+
+    def test_ac09_gis_search_bbox_guards_and_district_prefix_matching(self) -> None:
+        """AC-09: /api/gis/search chặn bbox NaN/thiếu/ngược chiều; district RBAC khớp chuẩn tiền tố hành chính."""
+        rep_id = self._insert_report(
+            province="TP. Hồ Chí Minh",
+            district="1",
+            ward="Phường Bến Nghé",
+            latitude=10.775,
+            longitude=106.701,
+        )
+        app.dependency_overrides[get_current_user] = lambda: self.officer_q1
+        app.dependency_overrides[get_admin_user] = lambda: self.officer_q1
+        client = TestClient(app)
+
+        # Bbox hợp lệ trên /api/gis/search
+        resp_ok = client.get(
+            "/api/gis/search",
+            params={
+                "min_latitude": 10.7,
+                "min_longitude": 106.6,
+                "max_latitude": 10.8,
+                "max_longitude": 106.8,
+            },
+        )
+        self.assertEqual(resp_ok.status_code, 200)
+
+        # Bbox thiếu 1 đầu / NaN / min > max -> 422
+        for bad_params in (
+            {"min_latitude": 10.7, "min_longitude": 106.6, "max_latitude": 10.8},
+            {"min_latitude": "nan", "min_longitude": 106.6, "max_latitude": 10.8, "max_longitude": 106.8},
+            {"min_latitude": 10.9, "min_longitude": 106.6, "max_latitude": 10.8, "max_longitude": 106.8},
+        ):
+            bad_resp = client.get("/api/gis/search", params=bad_params)
+            self.assertEqual(bad_resp.status_code, 422)
+
+        # Cán bộ "Quận 1" truy cập được report lưu district="1" và lọc được /api/admin/reports?district=1
+        self.assertEqual(client.get(f"/api/admin/reports/{rep_id}").status_code, 200)
+        self.assertEqual(client.get("/api/admin/reports", params={"district": "1"}).status_code, 200)
+        # Nhưng "Quận 1" vẫn không được khớp nhầm sang "Quận 10"
+        self.assertEqual(client.get("/api/admin/reports", params={"district": "Quận 10"}).status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

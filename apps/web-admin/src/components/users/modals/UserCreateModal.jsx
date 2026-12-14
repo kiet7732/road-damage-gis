@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   FiUserPlus,
   FiTool,
@@ -126,6 +127,17 @@ export default function UserCreateModal({
   isProvinceOfficer = false,
   lockedProvince = '',
 }) {
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && !actionLoading) {
+        onClose?.();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, actionLoading, onClose]);
+
   if (!isOpen) return null;
 
   const currentRole = createForm.role || 'field_engineer';

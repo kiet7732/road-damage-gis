@@ -1,5 +1,11 @@
+import asyncio
+from contextlib import asynccontextmanager, suppress
+from datetime import datetime, timezone
+import logging
+import sqlite3
 from typing import Any
 from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -11,23 +17,103 @@ from app.database import (
     check_database_health,
     check_database_ready,
     close_postgres_pool,
+    get_connection,
     get_postgres_pool,
     init_database,
 )
 from app.modules.auth.admin_users_router import router as admin_users_router
+from app.modules.auth.repository import AuthRepository
 from app.modules.auth.router import router as auth_router
+from app.modules.gis.repository import GisRepository
 from app.modules.gis.router import router as gis_router
+from app.modules.reports.ai_client import close_shared_ai_clients
+from app.modules.reports.repository import ReportRepository
 from app.modules.reports.router import router as reports_router
 from app.schemas import build_error_response
 
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
 settings.resolved_upload_dir.parent.mkdir(parents=True, exist_ok=True)
+RESTRICTION_EXPIRY_CHECK_INTERVAL_SECONDS = 60
+
+
+def sync_expired_road_restrictions_once() -> int:
+    current_settings = get_settings()
+    try:
+        with get_connection() as connection:
+            repo = GisRepository(connection, current_settings)
+            deactivated = repo.deactivate_expired_road_restrictions()
+            if deactivated:
+                logger.info("Automatically deactivated %d expired road restriction(s).", deactivated)
+            return deactivated
+    except sqlite3.OperationalError as exc:
+        if "locked" in str(exc).lower():
+            logger.warning("Skipped road restriction expiration sync due to SQLite lock.")
+            return 0
+        logger.exception("SQLite operational error during road restriction expiration sync.")
+        return 0
+    except Exception:
+        logger.exception("Failed to synchronize expired road restrictions.")
+        return 0
+
+
+def sync_periodic_expirations_once() -> dict[str, int]:
+    current_settings = get_settings()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    result = {"restrictions": 0, "claims": 0, "otps": 0}
+    try:
+        with get_connection() as connection:
+            result["restrictions"] = GisRepository(connection, current_settings).deactivate_expired_road_restrictions()
+            result["claims"] = ReportRepository(connection).expire_stale_claims(updated_at=now_iso)
+            result["otps"] = AuthRepository(connection).cleanup_expired_password_reset_otps()
+            if any(result.values()):
+                logger.info(
+                    "Periodic cleanup completed: restrictions=%d, stale_claims=%d, otps=%d.",
+                    result["restrictions"],
+                    result["claims"],
+                    result["otps"],
+                )
+    except sqlite3.OperationalError as exc:
+        if "locked" in str(exc).lower():
+            logger.warning("Skipped periodic expiration sync due to temporary SQLite lock.")
+        else:
+            logger.exception("SQLite operational error during periodic expiration sync.")
+    except Exception:
+        logger.exception("Failed to run periodic expiration sync.")
+    return result
+
+
+async def _restriction_expiry_loop() -> None:
+    while True:
+        await asyncio.sleep(RESTRICTION_EXPIRY_CHECK_INTERVAL_SECONDS)
+        await asyncio.to_thread(sync_periodic_expirations_once)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    current_settings = get_settings()
+    if current_settings.gis_backend == "postgis":
+        get_postgres_pool(current_settings)
+    init_database()
+    current_settings.resolved_upload_dir.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(sync_periodic_expirations_once)
+    expiry_task = asyncio.create_task(_restriction_expiry_loop())
+    try:
+        yield
+    finally:
+        expiry_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await expiry_task
+        await close_shared_ai_clients()
+        close_postgres_pool()
+
 
 app = FastAPI(
     title=settings.app_name,
     version="1.0.0",
     description="Backend API cho hệ thống GIS nhận dạng hư hỏng mặt đường.",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -38,7 +124,8 @@ app.add_middleware(
     allow_headers=["*"],
     max_age=86400,
 )
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+if not settings.is_production:
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
 @app.middleware("http")
@@ -61,20 +148,6 @@ async def check_maintenance_mode(request: Request, call_next: Any) -> Any:
                 },
             )
     return await call_next(request)
-
-
-
-@app.on_event("startup")
-def on_startup() -> None:
-    if settings.gis_backend == "postgis":
-        get_postgres_pool(settings)
-    init_database()
-    settings.resolved_upload_dir.mkdir(parents=True, exist_ok=True)
-
-
-@app.on_event("shutdown")
-def on_shutdown() -> None:
-    close_postgres_pool()
 
 
 def _error_code_from_status(status_code: int) -> str:
@@ -120,11 +193,11 @@ async def request_validation_exception_handler(
     exc: RequestValidationError,
 ) -> JSONResponse:
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content=build_error_response(
             error_code="VALIDATION_ERROR",
             message="Thông tin gửi lên chưa hợp lệ.",
-            details=exc.errors(),
+            details=jsonable_encoder(exc.errors(), custom_encoder={Exception: str}),
         ).model_dump(),
     )
 
@@ -156,6 +229,12 @@ async def unhandled_exception_handler(
     request: Request,
     exc: Exception,
 ) -> JSONResponse:
+    logger.exception(
+        "Unhandled exception while processing %s %s",
+        request.method,
+        request.url.path,
+        exc_info=exc,
+    )
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content=build_error_response(
@@ -174,7 +253,16 @@ def health_check() -> dict[str, str]:
 @app.get("/health/db")
 def database_health_check() -> JSONResponse:
     health = check_database_health()
-    status_code = status.HTTP_200_OK if health.get("ready") else status.HTTP_503_SERVICE_UNAVAILABLE
+    ready = bool(health.get("ready"))
+    status_code = status.HTTP_200_OK if ready else status.HTTP_503_SERVICE_UNAVAILABLE
+    if settings.is_production:
+        return JSONResponse(
+            status_code=status_code,
+            content={
+                "status": "ok" if ready else "degraded",
+                "ready": ready,
+            },
+        )
     return JSONResponse(status_code=status_code, content=health)
 
 
@@ -183,7 +271,22 @@ def readiness_check() -> JSONResponse:
     try:
         database = check_database_ready()
         uploads_ready = settings.resolved_upload_dir.exists() and settings.resolved_upload_dir.is_dir()
-        ready = bool(database["connected"]) and bool(database["ready"]) and uploads_ready
+        db_ready = bool(database.get("connected")) and bool(database.get("ready"))
+        ready = db_ready and uploads_ready
+
+        if settings.is_production:
+            checks: dict[str, Any] = {
+                "database": {"ready": db_ready},
+                "uploads": {"ready": uploads_ready},
+            }
+        else:
+            checks = {
+                "database": database,
+                "uploads": {
+                    "ready": uploads_ready,
+                    "directory": str(settings.resolved_upload_dir),
+                },
+            }
 
         return JSONResponse(
             status_code=status.HTTP_200_OK if ready else status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -191,16 +294,11 @@ def readiness_check() -> JSONResponse:
                 "status": "ready" if ready else "not_ready",
                 "ready": ready,
                 "service": settings.app_name,
-                "checks": {
-                    "database": database,
-                    "uploads": {
-                        "ready": uploads_ready,
-                        "directory": str(settings.resolved_upload_dir),
-                    },
-                },
+                "checks": checks,
             },
         )
-    except Exception as exc:
+    except Exception:
+        logger.exception("Readiness check failed")
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={
@@ -208,10 +306,7 @@ def readiness_check() -> JSONResponse:
                 "ready": False,
                 "service": settings.app_name,
                 "checks": {
-                    "database": {
-                        "ready": False,
-                        "error": str(exc),
-                    }
+                    "database": {"ready": False},
                 },
             },
         )

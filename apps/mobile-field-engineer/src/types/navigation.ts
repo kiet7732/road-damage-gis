@@ -26,4 +26,5 @@ export type EngineerRootStackParamList = {
     reportId: string;
   };
   EngineerHistory: undefined;
+  EngineerNotifications: undefined;
 };

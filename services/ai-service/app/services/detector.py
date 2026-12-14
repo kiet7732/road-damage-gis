@@ -2,11 +2,12 @@ import asyncio
 from io import BytesIO
 import logging
 from pathlib import Path
+import threading
 from time import perf_counter
 from typing import Any
 
 from fastapi import HTTPException, UploadFile, status
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 from ultralytics import YOLO
 
@@ -41,6 +42,7 @@ class RoadDamageDetector:
         self.settings = settings
         self._model: YOLO | None = None
         self._model_path: Path = settings.resolved_model_path
+        self._model_lock = threading.Lock()
 
     @property
     def model_loaded(self) -> bool:
@@ -53,21 +55,40 @@ class RoadDamageDetector:
     def load_model(self) -> None:
         if self._model is not None:
             return
+        with self._model_lock:
+            if self._model is not None:
+                return
+            if not self._model_path.exists():
+                raise FileNotFoundError(f"Không tìm thấy model tại: {self._model_path}")
+            if not self._model_path.is_file():
+                raise FileNotFoundError(f"Đường dẫn model không phải file: {self._model_path}")
+            self._model = YOLO(str(self._model_path))
 
-        if not self._model_path.exists():
-            raise FileNotFoundError(f"Không tìm thấy model tại: {self._model_path}")
-
-        if not self._model_path.is_file():
-            raise FileNotFoundError(f"Đường dẫn model không phải file: {self._model_path}")
-
-        self._model = YOLO(str(self._model_path))
+    def warmup(self) -> None:
+        self.load_model()
+        assert self._model is not None
+        dummy = Image.new("RGB", (64, 64), (0, 0, 0))
+        try:
+            self._model.predict(
+                source=dummy,
+                imgsz=self.settings.image_size,
+                conf=self.settings.confidence_threshold,
+                iou=self.settings.iou_threshold,
+                device=self.settings.yolo_device,
+                verbose=False,
+            )
+            logger.info("AI model warmed up (imgsz=%s, device=%s).", self.settings.image_size, self.settings.device)
+        finally:
+            dummy.close()
 
     async def detect(self, file: UploadFile) -> DetectRoadDamageResponse:
         started_at = perf_counter()
+        image: Image.Image | None = None
 
         try:
             image = await self._read_image(file)
-            self.load_model()
+            if not self.model_loaded:
+                await run_in_threadpool(self.load_model)
             assert self._model is not None
 
             try:
@@ -118,57 +139,102 @@ class RoadDamageDetector:
         except HTTPException:
             raise
         except FileNotFoundError as exc:
+            logger.error("AI model file unavailable: %s", exc)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=str(exc),
+                detail="Mô hình AI hiện chưa sẵn sàng.",
             ) from exc
         except Exception as exc:
+            logger.exception("Unexpected error during AI road damage detection")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Lỗi khi nhận dạng ảnh: {exc}",
+                detail="AI Service gặp lỗi trong quá trình nhận dạng ảnh.",
             ) from exc
+        finally:
+            if image is not None:
+                try:
+                    image.close()
+                except Exception:
+                    pass
 
     async def _read_image(self, file: UploadFile) -> Image.Image:
-        if not file.content_type or file.content_type.lower() not in ALLOWED_IMAGE_CONTENT_TYPES:
+        normalized_ct = (file.content_type or "").lower().split(";")[0].strip()
+        if not normalized_ct or normalized_ct not in ALLOWED_IMAGE_CONTENT_TYPES:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="AI Service chỉ hỗ trợ ảnh JPEG, PNG hoặc WEBP.",
             )
 
-        image_bytes = await file.read()
+        chunk_size = 1024 * 1024
+        max_bytes = self.settings.max_upload_size_bytes
+        chunks: list[bytes] = []
+        total_size = 0
+        while True:
+            chunk = await file.read(chunk_size)
+            if not chunk:
+                break
+            total_size += len(chunk)
+            if total_size > max_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail=f"Ảnh vượt quá dung lượng tối đa {self.settings.max_upload_size_mb}MB.",
+                )
+            chunks.append(chunk)
 
+        image_bytes = b"".join(chunks)
         if not image_bytes:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Ảnh đầu vào rỗng.",
             )
 
-        if len(image_bytes) > self.settings.max_upload_size_bytes:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=f"Ảnh vượt quá dung lượng tối đa {self.settings.max_upload_size_mb}MB.",
-            )
+        def _decode_and_resize(raw_bytes: bytes) -> Image.Image:
+            image = Image.open(BytesIO(raw_bytes))
+            try:
+                if image.width * image.height > self.settings.max_image_pixels:
+                    image.close()
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail=(
+                            "Ảnh có độ phân giải quá lớn để xử lý an toàn. "
+                            f"Giới hạn hiện tại là {self.settings.max_image_pixels} pixel."
+                        ),
+                    )
+                image.load()
+                transposed = ImageOps.exif_transpose(image)
+                if transposed is not image:
+                    image.close()
+                    image = transposed
+
+                rgb = image.convert("RGB")
+                if rgb is not image:
+                    image.close()
+                    image = rgb
+
+                max_dimension = self.settings.max_image_dimension
+                if max(image.width, image.height) > max_dimension:
+                    image.thumbnail((max_dimension, max_dimension))
+
+                return image
+            except Exception:
+                try:
+                    image.close()
+                except Exception:
+                    pass
+                raise
 
         try:
-            image = Image.open(BytesIO(image_bytes))
-            image.load()
-
-            if image.width * image.height > self.settings.max_image_pixels:
-                raise HTTPException(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    detail=(
-                        "Ảnh có độ phân giải quá lớn để xử lý an toàn. "
-                        f"Giới hạn hiện tại là {self.settings.max_image_pixels} pixel."
-                    ),
-                )
-
-            image = image.convert("RGB")
-            max_dimension = self.settings.max_image_dimension
-
-            if max(image.width, image.height) > max_dimension:
-                image.thumbnail((max_dimension, max_dimension))
-
-            return image
+            return await run_in_threadpool(_decode_and_resize, image_bytes)
+        except HTTPException:
+            raise
+        except Image.DecompressionBombError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=(
+                    "Ảnh có độ phân giải quá lớn để xử lý an toàn. "
+                    f"Giới hạn hiện tại là {self.settings.max_image_pixels} pixel."
+                ),
+            ) from exc
         except UnidentifiedImageError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

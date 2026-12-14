@@ -4,6 +4,7 @@ import {
   fetchCurrentAdminUser,
   getCachedAdminUser,
   logoutAdmin,
+  subscribeAdminAuthState,
 } from '../services/authService';
 import { areSameProvince, normalizeProvinceName } from '../utils/formatters';
 
@@ -43,6 +44,14 @@ export function useAuth(): UseAuthResult {
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = subscribeAdminAuthState((nextUser) => {
+      setUser(nextUser);
+      setLoading(false);
+    });
+    return unsubscribe;
   }, []);
 
   useEffect(() => {

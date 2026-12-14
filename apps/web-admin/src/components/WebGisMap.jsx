@@ -26,6 +26,7 @@ import { RoadRestrictionsLayer } from './gis/RoadRestrictionsLayer';
 
 function WebGisMap({
   items = [],
+  showDamageMarkers = true,
   serverClusters = null,
   provinceBoundary = null,
   wardBoundaries = null,
@@ -69,20 +70,31 @@ function WebGisMap({
 }) {
   const safeItems = Array.isArray(items) ? items : [];
   const [activeZoom, setActiveZoom] = useState(zoom);
+  const hasBottomOverlay = Boolean(
+    (provinceBoundary && Array.isArray(provinceBoundary.features) && provinceBoundary.features.length > 0) ||
+    (!showDamageMarkers && safeItems.length > 0) ||
+    (showDamageMarkers && !initialLoading && !error && safeItems.length === 0)
+  );
 
   useEffect(() => {
     setActiveZoom(zoom);
   }, [zoom]);
 
   const clusters = useMemo(() => {
-    // 1. Nếu đang bật phân cụm mật độ DBSCAN từ server và có dữ liệu:
-    if (Array.isArray(serverClusters) && serverClusters.length > 0) {
+    if (!showDamageMarkers) {
+      return [];
+    }
+
+    // 1. Nếu đang bật phân cụm mật độ DBSCAN từ server và có dữ liệu (tự động rã thành điểm lẻ khi zoom >= 16):
+    if (Array.isArray(serverClusters) && serverClusters.length > 0 && activeZoom < 16) {
       const result = [];
       serverClusters.forEach((sc, idx) => {
         if (sc.cluster_id !== null && sc.cluster_id !== undefined && sc.count > 1) {
-          const lat = sc.center_latitude ?? sc.centroid_geojson?.coordinates?.[1];
-          const lng = sc.center_longitude ?? sc.centroid_geojson?.coordinates?.[0];
-          if (lat && lng) {
+          const rawLat = sc.center_latitude ?? sc.centroid_geojson?.coordinates?.[1];
+          const rawLng = sc.center_longitude ?? sc.centroid_geojson?.coordinates?.[0];
+          const lat = rawLat !== null && rawLat !== undefined && rawLat !== '' ? Number(rawLat) : NaN;
+          const lng = rawLng !== null && rawLng !== undefined && rawLng !== '' ? Number(rawLng) : NaN;
+          if (Number.isFinite(lat) && Number.isFinite(lng)) {
             result.push({
               type: 'cluster',
               id: `dbscan-cluster-${sc.cluster_id ?? idx}`,
@@ -93,16 +105,36 @@ function WebGisMap({
               isServerCluster: true,
             });
           }
+        } else if (Array.isArray(sc.items) && sc.items.length === 1) {
+          const single = sc.items[0];
+          const sLat = single?.latitude !== null && single?.latitude !== undefined && single?.latitude !== '' ? Number(single.latitude) : NaN;
+          const sLng = single?.longitude !== null && single?.longitude !== undefined && single?.longitude !== '' ? Number(single.longitude) : NaN;
+          if (Number.isFinite(sLat) && Number.isFinite(sLng)) {
+            result.push({
+              type: 'point',
+              id: single.id,
+              latitude: sLat,
+              longitude: sLng,
+              status: single.status,
+              damage_type: single.damage_type,
+              created_at: single.created_at,
+              count: 1,
+              items: [single],
+            });
+          }
         } else if (Array.isArray(sc.noise_points)) {
           sc.noise_points.forEach((np) => {
-            if (np.latitude && np.longitude) {
+            const npLat = np?.latitude !== null && np?.latitude !== undefined && np?.latitude !== '' ? Number(np.latitude) : NaN;
+            const npLng = np?.longitude !== null && np?.longitude !== undefined && np?.longitude !== '' ? Number(np.longitude) : NaN;
+            if (Number.isFinite(npLat) && Number.isFinite(npLng)) {
               result.push({
                 type: 'point',
                 id: np.id,
-                latitude: np.latitude,
-                longitude: np.longitude,
+                latitude: npLat,
+                longitude: npLng,
                 status: np.status,
                 damage_type: np.damage_type,
+                created_at: np.created_at,
                 count: 1,
                 items: [np],
               });
@@ -119,7 +151,7 @@ function WebGisMap({
     }
 
     return [];
-  }, [safeItems, serverClusters, activeZoom]);
+  }, [safeItems, serverClusters, activeZoom, showDamageMarkers]);
 
   return (
     <div className="road-admin-map-canvas" style={styles.mapCanvas}>
@@ -195,17 +227,22 @@ function WebGisMap({
           }
 
           const point = cluster.items?.[0] || cluster;
+          const ptLat = point?.latitude !== null && point?.latitude !== undefined && point?.latitude !== '' ? Number(point.latitude) : NaN;
+          const ptLng = point?.longitude !== null && point?.longitude !== undefined && point?.longitude !== '' ? Number(point.longitude) : NaN;
+          if (!Number.isFinite(ptLat) || !Number.isFinite(ptLng)) {
+            return null;
+          }
           const damageType = getEffectiveDamageType(point);
           return (
             <Marker
               key={point.id}
-              position={[point.latitude, point.longitude]}
+              position={[ptLat, ptLng]}
               icon={createPointIcon(point.status, damageType, point.id === selectedReportId)}
               eventHandlers={{
                 click: (e) => {
                   onSelectPoint?.(point);
                   if (e?.target?._map) {
-                    e.target._map.panTo([point.latitude, point.longitude], { animate: true, duration: 0.35 });
+                    e.target._map.panTo([ptLat, ptLng], { animate: true, duration: 0.35 });
                   }
                 },
               }}
@@ -234,8 +271,7 @@ function WebGisMap({
         </div>
       ) : null}
 
-      {(provinceBoundary && Array.isArray(provinceBoundary.features) && provinceBoundary.features.length > 0) ||
-      (!initialLoading && !error && safeItems.length === 0) ? (
+      {hasBottomOverlay ? (
         <div style={styles.bottomOverlayStack}>
           <ProvinceBoundaryBadge
             provinceBoundary={provinceBoundary}
@@ -245,7 +281,16 @@ function WebGisMap({
             onFitProvinceBoundary={onFitProvinceBoundary}
           />
 
-          {!initialLoading && !error && safeItems.length === 0 ? (
+          {!showDamageMarkers && safeItems.length > 0 ? (
+            <div style={styles.overlayEmpty}>
+              <div style={styles.emptyCard}>
+                <strong style={styles.emptyTitle}>Đang ẩn {safeItems.length} điểm hư hỏng</strong>
+                <span style={styles.emptyDescription}>Bật lại trong mục Bộ lọc → Hiển thị lớp bản đồ.</span>
+              </div>
+            </div>
+          ) : null}
+
+          {showDamageMarkers && !initialLoading && !error && safeItems.length === 0 ? (
             <div style={styles.overlayEmpty}>
               <div style={styles.emptyCard}>
                 <strong style={styles.emptyTitle}>Không có vị trí hư hỏng phù hợp</strong>
@@ -324,6 +369,8 @@ function WebGisMap({
         selectedReport={selectedReport}
         onCloseDetail={onCloseDetail}
         onOpenDetail={onOpenDetail}
+        hasBottomOverlay={hasBottomOverlay}
+        hasTopBanner={isSelectingRoad}
       />
     </div>
   );

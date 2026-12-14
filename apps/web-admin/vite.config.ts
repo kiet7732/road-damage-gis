@@ -24,6 +24,23 @@ export default defineConfig({
       '@shared': path.resolve(__dirname, '../../packages'),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('xlsx')) return 'vendor-xlsx';
+          if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
+          if (id.includes('leaflet') || id.includes('@turf')) return 'vendor-gis';
+          if (id.includes('react-icons')) return 'vendor-icons';
+          if (id.includes('react-dom') || id.includes('react-router') || id.includes('node_modules/react/')) {
+            return 'vendor-react';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   optimizeDeps: {
     include: [
       'react',

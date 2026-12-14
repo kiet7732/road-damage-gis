@@ -1,4 +1,5 @@
 import { StyleSheet, Text, View } from 'react-native';
+import { formatGpsCoordinates } from '../../../../../../packages/mobile-shared/src/locationService';
 import { engineerColors, engineerRadius, engineerSpacing } from '../../../styles/engineerTheme';
 import type { EngineerTask } from '../../../services/engineerReportService';
 import type { LivePositionState } from '../utils/engineerCheckInUtils';
@@ -28,16 +29,16 @@ export default function CheckInCoordinateCompareCard({
         <View style={styles.coordBox}>
           <Text style={styles.coordBoxLabel}>📍 TÂM ĐIỂM HƯ HỎNG</Text>
           <Text style={styles.coordBoxValue}>
-            {task.gps.latitude.toFixed(6)}, {task.gps.longitude.toFixed(6)}
+            {formatGpsCoordinates(task.gps?.latitude, task.gps?.longitude)}
           </Text>
-          <Text style={styles.coordSub}>Sai số lúc chụp: ±{Math.round(task.gps.accuracy || 0)}m</Text>
+          <Text style={styles.coordSub}>Sai số lúc chụp: ±{Math.round(task.gps?.accuracy || 0)}m</Text>
         </View>
 
         <View style={styles.coordBox}>
           <Text style={styles.coordBoxLabel}>📱 VỊ TRÍ KỸ SƯ (GPS)</Text>
           <Text style={[styles.coordBoxValue, { color: radarColor }]}>
             {livePosition
-              ? `${livePosition.latitude.toFixed(6)}, ${livePosition.longitude.toFixed(6)}`
+              ? formatGpsCoordinates(livePosition.latitude, livePosition.longitude)
               : 'Đang lấy...'}
           </Text>
           <Text style={styles.coordSub}>

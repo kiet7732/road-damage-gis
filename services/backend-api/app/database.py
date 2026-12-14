@@ -232,6 +232,13 @@ def init_database() -> None:
                 connection.execute('CREATE EXTENSION IF NOT EXISTS "uuid-ossp";')
             connection.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS managed_province VARCHAR(128);")
             connection.execute("CREATE INDEX IF NOT EXISTS idx_users_managed_province ON users(managed_province);")
+            connection.execute("CREATE INDEX IF NOT EXISTS idx_reports_province ON reports(province);")
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_reports_lower_province ON reports(LOWER(TRIM(COALESCE(province, ''))));"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_reports_lower_status ON reports(LOWER(TRIM(COALESCE(status, ''))));"
+            )
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS road_restrictions (

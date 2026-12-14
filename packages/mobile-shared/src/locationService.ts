@@ -6,6 +6,32 @@ export type CachedUserLocation = {
   longitude: number;
 };
 
+const MAX_LAST_KNOWN_AGE_MS = 120_000;
+
+export const isValidGpsCoordinates = (
+  latitude: unknown,
+  longitude: unknown,
+): latitude is number => {
+  return (
+    typeof latitude === 'number' &&
+    typeof longitude === 'number' &&
+    Number.isFinite(latitude) &&
+    Number.isFinite(longitude) &&
+    latitude >= -90 &&
+    latitude <= 90 &&
+    longitude >= -180 &&
+    longitude <= 180 &&
+    !(latitude === 0 && longitude === 0)
+  );
+};
+
+export const normalizeGpsAccuracy = (rawAccuracy: unknown): number | null => {
+  if (typeof rawAccuracy !== 'number' || !Number.isFinite(rawAccuracy) || rawAccuracy <= 0) {
+    return null;
+  }
+  return Math.max(0.1, Math.round(rawAccuracy * 10) / 10);
+};
+
 let cachedUserLocation: CachedUserLocation | null = null;
 let preloadPromise: Promise<CachedUserLocation | null> | null = null;
 
@@ -18,12 +44,7 @@ const toCachedUserLocation = (
 
   const coords = 'coords' in location ? location.coords : location;
 
-  if (
-    typeof coords.latitude !== 'number' ||
-    typeof coords.longitude !== 'number' ||
-    !Number.isFinite(coords.latitude) ||
-    !Number.isFinite(coords.longitude)
-  ) {
+  if (!isValidGpsCoordinates(coords.latitude, coords.longitude)) {
     return null;
   }
 
@@ -243,23 +264,30 @@ export const getDeviceCurrentLocation = async (
   const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs));
 
   const location = await Promise.race([locationPromise, timeoutPromise]).catch(() => null);
-  if (location?.coords) {
+  if (location?.coords && isValidGpsCoordinates(location.coords.latitude, location.coords.longitude)) {
     return {
       latitude: location.coords.latitude,
       longitude: location.coords.longitude,
-      accuracy: Math.round(location.coords.accuracy ?? 0),
+      accuracy: normalizeGpsAccuracy(location.coords.accuracy) ?? 0,
       isMocked: Boolean(location.mocked),
       timestamp: location.timestamp,
     };
   }
 
-  // Fallback to last known position if real-time GPS acquisition timed out
+  // Fallback only to a recent valid last-known position if real-time GPS timed out.
   const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
-  if (lastKnown?.coords) {
+  const lastKnownAgeMs =
+    typeof lastKnown?.timestamp === 'number' ? Date.now() - lastKnown.timestamp : Number.POSITIVE_INFINITY;
+  if (
+    lastKnown?.coords &&
+    isValidGpsCoordinates(lastKnown.coords.latitude, lastKnown.coords.longitude) &&
+    lastKnownAgeMs >= 0 &&
+    lastKnownAgeMs <= MAX_LAST_KNOWN_AGE_MS
+  ) {
     return {
       latitude: lastKnown.coords.latitude,
       longitude: lastKnown.coords.longitude,
-      accuracy: Math.round(lastKnown.coords.accuracy ?? 0),
+      accuracy: normalizeGpsAccuracy(lastKnown.coords.accuracy) ?? 0,
       isMocked: Boolean(lastKnown.mocked),
       timestamp: lastKnown.timestamp,
     };
@@ -368,4 +396,22 @@ export const openGoogleMapsNavigation = async (
     }
     return false;
   }
+};
+
+export const formatGpsCoordinates = (
+  latitude?: number | null,
+  longitude?: number | null,
+  decimals = 6,
+  fallback = 'Chưa xác định tọa độ',
+): string => {
+  if (
+    typeof latitude !== 'number' ||
+    typeof longitude !== 'number' ||
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude)
+  ) {
+    return fallback;
+  }
+
+  return `${latitude.toFixed(decimals)}, ${longitude.toFixed(decimals)}`;
 };

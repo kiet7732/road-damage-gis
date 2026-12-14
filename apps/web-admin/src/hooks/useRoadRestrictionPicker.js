@@ -143,6 +143,32 @@ export default function useRoadRestrictionPicker() {
       return preview;
     } catch {
       if (seq !== requestSeqRef.current) return null;
+      const straightCoords = [
+        [Number(sPt.longitude), Number(sPt.latitude)],
+        [Number(ePt.longitude), Number(ePt.latitude)],
+      ];
+      const toRad = (deg) => (deg * Math.PI) / 180;
+      const dLat = toRad(Number(ePt.latitude) - Number(sPt.latitude));
+      const dLng = toRad(Number(ePt.longitude) - Number(sPt.longitude));
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(Number(sPt.latitude))) *
+          Math.cos(toRad(Number(ePt.latitude))) *
+          Math.sin(dLng / 2) ** 2;
+      const straightMeters = Math.round(
+        6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)))
+      );
+      setRoutePreview((prev) => ({
+        ...(prev || {}),
+        start_latitude: Number(sPt.latitude),
+        start_longitude: Number(sPt.longitude),
+        end_latitude: Number(ePt.latitude),
+        end_longitude: Number(ePt.longitude),
+        coordinates: straightCoords,
+        distance_meters: straightMeters,
+        snapped: false,
+        snap_source: 'straight_fallback',
+      }));
       setSnapHint('Không thể kết nối dịch vụ định tuyến, tạm dùng đường nối trực tiếp A → B.');
       return null;
     } finally {

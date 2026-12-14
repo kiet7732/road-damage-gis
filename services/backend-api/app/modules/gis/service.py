@@ -102,17 +102,23 @@ class GisService:
         eps: float = 0.001,
         min_points: int = 5,
         status: str | None = None,
+        damage_type: str | None = None,
+        period_days: int | None = None,
         province: str | None = None,
         district: str | None = None,
         ward: str | None = None,
+        road_name: str | None = None,
     ) -> list[GisReportClusterItem]:
         return self.repository.get_report_clusters_dbscan(
             eps=eps,
             min_points=min_points,
             status=status,
+            damage_type=damage_type,
+            period_days=period_days,
             province=province,
             district=district,
             ward=ward,
+            road_name=road_name,
         )
 
     def get_road_restrictions(
@@ -121,12 +127,14 @@ class GisService:
         province: str | None = None,
         district: str | None = None,
         is_active: bool | None = None,
+        currently_effective: bool | None = None,
         restriction_type: str | None = None,
     ) -> RoadRestrictionListResponse:
         items = self.repository.get_road_restrictions(
             province=province,
             district=district,
             is_active=is_active,
+            currently_effective=currently_effective,
             restriction_type=restriction_type,
         )
         return RoadRestrictionListResponse(total=len(items), items=items)

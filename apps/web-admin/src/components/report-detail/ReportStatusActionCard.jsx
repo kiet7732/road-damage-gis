@@ -16,6 +16,7 @@ export default function ReportStatusActionCard({
   setDamageTypeDraft,
   isUpdatingDamageType,
   onUpdateDamageType,
+  disabled = false,
 }) {
   if (!report) return null;
 
@@ -38,7 +39,7 @@ export default function ReportStatusActionCard({
             <select
               value={damageTypeDraft}
               onChange={(event) => setDamageTypeDraft(event.target.value)}
-              disabled={isUpdatingDamageType}
+              disabled={disabled || isUpdatingDamageType}
               style={styles.select}
             >
               {Object.entries(DAMAGE_TYPES).map(([key, value]) => (
@@ -49,7 +50,7 @@ export default function ReportStatusActionCard({
             </select>
           </label>
 
-          <WebButton variant="secondary" onClick={onUpdateDamageType} disabled={isUpdatingDamageType}>
+          <WebButton variant="secondary" onClick={onUpdateDamageType} disabled={disabled || isUpdatingDamageType}>
             {isUpdatingDamageType ? 'Đang lưu...' : 'Lưu loại hư hỏng'}
           </WebButton>
         </div>
@@ -67,7 +68,7 @@ export default function ReportStatusActionCard({
             <select
               value={statusDraft}
               onChange={(event) => setStatusDraft(event.target.value)}
-              disabled={isUpdatingStatus}
+              disabled={disabled || isUpdatingStatus}
               style={styles.highlightedSelect}
             >
               {STATUS_OPTIONS.map((option) => (
@@ -83,7 +84,7 @@ export default function ReportStatusActionCard({
             <textarea
               value={adminNoteDraft}
               onChange={(event) => setAdminNoteDraft(event.target.value)}
-              disabled={isUpdatingStatus}
+              disabled={disabled || isUpdatingStatus}
               rows={4}
               placeholder="Nhập nội dung xác minh hoặc tiến độ xử lý..."
               style={styles.textarea}
@@ -92,7 +93,7 @@ export default function ReportStatusActionCard({
 
           <WebButton
             onClick={onUpdateStatus}
-            disabled={isUpdatingStatus}
+            disabled={disabled || isUpdatingStatus}
             style={styles.highlightedSaveBtn}
           >
             {isUpdatingStatus ? 'Đang cập nhật...' : 'Lưu trạng thái xử lý'}

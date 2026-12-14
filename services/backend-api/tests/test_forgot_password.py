@@ -212,3 +212,30 @@ class ForgotPasswordWorkflowTests(unittest.TestCase):
             headers={"X-Auth-Context": "mobile-app"},
         )
         self.assertEqual(login_res.status_code, 200)
+
+    def test_otp_cleanup_removes_expired_and_used_records(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from app.database import get_connection
+        from app.modules.auth.repository import AuthRepository
+
+        past_iso = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+        with get_connection() as connection:
+            repo = AuthRepository(connection)
+            expired_id = repo.create_password_reset_otp(
+                email="citizen.otp@roadgis.local",
+                otp_code="111222",
+                expires_at=past_iso,
+            )
+            self.assertIsNone(
+                repo.get_valid_password_reset_otp(
+                    email="citizen.otp@roadgis.local",
+                    otp_code="111222",
+                )
+            )
+            removed = repo.cleanup_expired_password_reset_otps()
+            self.assertGreaterEqual(removed, 1)
+            row = connection.execute(
+                "SELECT id FROM password_reset_otps WHERE id = ?",
+                (expired_id,),
+            ).fetchone()
+            self.assertIsNone(row)

@@ -6,7 +6,7 @@ import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, Text,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getFieldEngineerUiLabel } from '../../../../../packages/shared-constants/src/engineerLabels';
 import type { EngineerRootStackParamList } from '../../types/navigation';
-import { AppIcon, EmptyState, ensureLocationReady } from '../../shared/mobileShared';
+import { AppIcon, EmptyState, ensureLocationReady, isValidGpsCoordinates } from '../../shared/mobileShared';
 import {
   checkInEngineerTask,
   fetchEngineerTaskDetail,
@@ -39,6 +39,8 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
 
   const isMountedRef = useRef(true);
   const taskRef = useRef<EngineerTask | null>(null);
+  const locationRequestIdRef = useRef(0);
+  const livePositionCapturedAtRef = useRef<number>(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -54,11 +56,13 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
         return;
       }
 
+      const requestId = ++locationRequestIdRef.current;
       setIsRefreshingLocation(true);
       setError('');
 
       try {
         const readiness = await ensureLocationReady({ requestPermission: true, promptAlert: true });
+        if (!isMountedRef.current || requestId !== locationRequestIdRef.current) return;
         if (!readiness.permissionGranted) {
           throw new Error('Cần cấp quyền truy cập vị trí để xác thực hiện trường.');
         }
@@ -67,7 +71,18 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
         }
 
         const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
-        if (lastKnown?.coords && isMountedRef.current) {
+        if (!isMountedRef.current || requestId !== locationRequestIdRef.current) return;
+        const lastKnownAgeMs =
+          typeof lastKnown?.timestamp === 'number' ? Date.now() - lastKnown.timestamp : Number.POSITIVE_INFINITY;
+        let hasUsablePosition = false;
+        if (
+          lastKnown?.coords &&
+          isValidGpsCoordinates(lastKnown.coords.latitude, lastKnown.coords.longitude) &&
+          lastKnownAgeMs >= 0 &&
+          lastKnownAgeMs <= 120_000
+        ) {
+          hasUsablePosition = true;
+          livePositionCapturedAtRef.current = lastKnown.timestamp;
           setLivePosition(
             buildLivePositionState(lastKnown.coords, Boolean(lastKnown.mocked), activeTask.gps),
           );
@@ -80,20 +95,31 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
           new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
         ]);
 
-        if (location?.coords && isMountedRef.current) {
+        if (!isMountedRef.current || requestId !== locationRequestIdRef.current) return;
+
+        if (
+          location?.coords &&
+          isValidGpsCoordinates(location.coords.latitude, location.coords.longitude)
+        ) {
+          hasUsablePosition = true;
+          livePositionCapturedAtRef.current = Date.now();
           setLivePosition(
             buildLivePositionState(location.coords, Boolean(location.mocked), activeTask.gps),
           );
+        } else if (!hasUsablePosition) {
+          setError(
+            'Hết thời gian chờ tín hiệu GPS (4 giây). Vui lòng di chuyển ra khu vực thoáng và bấm "Cập nhật GPS" để thử lại.',
+          );
         }
       } catch (locationError) {
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || requestId !== locationRequestIdRef.current) return;
         setError(
           locationError instanceof Error
             ? locationError.message
             : 'Không lấy được vị trí hiện tại. Vui lòng thử lại.',
         );
       } finally {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && requestId === locationRequestIdRef.current) {
           setIsRefreshingLocation(false);
         }
       }
@@ -158,10 +184,24 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
       return;
     }
 
-    if (livePosition.accuracy > MAX_GPS_ACCURACY_METERS) {
-      const msg = `Độ chính xác GPS hiện tại là ±${Math.round(
-        livePosition.accuracy,
-      )}m, vượt ngưỡng cho phép ±${MAX_GPS_ACCURACY_METERS}m. Vui lòng đợi tín hiệu GPS ổn định hơn.`;
+    if (!isValidGpsCoordinates(livePosition.latitude, livePosition.longitude)) {
+      const msg = 'Tọa độ GPS hiện tại không hợp lệ. Vui lòng lấy lại vị trí rồi thử lại.';
+      setError(msg);
+      Alert.alert('GPS chưa hợp lệ', msg);
+      return;
+    }
+
+    if (
+      !Number.isFinite(livePosition.accuracy) ||
+      livePosition.accuracy <= 0 ||
+      livePosition.accuracy > MAX_GPS_ACCURACY_METERS
+    ) {
+      const msg =
+        livePosition.accuracy <= 0
+          ? 'Chưa xác định được độ chính xác tín hiệu GPS. Vui lòng đợi thiết bị khóa vị trí ổn định hơn.'
+          : `Độ chính xác GPS hiện tại là ±${Math.round(
+              livePosition.accuracy,
+            )}m, vượt ngưỡng cho phép ±${MAX_GPS_ACCURACY_METERS}m. Vui lòng đợi tín hiệu GPS ổn định hơn.`;
       setError(msg);
       Alert.alert('GPS chưa đủ chính xác', msg);
       return;
@@ -171,6 +211,15 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
       const reason = checkinBlockedReason || 'Tác vụ check-in bị khóa.';
       setError(reason);
       Alert.alert('Không thể check-in', reason);
+      return;
+    }
+
+    const positionAgeMs = Date.now() - livePositionCapturedAtRef.current;
+    if (!livePositionCapturedAtRef.current || positionAgeMs > 90_000) {
+      const msg = 'Tọa độ GPS vừa đo đã quá 90 giây. Hệ thống đang làm mới vị trí thực tế, vui lòng chờ giây lát rồi bấm Check-in lại.';
+      setError(msg);
+      Alert.alert('Cần làm mới tọa độ GPS', msg);
+      void refreshCurrentLocation(activeTask);
       return;
     }
 
@@ -185,12 +234,17 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
         isMocked: livePosition.isMocked,
         distanceMeters: livePosition.distanceMeters,
       });
+      if (!isMountedRef.current) return;
       setTask(updatedTask);
       navigation.replace('EngineerSurvey', { reportId: activeTask.id });
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : 'Không thể gửi dữ liệu check-in.');
+      if (isMountedRef.current) {
+        setError(submitError instanceof Error ? submitError.message : 'Không thể gửi dữ liệu check-in.');
+      }
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 

@@ -1,7 +1,25 @@
+import { useEffect, useState } from 'react';
 import { FiShield, FiX } from 'react-icons/fi';
 import { formatDateTime } from '../../utils/formatters';
 
 export default function ReportPhotoLightboxModal({ selectedPhoto, onClose }) {
+  const [imageError, setImageError] = useState(false);
+
+  useEffect(() => {
+    setImageError(false);
+  }, [selectedPhoto?.file_url]);
+
+  useEffect(() => {
+    if (!selectedPhoto) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        onClose?.();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedPhoto, onClose]);
+
   if (!selectedPhoto) return null;
 
   return (
@@ -25,11 +43,18 @@ export default function ReportPhotoLightboxModal({ selectedPhoto, onClose }) {
         </div>
 
         <div style={styles.modalImageWrap}>
-          <img
-            src={selectedPhoto.file_url}
-            alt="Ảnh phóng to"
-            style={styles.modalImg}
-          />
+          {imageError ? (
+            <div style={{ color: '#CBD5E1', fontSize: 14, fontWeight: 600, padding: 32, textAlign: 'center' }}>
+              Không thể tải ảnh khảo sát lúc này.
+            </div>
+          ) : (
+            <img
+              src={selectedPhoto.file_url}
+              alt="Ảnh phóng to"
+              style={styles.modalImg}
+              onError={() => setImageError(true)}
+            />
+          )}
         </div>
 
         <div style={styles.modalFooter}>

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { FiKey, FiAlertCircle, FiX } from 'react-icons/fi';
 
 export default function UserResetPasswordModal({
@@ -10,6 +11,17 @@ export default function UserResetPasswordModal({
   actionLoading,
   actionError,
 }) {
+  useEffect(() => {
+    if (!isOpen || !selectedUser) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && !actionLoading) {
+        onClose?.();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, selectedUser, actionLoading, onClose]);
+
   if (!isOpen || !selectedUser) return null;
 
   return (

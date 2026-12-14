@@ -1,4 +1,5 @@
 from collections.abc import Generator
+import math
 
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -24,6 +25,7 @@ from app.modules.gis.provinces_data import (
     normalize_province_name,
 )
 from app.modules.gis.repository import GisRepository
+from app.modules.gis.road_routing import _parse_iso_datetime, is_restriction_expired
 from app.modules.gis.schemas import (
     AdministrativeHierarchyResponse,
     GisReportClusterItem,
@@ -45,6 +47,47 @@ from app.modules.reports.schemas import ReportMapListResponse, ReporterReportRes
 
 
 router = APIRouter(tags=["gis"])
+
+
+def _parse_validated_bbox(
+    min_latitude: float | None,
+    min_longitude: float | None,
+    max_latitude: float | None,
+    max_longitude: float | None,
+) -> tuple[float, float, float, float] | None:
+    """Validate and normalize optional [min_lng, min_lat, max_lng, max_lat] bounding box query parameters."""
+    values = (min_latitude, min_longitude, max_latitude, max_longitude)
+    if all(v is None for v in values):
+        return None
+    if any(v is None for v in values):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Phạm vi tọa độ bbox không đầy đủ (cần cả min/max latitude và longitude).",
+        )
+
+    assert min_latitude is not None and min_longitude is not None
+    assert max_latitude is not None and max_longitude is not None
+
+    if not all(math.isfinite(val) for val in (min_latitude, min_longitude, max_latitude, max_longitude)):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Phạm vi tọa độ bbox không hợp lệ.",
+        )
+
+    if (
+        min_latitude < -90.0
+        or max_latitude > 90.0
+        or min_longitude < -180.0
+        or max_longitude > 180.0
+        or min_latitude > max_latitude
+        or min_longitude > max_longitude
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Phạm vi tọa độ bbox nằm ngoài giới hạn hợp lệ hoặc min lớn hơn max.",
+        )
+
+    return (min_longitude, min_latitude, max_longitude, max_latitude)
 
 
 def get_gis_service(
@@ -144,9 +187,12 @@ def search_mobile_gis_reports(
     enforce_web_only_role_restriction(current_user)
     effective_province = enforce_spatial_province_access(current_user, None)
     role = (current_user.role or "").strip().lower()
-    bbox = None
-    if min_latitude is not None and min_longitude is not None and max_latitude is not None and max_longitude is not None:
-        bbox = (min_longitude, min_latitude, max_longitude, max_latitude)
+    bbox = _parse_validated_bbox(
+        min_latitude,
+        min_longitude,
+        max_latitude,
+        max_longitude,
+    )
 
     return service.search_report_features(
         status=status_filter,
@@ -159,6 +205,40 @@ def search_mobile_gis_reports(
         exclude_rejected=role in {"reporter", "citizen", "user", "field_engineer"},
         bbox=bbox,
         limit=limit,
+    )
+
+
+@router.get("/gis/reports/clusters", response_model=list[GisReportClusterItem])
+def get_gis_report_clusters(
+    eps: float = Query(default=0.001, gt=0, le=0.5, description="Bán kính gom cụm theo độ (~111m)"),
+    min_points: int = Query(default=5, ge=1, description="Số điểm tối thiểu để tạo cụm"),
+    status_filter: str | None = Query(default=None, alias="status"),
+    damage_type: str | None = Query(default=None),
+    period_days: int | None = Query(default=None, ge=1, le=3650),
+    province: str | None = Query(default=None),
+    district: str | None = Query(default=None),
+    ward: str | None = Query(default=None),
+    road_name: str | None = Query(default=None),
+    current_user: AuthUser = Depends(get_current_user),
+    service: GisService = Depends(get_gis_service),
+) -> list[GisReportClusterItem]:
+    if not math.isfinite(eps):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Tham số eps không hợp lệ.",
+        )
+    effective_province = enforce_spatial_province_access(current_user, province)
+    effective_district = enforce_spatial_district_access(current_user, district)
+    return service.get_report_clusters(
+        eps=eps,
+        min_points=min_points,
+        status=status_filter,
+        damage_type=damage_type,
+        period_days=period_days,
+        province=effective_province,
+        district=effective_district,
+        ward=ward,
+        road_name=road_name,
     )
 
 
@@ -217,9 +297,12 @@ def search_admin_gis_reports(
 ) -> ReportGeoJsonFeatureCollection:
     effective_province = enforce_spatial_province_access(current_user, province)
     effective_district = enforce_spatial_district_access(current_user, district)
-    bbox = None
-    if min_latitude is not None and min_longitude is not None and max_latitude is not None and max_longitude is not None:
-        bbox = (min_longitude, min_latitude, max_longitude, max_latitude)
+    bbox = _parse_validated_bbox(
+        min_latitude,
+        min_longitude,
+        max_latitude,
+        max_longitude,
+    )
 
     return service.search_report_features(
         status=status_filter,
@@ -229,31 +312,9 @@ def search_admin_gis_reports(
         ward=ward,
         road_name=road_name,
         period_days=period_days,
+        exclude_repaired=True,
         bbox=bbox,
         limit=limit,
-    )
-
-
-@router.get("/gis/reports/clusters", response_model=list[GisReportClusterItem])
-def get_gis_report_clusters(
-    eps: float = Query(default=0.001, gt=0, description="Bán kính gom cụm theo độ (~111m)"),
-    min_points: int = Query(default=5, ge=1, description="Số điểm tối thiểu để tạo cụm"),
-    status_filter: str | None = Query(default=None, alias="status"),
-    province: str | None = Query(default=None),
-    district: str | None = Query(default=None),
-    ward: str | None = Query(default=None),
-    current_user: AuthUser = Depends(get_current_user),
-    service: GisService = Depends(get_gis_service),
-) -> list[GisReportClusterItem]:
-    effective_province = enforce_spatial_province_access(current_user, province)
-    effective_district = enforce_spatial_district_access(current_user, district)
-    return service.get_report_clusters(
-        eps=eps,
-        min_points=min_points,
-        status=status_filter,
-        province=effective_province,
-        district=effective_district,
-        ward=ward,
     )
 
 
@@ -266,6 +327,7 @@ def get_road_restrictions(
     province: str | None = Query(default=None),
     district: str | None = Query(default=None),
     is_active: bool | None = Query(default=None),
+    currently_effective: bool | None = Query(default=None),
     restriction_type: str | None = Query(default=None),
     current_user: AuthUser = Depends(get_current_user),
     service: GisService = Depends(get_gis_service),
@@ -276,6 +338,7 @@ def get_road_restrictions(
         province=effective_province,
         district=effective_district,
         is_active=is_active,
+        currently_effective=currently_effective,
         restriction_type=restriction_type,
     )
 
@@ -288,6 +351,11 @@ def check_road_restriction_zone(
     current_user: AuthUser = Depends(get_current_user),
     service: GisService = Depends(get_gis_service),
 ) -> RestrictedZoneCheckResponse:
+    if not (math.isfinite(latitude) and math.isfinite(longitude)):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Tọa độ kiểm tra vùng hạn chế không hợp lệ.",
+        )
     return service.check_point_in_restricted_zone(
         latitude=latitude,
         longitude=longitude,
@@ -388,6 +456,17 @@ def update_road_restriction(
         target_province=payload.province if payload.province else None,
     )
 
+    if payload.start_date is not None or payload.end_date is not None:
+        effective_start = payload.start_date if payload.start_date is not None else existing.start_date
+        effective_end = payload.end_date if payload.end_date is not None else existing.end_date
+        start_dt = _parse_iso_datetime(effective_start, end_of_day_if_date=False)
+        end_dt = _parse_iso_datetime(effective_end, end_of_day_if_date=True)
+        if start_dt is not None and end_dt is not None and start_dt > end_dt:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="start_date không được lớn hơn end_date",
+            )
+
     updated = service.update_road_restriction(restriction_id, payload)
     if not updated:
         raise HTTPException(
@@ -415,6 +494,12 @@ def update_road_restriction_status(
         current_user,
         existing_province=existing.province,
     )
+
+    if payload.is_active and is_restriction_expired(existing.end_date):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Tuyến đường hạn chế đã quá thời gian kết thúc. Vui lòng gia hạn thời gian kết thúc trước khi kích hoạt lại.",
+        )
 
     updated = service.update_road_restriction_status(restriction_id, payload.is_active)
     if not updated:

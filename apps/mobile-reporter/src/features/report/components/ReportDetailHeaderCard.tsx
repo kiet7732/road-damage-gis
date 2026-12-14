@@ -14,7 +14,7 @@ export default function ReportDetailHeaderCard({ report }: ReportDetailHeaderCar
   return (
     <View style={styles.card}>
       <View style={styles.header}>
-        <Text selectable style={styles.reportId}>
+        <Text numberOfLines={1} ellipsizeMode="middle" style={styles.reportId}>
           {report.id}
         </Text>
         <StatusBadge status={report.status} />
@@ -62,6 +62,8 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   reportId: {
+    flex: 1,
+    flexShrink: 1,
     color: colors.textMuted,
     fontSize: 12,
     fontWeight: '800',

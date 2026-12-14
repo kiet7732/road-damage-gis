@@ -7,7 +7,7 @@
  * - Đăng nhập tài khoản Kỹ sư (role === 'field_engineer') -> Giao diện Kỹ sư hiện trường (mobile-field-engineer)
  * - Ghi nhớ phiên làm việc (Remember Token) an toàn qua expo-secure-store.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import MobileReporterApp from './apps/mobile-reporter/App';
 import MobileFieldEngineerApp from './apps/mobile-field-engineer/App';
@@ -23,20 +23,21 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [initError, setInitError] = useState('');
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
-    let isMounted = true;
+    isMountedRef.current = true;
 
     // 1. Cấu hình apiClient ngay lập tức khi App khởi động
     configureMobileApiClient(() => {
-      if (isMounted) {
+      if (isMountedRef.current) {
         setCurrentUser(null);
       }
     });
 
     // 2. Đăng ký lắng nghe thay đổi trạng thái đăng nhập (Login/Logout/Token refresh)
     const unsubscribe = subscribeAuthState((user) => {
-      if (isMounted) {
+      if (isMountedRef.current) {
         if (user && isAdminRole(user.role)) {
           void clearMobileAuthSession();
           setCurrentUser(null);
@@ -53,12 +54,12 @@ export default function App() {
       try {
         setInitError('');
         const result = await bootstrapMobileSession();
-        if (!isMounted) return;
+        if (!isMountedRef.current) return;
 
         if (result.status === 'authenticated' && result.user && !isAdminRole(result.user.role)) {
           setCurrentUser(result.user);
         } else if (result.status === 'retry_required') {
-          // Lỗi mạng khi mở app -> Không vội xóa token, cho phép người dùng bấm Thử lại
+          // Lỗi mạng/máy chủ tạm thời khi mở app -> Không vội xóa token, cho phép người dùng bấm Thử lại
           setInitError(result.message);
         } else {
           if (result.user && isAdminRole(result.user.role)) {
@@ -67,11 +68,11 @@ export default function App() {
           setCurrentUser(null);
         }
       } catch {
-        if (isMounted) {
+        if (isMountedRef.current) {
           setCurrentUser(null);
         }
       } finally {
-        if (isMounted) {
+        if (isMountedRef.current) {
           setIsInitializing(false);
         }
       }
@@ -80,10 +81,43 @@ export default function App() {
     void initSession();
 
     return () => {
-      isMounted = false;
+      isMountedRef.current = false;
       unsubscribe();
     };
   }, []);
+
+  // Nếu vai trò là admin lọt vào state -> dọn phiên an toàn trong useEffect thay vì gọi trong render
+  useEffect(() => {
+    if (currentUser && resolveAppRole(currentUser.role) === 'admin') {
+      void clearMobileAuthSession();
+      setCurrentUser(null);
+    }
+  }, [currentUser]);
+
+  const handleRetryBootstrap = () => {
+    setIsInitializing(true);
+    setInitError('');
+    void bootstrapMobileSession()
+      .then((result) => {
+        if (!isMountedRef.current) return;
+        if (result.status === 'authenticated' && result.user && !isAdminRole(result.user.role)) {
+          setCurrentUser(result.user);
+        } else if (result.status === 'retry_required') {
+          setInitError(result.message);
+        } else {
+          setCurrentUser(null);
+        }
+      })
+      .catch(() => {
+        if (!isMountedRef.current) return;
+        setInitError('Không thể kiểm tra phiên đăng nhập lúc này. Vui lòng thử lại.');
+      })
+      .finally(() => {
+        if (isMountedRef.current) {
+          setIsInitializing(false);
+        }
+      });
+  };
 
   if (isInitializing) {
     return (
@@ -100,23 +134,7 @@ export default function App() {
         <View style={styles.errorBox}>
           <Text style={styles.errorTitle}>Lỗi kết nối</Text>
           <Text style={styles.errorText}>{initError}</Text>
-          <Pressable
-            style={styles.retryBtn}
-            onPress={() => {
-              setIsInitializing(true);
-              setInitError('');
-              void bootstrapMobileSession().then((result) => {
-                if (result.status === 'authenticated' && result.user && !isAdminRole(result.user.role)) {
-                  setCurrentUser(result.user);
-                } else if (result.status === 'retry_required') {
-                  setInitError(result.message);
-                } else {
-                  setCurrentUser(null);
-                }
-                setIsInitializing(false);
-              });
-            }}
-          >
+          <Pressable style={styles.retryBtn} onPress={handleRetryBootstrap}>
             <Text style={styles.retryBtnText}>Thử lại</Text>
           </Pressable>
         </View>
@@ -127,9 +145,8 @@ export default function App() {
   // 1. Phân giải vai trò tài khoản khi đã có phiên làm việc hợp lệ
   const appRole = resolveAppRole(currentUser?.role);
 
-  // Nếu vai trò là admin mà lọt vào đây -> Từ chối truy cập Mobile App
+  // Nếu vai trò là admin -> Từ chối truy cập Mobile App (useEffect phía trên sẽ dọn phiên)
   if (currentUser && appRole === 'admin') {
-    void clearMobileAuthSession();
     return <MobileReporterApp key="unified-auth" allowEngineerLogin />;
   }
 

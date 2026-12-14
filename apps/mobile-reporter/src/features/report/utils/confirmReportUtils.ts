@@ -46,9 +46,8 @@ export function buildPredictionLabel(
   const damageLabel = damageType
     ? damageTypeTheme[damageType].label
     : detection.className || detection.damageType;
-  const confidencePercent = Math.round((detection.confidence || 0) * 100);
 
-  return `${damageLabel} • độ tin cậy ${confidencePercent}%`;
+  return damageLabel;
 }
 
 export function formatStatusLabel(status: string) {

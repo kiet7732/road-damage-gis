@@ -124,6 +124,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   ticketBadge: {
     paddingHorizontal: 8,
@@ -132,6 +133,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#EEF5FF',
     borderWidth: 1,
     borderColor: '#BFDBFE',
+    flexShrink: 0,
   },
   ticketBadgeText: {
     color: engineerColors.brandPrimary,
@@ -144,6 +146,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: engineerRadius.xs,
     borderWidth: 1,
+    flexShrink: 1,
   },
   statusPillText: {
     fontSize: 11,

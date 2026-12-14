@@ -16,6 +16,7 @@ from app.modules.reports.repository_constants import (
     SQL_STATUS_EXPRESSION,
     STATUS_COLORS,
     STATUS_LABELS,
+    parse_detections_json,
 )
 from app.modules.reports.schemas import (
     AdminDashboardResponse,
@@ -98,8 +99,9 @@ class ReportAnalyticsMixin:
                 """,
                 params,
             ).fetchall()
-        except sqlite3.OperationalError as exc:
-            if "no such table: users" in str(exc).lower():
+        except Exception as exc:
+            msg = str(exc).lower()
+            if "no such table: users" in msg or 'relation "users" does not exist' in msg:
                 rows = self.connection.execute(
                     f"""
                     SELECT
@@ -138,8 +140,7 @@ class ReportAnalyticsMixin:
                 damage_counter[damage_type] += 1
 
             try:
-                raw_ai = row["detections_json"]
-                ai_dict = raw_ai if isinstance(raw_ai, dict) else json.loads(raw_ai)
+                ai_dict = parse_detections_json(row["detections_json"])
                 row_keys = row.keys() if hasattr(row, "keys") else ()
                 f_prio = row["field_priority"] if "field_priority" in row_keys else None
                 assessment = compute_priority_assessment(ai_dict, field_priority=f_prio)

@@ -14,11 +14,16 @@ from app.modules.reports.repository_constants import (
     CLAIM_STATUS_REVOKED,
     FIELD_STATUS_AVAILABLE,
     FIELD_STATUS_CLAIMED,
+    FIELD_STATUS_COMPLETED,
     FIELD_STATUS_IN_PROGRESS,
+    FIELD_STATUS_IN_PROGRESS_VARIANTS,
     FIELD_STATUS_SURVEY_COMPLETED,
+    FIELD_STATUS_SURVEYED_VARIANTS,
     SQL_EFFECTIVE_DAMAGE_TYPE_EXPRESSION,
     SQL_PRIMARY_CONFIDENCE_EXPRESSION,
     SQL_STATUS_EXPRESSION,
+    normalize_field_status,
+    parse_detections_json,
 )
 from app.modules.reports.schemas import (
     AiDetectionResult,
@@ -138,13 +143,14 @@ class ReportEngineerMixin:
         if normalized_scope == "available":
             where_clauses.append(self._sql_non_terminal_report_clause("reports."))
             where_clauses.append(self._sql_no_ai_damage_clause("reports."))
+            where_clauses.append("reports.survey_completed_at IS NULL")
             where_clauses.append(
                 """
-                COALESCE(reports.field_status, '') IN ('', 'available', ?) AND
+                LOWER(TRIM(COALESCE(reports.field_status, ''))) IN ('', 'available', ?) AND
                 (
                     reports.claimed_by_engineer_id IS NULL OR
                     reports.claim_status IS NULL OR
-                    LOWER(TRIM(reports.claim_status)) != ?
+                    LOWER(TRIM(reports.claim_status)) NOT IN (?, 'claimed')
                 ) AND
                 (
                     reports.assigned_engineer_id IS NULL OR
@@ -154,21 +160,28 @@ class ReportEngineerMixin:
             )
             params.extend([FIELD_STATUS_AVAILABLE, CLAIM_STATUS_ACTIVE, engineer_id])
         elif normalized_scope == "assigned":
+            excluded_assigned_statuses = tuple(
+                {FIELD_STATUS_IN_PROGRESS, "in_progress", *FIELD_STATUS_SURVEYED_VARIANTS}
+            )
+            placeholders = ", ".join(["?"] * len(excluded_assigned_statuses))
             where_clauses.append(self._sql_non_terminal_report_clause("reports."))
             where_clauses.append("reports.assigned_engineer_id = ?")
             params.append(engineer_id)
+            where_clauses.append("reports.survey_completed_at IS NULL")
             where_clauses.append(
-                "COALESCE(reports.field_status, ?) NOT IN (?, ?)"
+                f"LOWER(TRIM(COALESCE(reports.field_status, ?))) NOT IN ({placeholders})"
             )
-            params.extend([FIELD_STATUS_AVAILABLE, FIELD_STATUS_IN_PROGRESS, FIELD_STATUS_SURVEY_COMPLETED])
+            params.extend([FIELD_STATUS_AVAILABLE, *excluded_assigned_statuses])
         elif normalized_scope in {"in-progress", "in_progress"}:
+            placeholders = ", ".join(["?"] * len(FIELD_STATUS_IN_PROGRESS_VARIANTS))
             where_clauses.append(self._sql_non_terminal_report_clause("reports."))
             where_clauses.append("reports.claimed_by_engineer_id = ?")
             params.append(engineer_id)
+            where_clauses.append("reports.survey_completed_at IS NULL")
             where_clauses.append(
-                "COALESCE(reports.field_status, ?) IN (?, ?)"
+                f"LOWER(TRIM(COALESCE(reports.field_status, ?))) IN ({placeholders})"
             )
-            params.extend([FIELD_STATUS_AVAILABLE, FIELD_STATUS_CLAIMED, FIELD_STATUS_IN_PROGRESS])
+            params.extend([FIELD_STATUS_AVAILABLE, *FIELD_STATUS_IN_PROGRESS_VARIANTS])
         elif normalized_scope == "history":
             where_clauses.append(
                 """
@@ -433,7 +446,7 @@ class ReportEngineerMixin:
               AND (
                   claimed_by_engineer_id IS NULL OR
                   claimed_by_engineer_id = ? OR
-                  LOWER(TRIM(COALESCE(claim_status, ''))) != ?
+                  LOWER(TRIM(COALESCE(claim_status, ''))) NOT IN (?, 'claimed')
               )
               AND {access_clause}
             """,
@@ -789,6 +802,7 @@ class ReportEngineerMixin:
         content_type: str | None,
         note: str | None,
         created_at: str,
+        commit: bool = True,
     ) -> EngineerAttachmentResponse:
         attachment_id = str(uuid4())
         payload = {
@@ -806,7 +820,8 @@ class ReportEngineerMixin:
             created_at=created_at,
             action_id=attachment_id,
         )
-        self.connection.commit()
+        if commit:
+            self.connection.commit()
         return EngineerAttachmentResponse(
             id=attachment_id,
             file_url=file_url,
@@ -851,9 +866,49 @@ class ReportEngineerMixin:
             )
         return items
 
+    @staticmethod
+    def _parse_iso_utc(raw: str | None) -> datetime | None:
+        if not raw:
+            return None
+        text = str(raw).strip()
+        if not text:
+            return None
+        if text.endswith("Z"):
+            text = f"{text[:-1]}+00:00"
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+
     def expire_stale_claims(self, *, updated_at: str) -> int:
-        cursor = self.connection.execute(
+        current_dt = self._parse_iso_utc(updated_at) or datetime.now(timezone.utc)
+        rows = self.connection.execute(
             """
+            SELECT id, claim_expires_at
+            FROM reports
+            WHERE claim_expires_at IS NOT NULL
+              AND field_checked_in_at IS NULL
+              AND survey_started_at IS NULL
+              AND survey_completed_at IS NULL
+              AND LOWER(TRIM(COALESCE(claim_status, ''))) = ?
+            """,
+            (CLAIM_STATUS_ACTIVE,),
+        ).fetchall()
+
+        expired_ids = [
+            str(row["id"])
+            for row in rows
+            if (exp_dt := self._parse_iso_utc(row["claim_expires_at"])) is not None and exp_dt < current_dt
+        ]
+        if not expired_ids:
+            return 0
+
+        placeholders = ", ".join("?" for _ in expired_ids)
+        cursor = self.connection.execute(
+            f"""
             UPDATE reports
             SET claimed_by_engineer_id = NULL,
                 claimed_at = NULL,
@@ -861,14 +916,13 @@ class ReportEngineerMixin:
                 claim_status = ?,
                 field_status = ?,
                 updated_at = ?
-            WHERE claim_expires_at IS NOT NULL
-              AND claim_expires_at < ?
+            WHERE id IN ({placeholders})
               AND field_checked_in_at IS NULL
               AND survey_started_at IS NULL
               AND survey_completed_at IS NULL
               AND LOWER(TRIM(COALESCE(claim_status, ''))) = ?
             """,
-            (CLAIM_STATUS_EXPIRED, FIELD_STATUS_AVAILABLE, updated_at, updated_at, CLAIM_STATUS_ACTIVE),
+            (CLAIM_STATUS_EXPIRED, FIELD_STATUS_AVAILABLE, updated_at, *expired_ids, CLAIM_STATUS_ACTIVE),
         )
         if cursor.rowcount > 0:
             self.connection.commit()
@@ -881,22 +935,38 @@ class ReportEngineerMixin:
         engineer_id: str,
         scope: str | None,
     ) -> EngineerReportResponse:
-        raw_ai_result = row["detections_json"] if isinstance(row["detections_json"], dict) else json.loads(row["detections_json"])
+        raw_ai_result = parse_detections_json(row["detections_json"])
         row_keys = row.keys() if hasattr(row, "keys") else ()
         attachments = self._list_engineer_attachments(row["id"])
-        field_status = (row["field_status"] or FIELD_STATUS_AVAILABLE).strip().lower()
+        field_status = normalize_field_status(row["field_status"])
         normalized_status = row["normalized_status"] or self._normalize_status(row["status"])
         is_terminal = normalized_status in {"repaired", "rejected"}
         claimed_by_me = row["claimed_by_engineer_id"] == engineer_id
         assigned_to_me = row["assigned_engineer_id"] == engineer_id
+        is_survey_done = bool(row["survey_completed_at"]) or field_status in {
+            FIELD_STATUS_SURVEY_COMPLETED,
+            FIELD_STATUS_COMPLETED,
+        }
         can_claim = (
             not is_terminal
+            and not is_survey_done
             and field_status == FIELD_STATUS_AVAILABLE
             and (row["claimed_by_engineer_id"] is None or claimed_by_me)
             and (row["assigned_engineer_id"] is None or assigned_to_me)
         )
-        can_release_claim = not is_terminal and claimed_by_me and row["field_checked_in_at"] is None and row["survey_started_at"] is None and row["survey_completed_at"] is None
-        can_check_in = not is_terminal and claimed_by_me and row["field_checked_in_at"] is None
+        can_release_claim = (
+            not is_terminal
+            and claimed_by_me
+            and row["field_checked_in_at"] is None
+            and row["survey_started_at"] is None
+            and not is_survey_done
+        )
+        can_check_in = (
+            not is_terminal
+            and claimed_by_me
+            and row["field_checked_in_at"] is None
+            and not is_survey_done
+        )
         can_submit_survey = not is_terminal and claimed_by_me and row["field_checked_in_at"] is not None
         history_bucket = None
         history_at = None

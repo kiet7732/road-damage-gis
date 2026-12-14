@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FiAlertTriangle, FiCheck, FiLock, FiNavigation, FiX } from 'react-icons/fi';
 import { PROVINCE_OPTIONS } from '../../constants/userConstants';
+import { getRestrictionScheduleStatus } from '../../utils/restrictionSchedule';
 import { formatDistanceMeters } from './RoadRestrictionsLayer';
 
 const RESTRICTION_TYPES = [
@@ -17,10 +18,21 @@ const SEVERITY_OPTIONS = [
   { value: 'info', label: 'Thông tin phân luồng', color: '#2563EB', bg: '#DBEAFE' },
 ];
 
+function normalizeUtcIsoForParsing(raw) {
+  if (!raw) return raw;
+  const text = String(raw).trim();
+  if (!text) return '';
+  if ((text.includes('T') || text.includes(' ')) && !/([zZ]|[+-]\d{2}:?\d{2})$/.test(text)) {
+    return `${text.replace(' ', 'T')}Z`;
+  }
+  return text;
+}
+
 function toDatetimeLocalValue(isoString, fallbackDaysOffset = 0) {
-  const d = isoString ? new Date(isoString) : new Date();
+  const normalized = isoString ? normalizeUtcIsoForParsing(isoString) : null;
+  const d = normalized ? new Date(normalized) : new Date();
   if (Number.isNaN(d.getTime())) return '';
-  if (!isoString && fallbackDaysOffset) {
+  if (!normalized && fallbackDaysOffset) {
     d.setDate(d.getDate() + fallbackDaysOffset);
   }
   const copy = new Date(d.getTime());
@@ -49,7 +61,19 @@ export default function RoadRestrictionModal({
   const [reason, setReason] = useState('');
   const [startDate, setStartDate] = useState(() => toDatetimeLocalValue(null, 0));
   const [endDate, setEndDate] = useState(() => toDatetimeLocalValue(null, 7));
+  const [isActive, setIsActive] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && !submitting) {
+        onClose?.();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, submitting, onClose]);
   const [errorMessage, setErrorMessage] = useState('');
 
   useEffect(() => {
@@ -70,6 +94,7 @@ export default function RoadRestrictionModal({
       setReason(editingRestriction.reason || '');
       setStartDate(toDatetimeLocalValue(editingRestriction.start_date, 0));
       setEndDate(editingRestriction.end_date ? toDatetimeLocalValue(editingRestriction.end_date, 0) : '');
+      setIsActive(Boolean(editingRestriction.is_active));
     } else {
       setRoadName(routePreview?.road_name || '');
       setProvince(
@@ -84,6 +109,7 @@ export default function RoadRestrictionModal({
       setReason('');
       setStartDate(toDatetimeLocalValue(null, 0));
       setEndDate(toDatetimeLocalValue(null, 7));
+      setIsActive(true);
     }
   }, [isOpen, editingRestriction, routePreview, defaultProvince, isProvinceOfficer]);
 
@@ -123,6 +149,9 @@ export default function RoadRestrictionModal({
 
   const effectiveDistance =
     routePreview?.distance_meters ?? editingRestriction?.route_distance_meters ?? null;
+  const editingScheduleStatus = editingRestriction
+    ? getRestrictionScheduleStatus(editingRestriction)
+    : 'active';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -136,6 +165,10 @@ export default function RoadRestrictionModal({
     }
     if (!Number.isFinite(effStartLat) || !Number.isFinite(effEndLat)) {
       setErrorMessage('Thiếu tọa độ Điểm đầu hoặc Điểm cuối');
+      return;
+    }
+    if (startDate && endDate && new Date(startDate).getTime() > new Date(endDate).getTime()) {
+      setErrorMessage('Thời gian kết thúc phải lớn hơn hoặc bằng thời gian bắt đầu');
       return;
     }
 
@@ -159,7 +192,7 @@ export default function RoadRestrictionModal({
         reason: reason.trim(),
         start_date: startDate ? new Date(startDate).toISOString() : new Date().toISOString(),
         end_date: endDate ? new Date(endDate).toISOString() : null,
-        is_active: editingRestriction ? editingRestriction.is_active : true,
+        is_active: isEditing ? isActive : true,
       });
       onClose();
     } catch (err) {
@@ -364,11 +397,39 @@ export default function RoadRestrictionModal({
               <input
                 type="datetime-local"
                 value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
+                onChange={(e) => {
+                  const nextEnd = e.target.value;
+                  setEndDate(nextEnd);
+                  if (
+                    editingScheduleStatus === 'expired' &&
+                    nextEnd &&
+                    new Date(nextEnd).getTime() > Date.now()
+                  ) {
+                    setIsActive(true);
+                  }
+                }}
                 style={styles.input}
               />
             </div>
           </div>
+
+          {isEditing && (
+            <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 10, backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={isActive}
+                  onChange={(e) => setIsActive(e.target.checked)}
+                />
+                <span>Kích hoạt áp dụng theo lịch (tự tắt khi quá thời gian kết thúc)</span>
+              </label>
+              {editingScheduleStatus === 'expired' && (
+                <div style={{ marginTop: 6, fontSize: 12, color: '#B45309' }}>
+                  Tuyến này đã tự tắt do hết hạn. Hãy chọn thời gian kết thúc mới ở tương lai để kích hoạt lại.
+                </div>
+              )}
+            </div>
+          )}
 
           <div style={styles.actions}>
             <button type="button" onClick={onClose} style={styles.cancelBtn} disabled={submitting}>
@@ -411,10 +472,11 @@ const styles = {
     borderRadius: 20,
     width: '100%',
     maxWidth: 620,
+    maxHeight: 'calc(100vh - 32px)',
     boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
     display: 'flex',
     flexDirection: 'column',
-    overflow: 'hidden',
+    overflowY: 'auto',
     animation: 'fadeIn 0.2s ease-out',
   },
   header: {

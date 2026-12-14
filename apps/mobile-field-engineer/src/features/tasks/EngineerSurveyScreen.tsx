@@ -1,10 +1,19 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { DamageTypeCode } from '../../../../../packages/mobile-shared/src/theme';
-import { getFieldPriorityMeta } from '../../../../../packages/shared-constants/src/fieldDomainMetadata';
+import { getFieldPriorityMeta, getFieldSeverityMeta } from '../../../../../packages/shared-constants/src/fieldDomainMetadata';
 import type { EngineerRootStackParamList } from '../../types/navigation';
 import { AppButton, EmptyState, getDeviceCurrentLocation } from '../../shared/mobileShared';
 import {
@@ -28,11 +37,20 @@ export default function EngineerSurveyScreen({ route, navigation }: Props) {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const hasLoadedRef = useRef(false);
+  const hasHydratedFormRef = useRef(false);
+  const isMountedRef = useRef(true);
 
   const [verifiedDamageType, setVerifiedDamageType] = useState<DamageTypeCode | null>(null);
   const [severity, setSeverity] = useState('');
   const [priority, setPriority] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadTask = useCallback(async (isRefresh = false) => {
     if (isRefresh) {
@@ -43,22 +61,35 @@ export default function EngineerSurveyScreen({ route, navigation }: Props) {
     setError('');
     try {
       const detail = await fetchEngineerTaskDetail(reportId);
+      if (!isMountedRef.current) {
+        return;
+      }
       setTask(detail);
-      setVerifiedDamageType(detail.fieldVerifiedDamageType ?? detail.type ?? null);
-      setSeverity(detail.fieldSeverity || '');
-      const normalizedFieldPriority = getFieldPriorityMeta(detail.fieldPriority || '')?.value;
-      const suggestedAiPriority =
-        detail.priorityAssessment?.levelCode !== 'unrated'
-          ? detail.priorityAssessment?.levelLabel
-          : '';
-      setPriority(normalizedFieldPriority || detail.fieldPriority || suggestedAiPriority || '');
-      setNoteDraft(detail.fieldNote || detail.note || '');
+      // Chỉ đổ dữ liệu máy chủ vào form ở lần tải đầu hoặc khi kéo làm mới thủ công,
+      // tránh ghi đè dữ liệu kỹ sư đang nhập dở khi quay về từ màn hình Ảnh bổ sung / Check-in.
+      if (!hasHydratedFormRef.current || isRefresh) {
+        setVerifiedDamageType(detail.fieldVerifiedDamageType ?? detail.type ?? null);
+        setSeverity(getFieldSeverityMeta(detail.fieldSeverity || '')?.value || detail.fieldSeverity || '');
+        const normalizedFieldPriority = getFieldPriorityMeta(detail.fieldPriority || '')?.value;
+        const suggestedAiPriority =
+          detail.priorityAssessment?.levelCode !== 'unrated'
+            ? detail.priorityAssessment?.levelLabel
+            : '';
+        setPriority(normalizedFieldPriority || detail.fieldPriority || suggestedAiPriority || '');
+        setNoteDraft(detail.fieldNote || detail.note || '');
+        hasHydratedFormRef.current = true;
+      }
       hasLoadedRef.current = true;
     } catch (loadError) {
+      if (!isMountedRef.current) {
+        return;
+      }
       setError(loadError instanceof Error ? loadError.message : 'Không tải được phiếu khảo sát.');
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (isMountedRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, [reportId]);
 
@@ -155,52 +186,62 @@ export default function EngineerSurveyScreen({ route, navigation }: Props) {
   }
 
   return (
-    <ScrollView
-      contentContainerStyle={[
-        styles.screen,
-        { paddingBottom: Math.max(40, insets.bottom + 24) },
-      ]}
-      refreshControl={
-        <RefreshControl
-          refreshing={isRefreshing}
-          onRefresh={handleRefresh}
-          colors={[engineerColors.brandAccent]}
-          tintColor={engineerColors.brandAccent}
-        />
-      }
+    <KeyboardAvoidingView
+      style={styles.keyboardWrap}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <SurveyHeaderBanner
-        task={task}
-        hasCheckedIn={hasCheckedIn}
-        onNavigateToCheckIn={() => navigation.navigate('EngineerCheckIn', { reportId })}
-      />
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[
+          styles.screen,
+          { paddingBottom: Math.max(40, insets.bottom + 24) },
+        ]}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={handleRefresh}
+            colors={[engineerColors.brandAccent]}
+            tintColor={engineerColors.brandAccent}
+          />
+        }
+      >
+        <SurveyHeaderBanner
+          task={task}
+          hasCheckedIn={hasCheckedIn}
+          onNavigateToCheckIn={() => navigation.navigate('EngineerCheckIn', { reportId })}
+        />
 
-      <SurveyFormFields
-        verifiedDamageType={verifiedDamageType}
-        setVerifiedDamageType={setVerifiedDamageType}
-        severity={severity}
-        setSeverity={setSeverity}
-        priority={priority}
-        setPriority={setPriority}
-        priorityAssessment={task.priorityAssessment}
-        noteDraft={noteDraft}
-        setNoteDraft={setNoteDraft}
-      />
+        <SurveyFormFields
+          verifiedDamageType={verifiedDamageType}
+          setVerifiedDamageType={setVerifiedDamageType}
+          severity={severity}
+          setSeverity={setSeverity}
+          priority={priority}
+          setPriority={setPriority}
+          priorityAssessment={task.priorityAssessment}
+          noteDraft={noteDraft}
+          setNoteDraft={setNoteDraft}
+        />
 
-      <SurveyActionsBar
-        error={error}
-        isSaving={isSaving}
-        canSubmitFinalSurvey={canSubmitFinalSurvey}
-        attachmentCount={task.attachments.length}
-        onSubmit={() => void handleSaveSurvey(true)}
-        onSaveDraft={() => void handleSaveSurvey(false)}
-        onNavigateToAttachments={() => navigation.navigate('EngineerAttachments', { reportId })}
-      />
-    </ScrollView>
+        <SurveyActionsBar
+          error={error}
+          isSaving={isSaving}
+          canSubmitFinalSurvey={canSubmitFinalSurvey}
+          attachmentCount={task.attachments.length}
+          onSubmit={() => void handleSaveSurvey(true)}
+          onSaveDraft={() => void handleSaveSurvey(false)}
+          onNavigateToAttachments={() => navigation.navigate('EngineerAttachments', { reportId })}
+        />
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
+  keyboardWrap: {
+    flex: 1,
+    backgroundColor: engineerColors.background,
+  },
   screen: {
     padding: engineerSpacing.lg,
     gap: engineerSpacing.md,

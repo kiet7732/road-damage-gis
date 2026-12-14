@@ -173,7 +173,7 @@ class AdministrativeHierarchyApiTests(unittest.TestCase):
 
         self.assertEqual(len(data["provinces"]), 1)
         hcm = data["provinces"][0]
-        self.assertEqual(hcm["name"], "Thành phố Hồ Chí Minh")
+        self.assertEqual(hcm["name"], "TP. Hồ Chí Minh")
         self.assertEqual(len(hcm["districts"]), 2)
 
         # Quận 1
@@ -201,11 +201,13 @@ class AdministrativeHierarchyApiTests(unittest.TestCase):
             district="Quận 1",
             ward="Phường Bến Nghé",
             road_name="Đường Pasteur",
+            formatted_address="45 Pasteur, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh",
         )
         self._insert_report(
             district="Quận Bình Thạnh",
             ward="Phường 25",
             road_name="Đường Điện Biên Phủ",
+            formatted_address="99 Điện Biên Phủ, Phường 25, Quận Bình Thạnh, TP. Hồ Chí Minh",
         )
 
         # Filter by district only
@@ -265,10 +267,10 @@ class AdministrativeHierarchyApiTests(unittest.TestCase):
             longitude=106.688,
         )
 
-        # Query all points
+        # Query all active points (repaired points are hidden from map by default)
         res_all = self.client.get("/api/gis/points")
         self.assertEqual(res_all.status_code, 200)
-        self.assertEqual(res_all.json()["total"], 3)
+        self.assertEqual(res_all.json()["total"], 2)
 
         # Query points for Quận 1
         res_q1 = self.client.get("/api/gis/points?district=Quận 1")

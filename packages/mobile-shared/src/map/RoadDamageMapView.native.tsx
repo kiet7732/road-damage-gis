@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import {
   colors,
@@ -115,6 +115,16 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
 <body>
   <div id="map"></div>
   <script>
+    if (typeof L === 'undefined') {
+      if (window.ReactNativeWebView) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'MAP_LOAD_ERROR',
+          message: 'Không thể tải thư viện bản đồ. Vui lòng kiểm tra kết nối mạng và thử lại.'
+        }));
+      }
+      throw new Error('Leaflet library failed to load');
+    }
+
     var map;
     var markersMap = {};
     var restrictionLayers = [];
@@ -395,6 +405,14 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
   ) => {
     const webViewRef = useRef<WebView | null>(null);
     const [isMapReady, setIsMapReady] = useState(false);
+    const [mapLoadError, setMapLoadError] = useState<string | null>(null);
+    const [webViewKey, setWebViewKey] = useState(0);
+
+    const handleRetryMap = () => {
+      setMapLoadError(null);
+      setIsMapReady(false);
+      setWebViewKey((prev) => prev + 1);
+    };
 
     const initialZoom = useMemo(() => getZoomFromRegion(region), []);
     const htmlSource = useMemo(
@@ -437,13 +455,24 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
 
     const serializedRestrictions = useMemo(
       () =>
-        restrictions.map((item) => ({
-          id: item.id,
-          road_name: item.road_name,
-          severity: item.severity ?? 'danger',
-          reason: item.reason ?? '',
-          latLngs: item.coordinates.map(([lng, lat]) => [lat, lng] as [number, number]),
-        })),
+        (Array.isArray(restrictions) ? restrictions : [])
+          .filter((item) => item && Array.isArray(item.coordinates) && item.coordinates.length >= 2)
+          .map((item) => ({
+            id: item.id,
+            road_name: item.road_name,
+            severity: item.severity ?? 'danger',
+            reason: item.reason ?? '',
+            latLngs: item.coordinates
+              .filter(
+                (pair) =>
+                  Array.isArray(pair) &&
+                  pair.length >= 2 &&
+                  Number.isFinite(Number(pair[0])) &&
+                  Number.isFinite(Number(pair[1])),
+              )
+              .map(([lng, lat]) => [Number(lat), Number(lng)] as [number, number]),
+          }))
+          .filter((item) => item.latLngs.length >= 2),
       [restrictions],
     );
 
@@ -489,7 +518,15 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
       try {
         const data = JSON.parse(event.nativeEvent.data);
         if (data.type === 'MAP_READY') {
+          setMapLoadError(null);
           setIsMapReady(true);
+        } else if (data.type === 'MAP_LOAD_ERROR') {
+          setIsMapReady(false);
+          setMapLoadError(
+            typeof data.message === 'string' && data.message.trim()
+              ? data.message
+              : 'Không thể tải bản đồ. Vui lòng kiểm tra kết nối mạng.',
+          );
         } else if (data.type === 'SELECT_REPORT') {
           const found = reports.find((item) => item.id === data.id);
           if (found) {
@@ -508,6 +545,7 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
     return (
       <View style={styles.container}>
         <WebView
+          key={webViewKey}
           ref={webViewRef}
           source={htmlSource}
           style={styles.webView}
@@ -522,7 +560,34 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
           bounces={false}
           overScrollMode="never"
           onMessage={handleMessage}
+          onError={() => {
+            setIsMapReady(false);
+            setMapLoadError('Không thể tải bản đồ. Vui lòng kiểm tra kết nối mạng và thử lại.');
+          }}
+          onHttpError={() => {
+            setIsMapReady(false);
+            setMapLoadError('Dịch vụ bản đồ tạm thời phản hồi lỗi. Vui lòng thử tải lại.');
+          }}
+          onRenderProcessGone={() => {
+            setIsMapReady(false);
+            setMapLoadError('Tiến trình hiển thị bản đồ bị gián đoạn. Bấm thử lại để khôi phục.');
+          }}
         />
+        {mapLoadError ? (
+          <View style={styles.errorOverlay}>
+            <View style={styles.errorCard}>
+              <Text style={styles.errorTitle}>Không tải được bản đồ</Text>
+              <Text style={styles.errorMessage}>{mapLoadError}</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleRetryMap}
+                style={({ pressed }) => [styles.retryButton, pressed && styles.retryButtonPressed]}
+              >
+                <Text style={styles.retryButtonText}>Thử tải lại bản đồ</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
       </View>
     );
   },
@@ -538,5 +603,51 @@ const styles = StyleSheet.create({
   webView: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#F8FAFC',
+  },
+  errorOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    zIndex: 20,
+  },
+  errorCard: {
+    width: '100%',
+    maxWidth: 320,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 20,
+    alignItems: 'center',
+    gap: 10,
+  },
+  errorTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
+    textAlign: 'center',
+  },
+  errorMessage: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: '#475569',
+    textAlign: 'center',
+  },
+  retryButton: {
+    marginTop: 6,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: colors.primary,
+  },
+  retryButtonPressed: {
+    opacity: 0.85,
+  },
+  retryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
   },
 });

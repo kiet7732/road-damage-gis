@@ -9,18 +9,32 @@ import {
   CLUSTER_STATUS_ORDER,
 } from '../../utils/mapClusteringUtils';
 
+const toFiniteCoord = (val) => {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+};
+
 export default function ClusterMarker({ cluster, onOpenDetail, onSelectPoint }) {
   const map = useMap();
   const clusterSummary = useMemo(() => summarizeClusterStatuses(cluster.items), [cluster.items]);
   const statusEntries = CLUSTER_STATUS_ORDER.filter((status) => clusterSummary.counts[status]);
+  const clusterLat = toFiniteCoord(cluster?.latitude);
+  const clusterLng = toFiniteCoord(cluster?.longitude);
+
+  if (clusterLat === null || clusterLng === null) {
+    return null;
+  }
 
   return (
     <Marker
-      position={[cluster.latitude, cluster.longitude]}
+      position={[clusterLat, clusterLng]}
       icon={createClusterIcon(cluster.count || cluster.items.length, cluster.dominantStatus || clusterSummary.dominantStatus)}
       eventHandlers={{
         click: () => {
-          const validItems = (cluster.items || []).filter((item) => item?.latitude && item?.longitude);
+          const validItems = (cluster.items || []).filter(
+            (item) => toFiniteCoord(item?.latitude) !== null && toFiniteCoord(item?.longitude) !== null
+          );
           const latitudes = validItems.map((item) => Number(item.latitude)).filter(Number.isFinite);
           const longitudes = validItems.map((item) => Number(item.longitude)).filter(Number.isFinite);
 
@@ -48,7 +62,7 @@ export default function ClusterMarker({ cluster, onOpenDetail, onSelectPoint }) 
             }
           }
 
-          map.setView([cluster.latitude, cluster.longitude], Math.min(map.getZoom() + 3, 17), {
+          map.setView([clusterLat, clusterLng], Math.min(map.getZoom() + 3, 17), {
             animate: true,
           });
         },

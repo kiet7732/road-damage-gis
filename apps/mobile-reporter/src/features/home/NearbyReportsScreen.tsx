@@ -118,7 +118,7 @@ export default function NearbyReportsScreen({
           Điểm hư hỏng gần bạn
         </Text>
         <Text selectable style={styles.subtitle}>
-          Trong bán kính 100m từ vị trí hiện tại
+          Trong bán kính {DEFAULT_NEARBY_REPORT_RADIUS_METERS}m từ vị trí hiện tại
         </Text>
       </View>
 
@@ -154,7 +154,7 @@ export default function NearbyReportsScreen({
           <EmptyState
             icon="navigate-outline"
             title="Chưa có điểm hư hỏng gần bạn"
-            description="Trong bán kính 100m hiện chưa có điểm hư hỏng nào cần theo dõi."
+            description={`Trong bán kính ${DEFAULT_NEARBY_REPORT_RADIUS_METERS}m hiện chưa có điểm hư hỏng nào cần theo dõi.`}
           />
         </View>
       ) : null}
@@ -190,7 +190,7 @@ export default function NearbyReportsScreen({
                 {reports.length} điểm
               </Text>
               <Text selectable style={styles.summaryLabel}>
-                Trong phạm vi 100m quanh bạn
+                Trong phạm vi {DEFAULT_NEARBY_REPORT_RADIUS_METERS}m quanh bạn
               </Text>
             </View>
           }

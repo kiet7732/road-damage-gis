@@ -1,26 +1,44 @@
+from contextlib import asynccontextmanager
+import logging
+
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.config import get_settings
 from app.schemas.detection import DetectRoadDamageResponse, ErrorResponse, HealthResponse, ReadinessResponse
 from app.services.detector import RoadDamageDetector
 
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
 detector = RoadDamageDetector(settings)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        await run_in_threadpool(detector.warmup)
+    except Exception:
+        logger.exception("AI model startup preload/warmup failed; /ready will report not ready.")
+    yield
+
 
 app = FastAPI(
     title=settings.app_name,
     version="1.0.0",
-    description="AI Service nhận dạng hư hỏng mặt đường bằng YOLO12.",
+    description="AI Service nhận dạng hư hỏng mặt đường bằng YOLO26s.",
+    lifespan=lifespan,
 )
 
+cors_origins = settings.cors_origins_list
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
+    allow_origins=cors_origins,
+    allow_credentials="*" not in cors_origins,
     allow_methods=["POST", "GET", "OPTIONS"],
     allow_headers=["*"],
 )
@@ -49,7 +67,7 @@ async def validation_exception_handler(
         content=build_error_payload(
             error_code="VALIDATION_ERROR",
             message="Dữ liệu ảnh gửi lên không hợp lệ.",
-            details=exc.errors(),
+            details=jsonable_encoder(exc.errors(), custom_encoder={Exception: str}),
         ),
     )
 

@@ -1,19 +1,41 @@
+import { useEffect, useState } from 'react';
 import { FiClock, FiExternalLink, FiMapPin, FiX } from 'react-icons/fi';
 import { getStatusColor, UI_COLORS } from '../../constants/statusColors';
 import { getMapImageUrl } from '../../services/mapAdminService';
-import { formatConfidence, formatCoordinate, formatDateTime } from '../../utils/formatters';
+import { formatCoordinate, formatDateTime } from '../../utils/formatters';
 import {
   getEffectiveDamageType,
   getEffectiveDamageTypeLabel,
   getReportPriorityAssessment,
 } from '../../utils/reportDamage';
 
-export default function MapDetailCard({ selectedReport, onCloseDetail, onOpenDetail }) {
+export default function MapDetailCard({
+  selectedReport,
+  onCloseDetail,
+  onOpenDetail,
+  hasBottomOverlay = false,
+  hasTopBanner = false,
+}) {
+  const [imageLoadFailed, setImageLoadFailed] = useState(false);
+
+  useEffect(() => {
+    setImageLoadFailed(false);
+  }, [selectedReport?.id, selectedReport?.image_url]);
+
   if (!selectedReport) return null;
   const priorityAssessment = getReportPriorityAssessment(selectedReport);
+  const topOffset = hasTopBanner ? 68 : 16;
+  const bottomClearance = hasBottomOverlay ? 96 : 16;
+  const resolvedImageUrl = selectedReport.image_url ? getMapImageUrl(selectedReport.image_url) : '';
 
   return (
-    <div style={styles.detailCard}>
+    <div
+      style={{
+        ...styles.detailCard,
+        top: topOffset,
+        maxHeight: `calc(100% - ${topOffset + bottomClearance}px)`,
+      }}
+    >
       <button
         type="button"
         onClick={onCloseDetail}
@@ -23,18 +45,24 @@ export default function MapDetailCard({ selectedReport, onCloseDetail, onOpenDet
       >
         <FiX size={16} />
       </button>
-      {selectedReport.image_url ? (
+      {resolvedImageUrl && !imageLoadFailed ? (
         <div style={styles.detailImageWrap}>
           <img
-            src={getMapImageUrl(selectedReport.image_url)}
+            src={resolvedImageUrl}
             alt=""
             aria-hidden="true"
+            loading="lazy"
+            decoding="async"
             style={styles.detailImageBlur}
+            onError={() => setImageLoadFailed(true)}
           />
           <img
-            src={getMapImageUrl(selectedReport.image_url)}
+            src={resolvedImageUrl}
             alt={selectedReport.id}
+            loading="lazy"
+            decoding="async"
             style={styles.detailImage}
+            onError={() => setImageLoadFailed(true)}
           />
         </div>
       ) : null}
@@ -42,7 +70,7 @@ export default function MapDetailCard({ selectedReport, onCloseDetail, onOpenDet
         <div style={styles.detailBadgeRow}>
           {(selectedReport.district || selectedReport.ward) ? (
             <span style={styles.detailAdminBadge}>
-              [{selectedReport.district || 'Chưa phân cấp'}] • [{selectedReport.ward || 'Chưa phân cấp'}]
+              {selectedReport.district || 'Chưa phân cấp'} • {selectedReport.ward || 'Chưa phân cấp'}
             </span>
           ) : null}
           <span style={styles.detailDamageBadge}>
@@ -88,16 +116,16 @@ export default function MapDetailCard({ selectedReport, onCloseDetail, onOpenDet
         {selectedReport.note?.trim() ? (
           <div style={styles.detailNote}>{selectedReport.note.trim()}</div>
         ) : null}
-        <div style={styles.detailActions}>
-          <button
-            type="button"
-            onClick={() => onOpenDetail?.(selectedReport.id)}
-            style={styles.detailButton}
-          >
-            <FiExternalLink size={15} />
-            Xem chi tiết phản ánh
-          </button>
-        </div>
+      </div>
+      <div style={styles.detailFooter}>
+        <button
+          type="button"
+          onClick={() => onOpenDetail?.(selectedReport.id)}
+          style={styles.detailButton}
+        >
+          <FiExternalLink size={15} />
+          Xem chi tiết phản ánh
+        </button>
       </div>
     </div>
   );
@@ -106,12 +134,12 @@ export default function MapDetailCard({ selectedReport, onCloseDetail, onOpenDet
 const styles = {
   detailCard: {
     position: 'absolute',
-    left: 18,
-    bottom: 18,
-    zIndex: 620,
-    width: 'min(360px, calc(100% - 36px))',
-    display: 'grid',
-    gap: 0,
+    left: 16,
+    top: 16,
+    zIndex: 675,
+    width: 'min(360px, calc(100% - 32px))',
+    display: 'flex',
+    flexDirection: 'column',
     borderRadius: 20,
     overflow: 'hidden',
     background: 'rgba(255,255,255,0.98)',
@@ -138,7 +166,8 @@ const styles = {
   },
   detailImageWrap: {
     width: '100%',
-    height: 160,
+    height: 148,
+    flexShrink: 0,
     backgroundColor: '#0B132B',
     overflow: 'hidden',
     position: 'relative',
@@ -169,9 +198,13 @@ const styles = {
     boxShadow: '0 4px 14px rgba(0, 0, 0, 0.4)',
   },
   detailBody: {
-    display: 'grid',
-    gap: 12,
-    padding: 16,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 10,
+    padding: '14px 16px',
+    flex: '1 1 auto',
+    minHeight: 0,
+    overflowY: 'auto',
   },
   detailBadgeRow: {
     display: 'flex',
@@ -246,11 +279,16 @@ const styles = {
     WebkitBoxOrient: 'vertical',
     overflow: 'hidden',
   },
-  detailActions: {
+  detailFooter: {
     display: 'flex',
     justifyContent: 'flex-end',
+    padding: '10px 16px 14px',
+    borderTop: `1px solid ${UI_COLORS.border}`,
+    background: 'rgba(255,255,255,0.98)',
+    flexShrink: 0,
   },
   detailButton: {
+    width: '100%',
     minHeight: 38,
     display: 'inline-flex',
     alignItems: 'center',

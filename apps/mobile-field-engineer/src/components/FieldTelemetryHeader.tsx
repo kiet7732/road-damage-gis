@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AppIcon, getOrLoadUserLocation, type CachedUserLocation } from '../shared/mobileShared';
+import { AppIcon, formatGpsCoordinates, getOrLoadUserLocation, type CachedUserLocation } from '../shared/mobileShared';
 import { engineerColors, engineerRadius, engineerSpacing } from '../styles/engineerTheme';
 
 type Props = {
@@ -54,10 +54,10 @@ export default function FieldTelemetryHeader({
       </View>
 
       {/* Coordinate chip if available */}
-      {location ? (
+      {location && Number.isFinite(location.latitude) && Number.isFinite(location.longitude) ? (
         <View style={styles.coordBar}>
           <Text style={styles.coordText}>
-            📍 TỌA ĐỘ: {location.latitude.toFixed(5)}°N, {location.longitude.toFixed(5)}°E
+            📍 TỌA ĐỘ: {formatGpsCoordinates(location.latitude, location.longitude, 5).replace(', ', '°N, ')}°E
           </Text>
         </View>
       ) : null}

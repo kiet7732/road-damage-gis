@@ -1,8 +1,9 @@
 from functools import lru_cache
+import logging
 from pathlib import Path
 
 from dotenv import load_dotenv
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -184,6 +185,20 @@ class Settings(BaseSettings):
     def build_public_upload_url(self, relative_path: str) -> str:
         normalized_relative_path = relative_path.replace("\\", "/").lstrip("/")
         return f"{self.normalized_backend_public_base_url}{self.normalized_upload_url_prefix}/{normalized_relative_path}"
+
+    @model_validator(mode="after")
+    def validate_security_defaults(self) -> "Settings":
+        secret = (self.jwt_secret_key or "").strip()
+        if secret in {"", "change-me-in-production"}:
+            if self.is_production:
+                raise ValueError(
+                    "JWT_SECRET_KEY phải được cấu hình giá trị bí mật riêng khi chạy ở môi trường production."
+                )
+            if self.normalized_app_env not in {"test"}:
+                logging.getLogger(__name__).warning(
+                    "JWT_SECRET_KEY đang dùng giá trị mặc định, không an toàn cho production."
+                )
+        return self
 
 
 @lru_cache

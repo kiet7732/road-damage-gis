@@ -199,3 +199,50 @@ class AntiFraudMetadataTests(unittest.TestCase):
         self.assertIn("distance_meters", checkin_action["action_payload_json"])
         self.assertIn("client_distance_meters", checkin_action["action_payload_json"])
         self.assertFalse(checkin_action["action_payload_json"]["is_mocked"])
+
+    def test_checkin_rejects_low_accuracy_before_mutating_db(self) -> None:
+        """Độ chính xác GPS > 25m phải bị từ chối 400 trước khi ghi field_checked_in_at vào DB."""
+        response = self.client.post(
+            f"/api/engineer/reports/{self.report_id}/check-in",
+            json={
+                "latitude": self.report_lat,
+                "longitude": self.report_lon,
+                "gps_accuracy": 35.0,
+                "source": "gps_live",
+                "is_mocked": False,
+                "distance_meters": 0.0,
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        row = self.connection.execute(
+            "SELECT field_checked_in_at, field_status FROM reports WHERE id = ?",
+            (self.report_id,),
+        ).fetchone()
+        self.assertIsNone(row["field_checked_in_at"])
+        self.assertNotEqual(row["field_status"], "inspection_in_progress")
+
+        action = self.connection.execute(
+            """
+            SELECT * FROM report_engineer_actions
+            WHERE report_id = ? AND action_type = 'check_in_rejected'
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (self.report_id,),
+        ).fetchone()
+        self.assertIsNotNone(action)
+        action_payload = json.loads(action["action_payload_json"])
+        self.assertEqual(action_payload["rejection_reason"], "accuracy_too_low")
+
+    def test_checkin_rejects_invalid_coordinates_and_zero_accuracy(self) -> None:
+        """Schema từ chối gps_accuracy <= 0, (0, 0), hoặc vượt biên [-90, 90] / [-180, 180]."""
+        for bad_payload in (
+            {"latitude": self.report_lat, "longitude": self.report_lon, "gps_accuracy": 0.0},
+            {"latitude": 0.0, "longitude": 0.0, "gps_accuracy": 5.0},
+            {"latitude": 99.0, "longitude": self.report_lon, "gps_accuracy": 5.0},
+            {"latitude": self.report_lat, "longitude": -200.0, "gps_accuracy": 5.0},
+        ):
+            res = self.client.post(
+                f"/api/engineer/reports/{self.report_id}/check-in",
+                json=bad_payload,
+            )
+            self.assertEqual(res.status_code, 422)

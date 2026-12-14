@@ -9,7 +9,7 @@ import Panel from '../Panel';
 import { DAMAGE_TYPES, UI_COLORS } from '../../constants/statusColors';
 import { formatDateTime } from '../../utils/formatters';
 import { getAiPredictedDamageType } from '../../utils/reportDamage';
-import { SEVERITY_CONFIG, getPriorityBadgeConfig } from './reportDetailConstants';
+import { getPriorityBadgeConfig, getSeverityBadgeConfig } from './reportDetailConstants';
 import { DetailItem } from './ReportInfoCard';
 
 export default function ReportSurveyEvidenceCard({ report, onSelectPhoto }) {
@@ -54,7 +54,8 @@ export default function ReportSurveyEvidenceCard({ report, onSelectPhoto }) {
               <DetailItem
                 label="Cự ly tới điểm sự cố"
                 value={
-                  report.field_checked_in_distance_meters != null
+                  report.field_checked_in_distance_meters != null &&
+                  Number.isFinite(Number(report.field_checked_in_distance_meters))
                     ? `${Number(report.field_checked_in_distance_meters).toFixed(2)}m`
                     : '≤ 30m'
                 }
@@ -76,7 +77,9 @@ export default function ReportSurveyEvidenceCard({ report, onSelectPhoto }) {
         </div>
 
         {/* Technical Survey Results */}
-        {report.field_verified_damage_type || report.field_status === 'survey_completed' ? (
+        {report.field_verified_damage_type
+        || report.survey_completed_at
+        || ['survey_completed', 'surveyed'].includes(String(report.field_status || '').toLowerCase()) ? (
           <div style={{ marginTop: 14, display: 'grid', gap: 12 }}>
             <div style={styles.infoGrid}>
               <DetailItem
@@ -98,16 +101,21 @@ export default function ReportSurveyEvidenceCard({ report, onSelectPhoto }) {
                 label="Mức độ nghiêm trọng"
                 value={
                   report.field_severity ? (
-                    <span
-                      style={{
-                        ...styles.badgePill,
-                        color: (SEVERITY_CONFIG[report.field_severity] || SEVERITY_CONFIG['Trung bình']).text,
-                        background: (SEVERITY_CONFIG[report.field_severity] || SEVERITY_CONFIG['Trung bình']).background,
-                        borderColor: (SEVERITY_CONFIG[report.field_severity] || SEVERITY_CONFIG['Trung bình']).border,
-                      }}
-                    >
-                      {report.field_severity}
-                    </span>
+                    (() => {
+                      const sCfg = getSeverityBadgeConfig(report.field_severity);
+                      return (
+                        <span
+                          style={{
+                            ...styles.badgePill,
+                            color: sCfg.text,
+                            background: sCfg.background,
+                            borderColor: sCfg.border,
+                          }}
+                        >
+                          {sCfg.label}
+                        </span>
+                      );
+                    })()
                   ) : (
                     'Chưa đánh giá'
                   )
@@ -172,7 +180,12 @@ export default function ReportSurveyEvidenceCard({ report, onSelectPhoto }) {
                   <img
                     src={att.file_url}
                     alt={`Ảnh khảo sát ${idx + 1}`}
+                    loading="lazy"
+                    decoding="async"
                     style={styles.attachmentImg}
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
                   />
                   <div style={styles.attachmentHoverOverlay}>
                     <FiMaximize2 size={20} color="#FFFFFF" />

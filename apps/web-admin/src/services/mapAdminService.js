@@ -100,6 +100,14 @@ export async function fetchAdministrativeHierarchy(scopeKey = '') {
 const provinceBoundaryCache = new Map();
 const wardBoundariesCache = new Map();
 
+export function clearMapAdminCaches() {
+  cachedHierarchy = null;
+  cachedHierarchyPromise = null;
+  cachedHierarchyScopeKey = null;
+  provinceBoundaryCache.clear();
+  wardBoundariesCache.clear();
+}
+
 export async function fetchProvinceBoundaryGis(province) {
   const normalizedKey = (province || '').trim();
   if (!normalizedKey) {
@@ -142,9 +150,12 @@ export async function fetchReportClustersGis({
   eps = 0.003,
   minPoints = 2,
   status = '',
+  damageType = '',
+  periodDays = '',
   province = '',
   district = '',
   ward = '',
+  roadName = '',
 } = {}) {
   const params = {
     eps,
@@ -154,6 +165,12 @@ export async function fetchReportClustersGis({
   if (status) {
     params.status = status;
   }
+  if (damageType) {
+    params.damage_type = damageType;
+  }
+  if (periodDays) {
+    params.period_days = Number(periodDays);
+  }
   if (province?.trim()) {
     params.province = province.trim();
   }
@@ -162,6 +179,9 @@ export async function fetchReportClustersGis({
   }
   if (ward?.trim()) {
     params.ward = ward.trim();
+  }
+  if (roadName?.trim()) {
+    params.road_name = roadName.trim();
   }
 
   const response = await api.get('/gis/reports/clusters', { params });

@@ -6,22 +6,21 @@ import { getDamageTypeLabel, getPriorityLabel, getSeverityLabel } from '../utils
 
 type TaskAiSurveySummaryCardProps = {
   task: EngineerTask;
-  aiConfidenceText: string;
+  aiConfidenceText?: string;
   surveyProgressText: string;
 };
 
 export default function TaskAiSurveySummaryCard({
   task,
-  aiConfidenceText,
   surveyProgressText,
 }: TaskAiSurveySummaryCardProps) {
   const priorityAssessment = task.priorityAssessment || computePriorityAssessment(task, task.fieldPriority);
 
   return (
     <View style={styles.card}>
-      <Text style={styles.sectionTitle}>HỒ SƠ THẨM ĐỊNH KỸ THUẬT & CHỈ SỐ S_PRIORITY</Text>
+      <Text style={styles.sectionTitle}>HỒ SƠ THẨM ĐỊNH KỸ THUẬT</Text>
 
-      {/* AI suggestion & S_priority panel */}
+      {/* AI suggestion panel */}
       <View
         style={[
           styles.aiPanel,
@@ -33,22 +32,17 @@ export default function TaskAiSurveySummaryCard({
       >
         <View style={styles.aiHeader}>
           <Text style={[styles.aiTitle, { color: priorityAssessment.color }]}>
-            🤖 ĐÁNH GIÁ ƯU TIÊN AI (S_PRIORITY)
-          </Text>
-          <Text style={[styles.aiConfidence, { color: priorityAssessment.color }]}>
-            S_priority = {priorityAssessment.scorePercent}%
+            🤖 GỢI Ý ĐÁNH GIÁ AI
           </Text>
         </View>
 
         <Text style={[styles.priorityLevelText, { color: priorityAssessment.color }]}>
-          {priorityAssessment.levelLabel} ({priorityAssessment.thresholdText})
+          {priorityAssessment.levelLabel}
         </Text>
 
         <Text style={styles.aiResult}>
-          Nhãn chính: <Text style={{ fontWeight: '900' }}>{task.aiSuggestedDamageLabel || 'Không rõ'}</Text> ({task.aiDetectionCount} vùng phát hiện • Độ tin cậy cao nhất: {aiConfidenceText})
+          Nhãn gợi ý: <Text style={{ fontWeight: '900' }}>{task.aiSuggestedDamageLabel || 'Chưa xác định'}</Text>
         </Text>
-
-        <Text style={styles.formulaText}>{priorityAssessment.formulaText}</Text>
 
         <Text style={styles.techDescText}>{priorityAssessment.technicalDescription}</Text>
       </View>

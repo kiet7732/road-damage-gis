@@ -1,8 +1,8 @@
 import { useFocusEffect, type CompositeScreenProps } from '@react-navigation/native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FieldTelemetryHeader from '../../components/FieldTelemetryHeader';
 import { getFieldEngineerUiLabel } from '../../../../../packages/shared-constants/src/engineerLabels';
@@ -11,6 +11,7 @@ import { AppButton, AppIcon, EmptyState } from '../../shared/mobileShared';
 import {
   claimEngineerTask,
   fetchEngineerHomeScreenData,
+  fetchEngineerNotifications,
   type EngineerTask,
   type EngineerTaskScope,
 } from '../../services/engineerReportService';
@@ -37,10 +38,21 @@ export default function EngineerHomeScreen({ navigation }: Props) {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isClaimingId, setIsClaimingId] = useState<string | null>(null);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
   const [error, setError] = useState('');
   const hasLoadedRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const latestRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadData = useCallback(async (isRefresh = false) => {
+    const requestId = ++latestRequestIdRef.current;
     // Stale-While-Revalidate: Only show blocking spinner on cold start when no data exists
     if (isRefresh) {
       setIsRefreshing(true);
@@ -49,16 +61,26 @@ export default function EngineerHomeScreen({ navigation }: Props) {
     }
     setError('');
     try {
-      const data = await fetchEngineerHomeScreenData();
+      const [data, notifResp] = await Promise.all([
+        fetchEngineerHomeScreenData(),
+        fetchEngineerNotifications(5).catch(() => null),
+      ]);
+      if (!isMountedRef.current || requestId !== latestRequestIdRef.current) return;
       hasLoadedRef.current = true;
       setSummary(data.summary);
       setActiveTask(data.activeTask);
       setUrgentQueue(data.urgentQueue);
+      if (notifResp) {
+        setUnreadNotifCount(notifResp.unread_count);
+      }
     } catch (loadError) {
+      if (!isMountedRef.current || requestId !== latestRequestIdRef.current) return;
       setError(loadError instanceof Error ? loadError.message : getFieldEngineerUiLabel('homeLoadErrorTitle'));
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (isMountedRef.current && requestId === latestRequestIdRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, []);
 
@@ -77,12 +99,20 @@ export default function EngineerHomeScreen({ navigation }: Props) {
     setIsClaimingId(task.id);
     try {
       await claimEngineerTask(task.id);
+      if (!isMountedRef.current) return;
       await loadData();
-      navigation.navigate('EngineerTaskDetail', { reportId: task.id });
+      if (isMountedRef.current) {
+        navigation.navigate('EngineerTaskDetail', { reportId: task.id });
+      }
     } catch (claimErr) {
-      setError(claimErr instanceof Error ? claimErr.message : 'Không thể tiếp nhận điểm này.');
+      if (!isMountedRef.current) return;
+      const msg = claimErr instanceof Error ? claimErr.message : 'Không thể tiếp nhận điểm này.';
+      Alert.alert('Không thể tiếp nhận', msg);
+      void loadData(true);
     } finally {
-      setIsClaimingId(null);
+      if (isMountedRef.current) {
+        setIsClaimingId(null);
+      }
     }
   };
 
@@ -165,6 +195,32 @@ export default function EngineerHomeScreen({ navigation }: Props) {
               </View>
             ) : null}
 
+            {unreadNotifCount > 0 ? (
+              <Pressable
+                onPress={() => navigation.navigate('EngineerNotifications')}
+                style={({ pressed }) => [
+                  {
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 8,
+                    backgroundColor: '#EFF6FF',
+                    borderWidth: 1,
+                    borderColor: '#BFDBFE',
+                    borderRadius: engineerRadius.sm,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                  },
+                  pressed && styles.btnPressed,
+                ]}
+              >
+                <AppIcon name="notifications" size={16} color={engineerColors.brandAccent} containerSize={20} />
+                <Text style={{ flex: 1, color: '#1E3A8A', fontSize: 12.5, fontWeight: '700' }}>
+                  Bạn có {unreadNotifCount} thông báo phân công / điều phối mới
+                </Text>
+                <AppIcon name="chevron-forward" size={15} color={engineerColors.brandAccent} containerSize={16} />
+              </Pressable>
+            ) : null}
+
             {/* 2. Trọng tâm: Nhiệm vụ đang làm (Active Work Order Hero) */}
             {activeTask ? (
               <View style={styles.activeMissionCard}>
@@ -185,11 +241,23 @@ export default function EngineerHomeScreen({ navigation }: Props) {
 
                 <View style={styles.activeActions}>
                   <Pressable
-                    onPress={() => navigation.navigate('EngineerCheckIn', { reportId: activeTask.id })}
+                    onPress={() =>
+                      navigation.navigate(
+                        activeTask.canCheckIn ? 'EngineerCheckIn' : 'EngineerSurvey',
+                        { reportId: activeTask.id },
+                      )
+                    }
                     style={({ pressed }) => [styles.btnCheckIn, pressed && styles.btnPressed]}
                   >
-                    <AppIcon name="radio-outline" size={16} color="#FFFFFF" containerSize={18} />
-                    <Text style={styles.btnCheckInText}>ĐẾN NƠI & CHECK-IN</Text>
+                    <AppIcon
+                      name={activeTask.canCheckIn ? 'radio-outline' : 'create-outline'}
+                      size={16}
+                      color="#FFFFFF"
+                      containerSize={18}
+                    />
+                    <Text style={styles.btnCheckInText}>
+                      {activeTask.canCheckIn ? 'ĐẾN NƠI & CHECK-IN' : 'CẬP NHẬT KHẢO SÁT'}
+                    </Text>
                   </Pressable>
 
                   <Pressable

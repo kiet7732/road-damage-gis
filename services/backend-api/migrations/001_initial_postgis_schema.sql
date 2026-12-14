@@ -132,6 +132,9 @@ CREATE INDEX IF NOT EXISTS idx_reports_detections_jsonb ON reports USING GIN(det
 
 -- Chỉ mục B-Tree trên các trường lọc nghiệp vụ và phân cấp địa giới
 CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status);
+CREATE INDEX IF NOT EXISTS idx_reports_lower_status ON reports(LOWER(TRIM(COALESCE(status, ''))));
+CREATE INDEX IF NOT EXISTS idx_reports_province ON reports(province);
+CREATE INDEX IF NOT EXISTS idx_reports_lower_province ON reports(LOWER(TRIM(COALESCE(province, ''))));
 CREATE INDEX IF NOT EXISTS idx_reports_created_at_desc ON reports(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_reports_district_ward ON reports(district, ward);
 CREATE INDEX IF NOT EXISTS idx_reports_road_name ON reports(road_name);
@@ -142,12 +145,12 @@ CREATE INDEX IF NOT EXISTS idx_reports_claimed_engineer ON reports(claimed_by_en
 
 -- 8. Cột phát sinh (Stored Generated Columns) & Bổ sung cột hỗ trợ tương thích ngược
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS admin_approved_for_survey INTEGER DEFAULT 1;
-ALTER TABLE reports ADD COLUMN IF NOT EXISTS latitude REAL GENERATED ALWAYS AS (ST_Y(geom)) STORED;
-ALTER TABLE reports ADD COLUMN IF NOT EXISTS longitude REAL GENERATED ALWAYS AS (ST_X(geom)) STORED;
-ALTER TABLE reports ADD COLUMN IF NOT EXISTS field_checked_in_latitude REAL GENERATED ALWAYS AS (ST_Y(field_checked_in_geom)) STORED;
-ALTER TABLE reports ADD COLUMN IF NOT EXISTS field_checked_in_longitude REAL GENERATED ALWAYS AS (ST_X(field_checked_in_geom)) STORED;
-ALTER TABLE geocoding_cache ADD COLUMN IF NOT EXISTS latitude REAL GENERATED ALWAYS AS (ST_Y(geom)) STORED;
-ALTER TABLE geocoding_cache ADD COLUMN IF NOT EXISTS longitude REAL GENERATED ALWAYS AS (ST_X(geom)) STORED;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION GENERATED ALWAYS AS (ST_Y(geom)) STORED;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION GENERATED ALWAYS AS (ST_X(geom)) STORED;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS field_checked_in_latitude DOUBLE PRECISION GENERATED ALWAYS AS (ST_Y(field_checked_in_geom)) STORED;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS field_checked_in_longitude DOUBLE PRECISION GENERATED ALWAYS AS (ST_X(field_checked_in_geom)) STORED;
+ALTER TABLE geocoding_cache ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION GENERATED ALWAYS AS (ST_Y(geom)) STORED;
+ALTER TABLE geocoding_cache ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION GENERATED ALWAYS AS (ST_X(geom)) STORED;
 
 -- 9. Hàm json_extract tương thích với các biểu thức SQL dùng chung
 CREATE OR REPLACE FUNCTION json_extract(doc jsonb, path_expr text)

@@ -3,6 +3,7 @@ import {
   api,
   getApiBaseURL,
 } from '../../../../packages/api-client/src';
+import { appendImageFileToFormData } from '../../../../packages/mobile-shared/src/exifService';
 import type { DamageTypeCode, ReportStatus } from '../constants/theme';
 import type { GpsLocation } from '../types/navigation';
 import type {
@@ -185,6 +186,10 @@ export const getLocationSourceLabel = (source?: string | null): string => {
 
   if (normalized === 'map_selected') {
     return 'Người dùng chọn lại vị trí trên bản đồ';
+  }
+
+  if (normalized === 'camera_exif') {
+    return 'Vị trí trích từ EXIF ảnh chụp';
   }
 
   return 'Vị trí lấy tại nơi chụp ảnh';
@@ -634,33 +639,6 @@ export const fetchReportDetail = async (
   return mapBackendReportToMobileReportDetail(response);
 };
 
-const getFileNameFromUri = (uri: string): string => {
-  const cleanUri = uri.split('?')[0];
-  return cleanUri.substring(cleanUri.lastIndexOf('/') + 1) || `road-damage-${Date.now()}.jpg`;
-};
-
-const getMimeTypeFromUri = (uri: string): string => {
-  const lowerUri = uri.toLowerCase();
-
-  if (lowerUri.endsWith('.png')) {
-    return 'image/png';
-  }
-
-  if (lowerUri.endsWith('.webp')) {
-    return 'image/webp';
-  }
-
-  return 'image/jpeg';
-};
-
-const appendPhotoToFormData = (formData: FormData, photoUri: string): void => {
-  formData.append('image', {
-    uri: photoUri,
-    name: getFileNameFromUri(photoUri),
-    type: getMimeTypeFromUri(photoUri),
-  } as unknown as Blob);
-};
-
 const appendGpsToFormData = (formData: FormData, gps: GpsLocation): void => {
   formData.append('latitude', String(gps.latitude));
   formData.append('longitude', String(gps.longitude));
@@ -681,7 +659,7 @@ export const submitRoadDamageReport = async (
 ): Promise<Report> => {
   const formData = new FormData();
 
-  appendPhotoToFormData(formData, payload.photoUri);
+  await appendImageFileToFormData(formData, 'image', payload.photoUri, 'road-damage');
   appendGpsToFormData(formData, payload.gps);
   formData.append('note', payload.note?.trim() ?? '');
   formData.append('image_source', payload.imageSource?.trim() || 'camera_live');
@@ -709,7 +687,7 @@ export const previewRoadDamageDetection = async (
   photoUri: string,
 ): Promise<ReportAiResult> => {
   const formData = new FormData();
-  appendPhotoToFormData(formData, photoUri);
+  await appendImageFileToFormData(formData, 'image', photoUri, 'preview-road-damage');
 
   const response = await api.post<BackendAiResult, FormData>(
     '/reports/preview-ai',
@@ -802,14 +780,23 @@ export const checkRestrictedZone = async ({
 };
 
 export const fetchActiveRoadRestrictions = async (): Promise<RoadRestrictionMapItem[]> => {
-  const response = await api.get<{ total: number; items: RoadRestrictionMapItem[] }>(
+  const response = await api.get<{ total: number; items: Array<RoadRestrictionMapItem & { is_currently_effective?: boolean }> }>(
     '/gis/road-restrictions',
     {
-      params: { is_active: true },
+      params: { is_active: true, currently_effective: true },
       suppressGlobalError: true,
     },
   );
-  return Array.isArray(response?.items) ? response.items : [];
+  const items = Array.isArray(response?.items) ? response.items : [];
+  const nowMs = Date.now();
+  return items.filter((item) => {
+    if (item.is_currently_effective === false) return false;
+    if (item.end_date) {
+      const endMs = new Date(item.end_date).getTime();
+      if (!Number.isNaN(endMs) && endMs < nowMs) return false;
+    }
+    return Boolean(item.is_active);
+  });
 };
 
 export const fetchUserNotifications = async (

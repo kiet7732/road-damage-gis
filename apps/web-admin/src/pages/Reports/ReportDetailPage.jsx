@@ -66,6 +66,7 @@ export default function ReportDetailPage() {
 
   const {
     data: timelineItemsData,
+    reload: reloadTimeline,
   } = useAsyncData(async () => {
     if (!reportId) {
       return [];
@@ -129,8 +130,13 @@ export default function ReportDetailPage() {
     ];
 
     if (Array.isArray(timelineItemsData) && timelineItemsData.length > 0) {
+      const toSafeTimestamp = (value) => {
+        if (!value) return 0;
+        const ts = new Date(value).getTime();
+        return Number.isFinite(ts) ? ts : 0;
+      };
       const sortedEvents = [...timelineItemsData].sort(
-        (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+        (a, b) => toSafeTimestamp(a?.created_at) - toSafeTimestamp(b?.created_at),
       );
 
       for (const event of sortedEvents) {
@@ -144,11 +150,13 @@ export default function ReportDetailPage() {
             description: `${engineerName} · ${timeStr}`,
           });
         } else if (event.action_type === 'check_in') {
-          const dist = event.action_payload_json?.distance_meters != null
-            ? `${Number(event.action_payload_json.distance_meters).toFixed(2)}m`
+          const distNum = Number(event.action_payload_json?.distance_meters);
+          const dist = event.action_payload_json?.distance_meters != null && Number.isFinite(distNum)
+            ? `${distNum.toFixed(2)}m`
             : '≤ 30m';
-          const acc = event.action_payload_json?.gps_accuracy != null
-            ? `±${Math.round(event.action_payload_json.gps_accuracy)}m`
+          const accNum = Number(event.action_payload_json?.gps_accuracy);
+          const acc = event.action_payload_json?.gps_accuracy != null && Number.isFinite(accNum)
+            ? `±${Math.round(accNum)}m`
             : 'chuẩn';
           items.push({
             key: `action-${event.id}`,
@@ -285,8 +293,12 @@ export default function ReportDetailPage() {
     return null;
   }
 
+  const isMutatingAny = isUpdatingStatus || isUpdatingDamageType || isAssigningEngineer || isRevokingEngineer;
+  const reportRegionLabel = activeReport.province || managedProvince || 'Chưa xác định';
+  const isWithinManagedRegion = canAccessProvince(activeReport.province);
+
   const handleUpdateStatus = async () => {
-    if (!reportId || !statusDraft) {
+    if (!reportId || !statusDraft || isMutatingAny || !isWithinManagedRegion) {
       return;
     }
 
@@ -298,7 +310,7 @@ export default function ReportDetailPage() {
         admin_note: adminNoteDraft.trim() || null,
       });
 
-      await reload('refresh');
+      await Promise.all([reload('refresh'), reloadTimeline('refresh')]);
       showToast('Cập nhật trạng thái báo cáo thành công.');
     } catch (requestError) {
       showToast(getReportDetailErrorMessage(requestError), 'error');
@@ -308,7 +320,7 @@ export default function ReportDetailPage() {
   };
 
   const handleUpdateDamageType = async () => {
-    if (!reportId || !damageTypeDraft) {
+    if (!reportId || !damageTypeDraft || isMutatingAny || !isWithinManagedRegion) {
       return;
     }
 
@@ -320,7 +332,7 @@ export default function ReportDetailPage() {
         is_ai_overridden: true,
       });
 
-      await reload('refresh');
+      await Promise.all([reload('refresh'), reloadTimeline('refresh')]);
       showToast('Đã cập nhật loại hư hỏng sau xác minh.');
     } catch (requestError) {
       showToast(getReportDetailErrorMessage(requestError), 'error');
@@ -330,7 +342,7 @@ export default function ReportDetailPage() {
   };
 
   const handleAssignEngineer = async () => {
-    if (!reportId || !selectedEngineerId) {
+    if (!reportId || !selectedEngineerId || isMutatingAny || !isWithinManagedRegion) {
       return;
     }
 
@@ -343,7 +355,7 @@ export default function ReportDetailPage() {
         await assignReportEngineer(reportId, selectedEngineerId);
         showToast('Đã phân công kỹ sư giám sát kiểm tra phản ánh.');
       }
-      await reload('refresh');
+      await Promise.all([reload('refresh'), reloadTimeline('refresh')]);
     } catch (requestError) {
       showToast(getReportDetailErrorMessage(requestError), 'error');
     } finally {
@@ -352,7 +364,7 @@ export default function ReportDetailPage() {
   };
 
   const handleRevokeEngineer = async () => {
-    if (!reportId) {
+    if (!reportId || isMutatingAny || !isWithinManagedRegion) {
       return;
     }
 
@@ -360,7 +372,7 @@ export default function ReportDetailPage() {
     try {
       await revokeReportEngineer(reportId);
       setSelectedEngineerId('');
-      await reload('refresh');
+      await Promise.all([reload('refresh'), reloadTimeline('refresh')]);
       showToast('Đã thu hồi phân công kỹ sư.');
     } catch (requestError) {
       showToast(getReportDetailErrorMessage(requestError), 'error');
@@ -368,9 +380,6 @@ export default function ReportDetailPage() {
       setIsRevokingEngineer(false);
     }
   };
-
-  const reportRegionLabel = activeReport.province || managedProvince || 'Chưa xác định';
-  const isWithinManagedRegion = canAccessProvince(activeReport.province);
 
   return (
     <section style={styles.page}>
@@ -426,7 +435,7 @@ export default function ReportDetailPage() {
             isRevoking={isRevokingEngineer}
             onAssignEngineer={handleAssignEngineer}
             onRevokeEngineer={handleRevokeEngineer}
-            disabled={!isWithinManagedRegion}
+            disabled={!isWithinManagedRegion || isMutatingAny}
           />
 
           <ReportStatusActionCard
@@ -441,6 +450,7 @@ export default function ReportDetailPage() {
             setDamageTypeDraft={setDamageTypeDraft}
             isUpdatingDamageType={isUpdatingDamageType}
             onUpdateDamageType={handleUpdateDamageType}
+            disabled={!isWithinManagedRegion || isMutatingAny}
           />
 
           <ReportTimelineCard historyItems={historyItems} />

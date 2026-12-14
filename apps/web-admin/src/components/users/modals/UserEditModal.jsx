@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { FiEdit2, FiAlertCircle, FiX } from 'react-icons/fi';
 import { UI_COLORS } from '../../../constants/statusColors';
 import {
@@ -20,6 +21,17 @@ export default function UserEditModal({
   isProvinceOfficer = false,
   lockedProvince = '',
 }) {
+  useEffect(() => {
+    if (!isOpen || !selectedUser) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && !actionLoading) {
+        onClose?.();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, selectedUser, actionLoading, onClose]);
+
   if (!isOpen || !selectedUser) return null;
 
   const isNoScopeRole =

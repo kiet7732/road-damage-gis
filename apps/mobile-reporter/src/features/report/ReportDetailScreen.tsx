@@ -43,6 +43,7 @@ export default function ReportDetailScreen({ route }: ReportDetailScreenProps) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [isPhotoViewerOpen, setIsPhotoViewerOpen] = useState(false);
+  const [photoLoadError, setPhotoLoadError] = useState(false);
   const [photoNaturalSize, setPhotoNaturalSize] = useState({ width: 3, height: 4 });
   const [photoZoom, setPhotoZoom] = useState(1);
   const [copiedAddressToast, setCopiedAddressToast] = useState(false);
@@ -87,19 +88,26 @@ export default function ReportDetailScreen({ route }: ReportDetailScreenProps) {
 
   const handleCopyAddress = async () => {
     if (!report) return;
+    const hasValidGps =
+      typeof report.gps?.latitude === 'number' &&
+      typeof report.gps?.longitude === 'number' &&
+      Number.isFinite(report.gps.latitude) &&
+      Number.isFinite(report.gps.longitude);
     const textToCopy =
       report.formattedAddress ||
       report.address ||
-      `${report.gps.latitude.toFixed(6)}, ${report.gps.longitude.toFixed(6)}`;
+      (hasValidGps ? `${report.gps.latitude.toFixed(6)}, ${report.gps.longitude.toFixed(6)}` : '');
 
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
-      await navigator.clipboard.writeText(textToCopy);
-    } else {
-      try {
+    if (!textToCopy) return;
+
+    try {
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(textToCopy);
+      } else {
         await Share.share({ message: textToCopy });
-      } catch {
-        // ignore
       }
+    } catch {
+      return;
     }
 
     setCopiedAddressToast(true);
@@ -107,7 +115,9 @@ export default function ReportDetailScreen({ route }: ReportDetailScreenProps) {
       clearTimeout(copyToastTimeoutRef.current);
     }
     copyToastTimeoutRef.current = setTimeout(() => {
-      setCopiedAddressToast(false);
+      if (isMountedRef.current) {
+        setCopiedAddressToast(false);
+      }
     }, 2000);
   };
 
@@ -120,6 +130,10 @@ export default function ReportDetailScreen({ route }: ReportDetailScreenProps) {
       label: report.title,
     });
   };
+
+  useEffect(() => {
+    setPhotoLoadError(false);
+  }, [report?.photoUri]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -190,7 +204,7 @@ export default function ReportDetailScreen({ route }: ReportDetailScreenProps) {
               <Text selectable style={styles.sectionTitle}>
                 Ảnh hiện trường
               </Text>
-              {report.photoUri ? (
+              {report.photoUri && !photoLoadError ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Xem ảnh hiện trường toàn màn hình"
@@ -202,9 +216,15 @@ export default function ReportDetailScreen({ route }: ReportDetailScreenProps) {
                     style={StyleSheet.absoluteFillObject}
                     blurRadius={20}
                     resizeMode="cover"
+                    onError={() => setPhotoLoadError(true)}
                   />
                   <View style={styles.photoBackdropOverlay} />
-                  <Image source={{ uri: report.photoUri }} style={styles.photo} resizeMode="contain" />
+                  <Image
+                    source={{ uri: report.photoUri }}
+                    style={styles.photo}
+                    resizeMode="contain"
+                    onError={() => setPhotoLoadError(true)}
+                  />
                   <View style={styles.photoHint}>
                     <AppIcon name="expand-outline" size={iconSize.sm} color={colors.surface} containerSize={16} />
                     <Text selectable={false} style={styles.photoHintText}>
@@ -213,7 +233,14 @@ export default function ReportDetailScreen({ route }: ReportDetailScreenProps) {
                   </View>
                 </Pressable>
               ) : (
-                <StateMessage title="Chưa có ảnh" description="Hiện chưa có ảnh cho phản ánh này." />
+                <StateMessage
+                  title={photoLoadError ? 'Không tải được ảnh' : 'Chưa có ảnh'}
+                  description={
+                    photoLoadError
+                      ? 'Ảnh hiện trường tạm thời không khả dụng. Vui lòng kéo xuống để thử tải lại.'
+                      : 'Hiện chưa có ảnh cho phản ánh này.'
+                  }
+                />
               )}
             </InfoCard>
 

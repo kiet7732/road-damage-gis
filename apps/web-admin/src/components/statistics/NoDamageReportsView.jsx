@@ -104,7 +104,14 @@ export default function NoDamageReportsView() {
     queryState.hasDamageDetected,
   ]);
 
-  const items = Array.isArray(data?.items) ? data.items : [];
+  const items = useMemo(() => {
+    const rawItems = Array.isArray(data?.items) ? data.items : [];
+    const isRepaired = (item) => {
+      const s = String(item?.status || '').trim().toLowerCase();
+      return s === 'repaired' || s === 'resolved' || s === 'done';
+    };
+    return [...rawItems].sort((a, b) => Number(isRepaired(a)) - Number(isRepaired(b)));
+  }, [data?.items]);
 
   const total = Number(data?.total) || 0;
   const totalPages = Math.max(Math.ceil(total / PAGE_SIZE), 1);
@@ -245,10 +252,21 @@ export default function NoDamageReportsView() {
                                 alt="Ảnh hiện trường"
                                 style={styles.thumbnail}
                                 loading="lazy"
+                                onError={(e) => {
+                                  e.currentTarget.style.display = 'none';
+                                  const fallback = e.currentTarget.nextElementSibling;
+                                  if (fallback) fallback.style.display = 'flex';
+                                }}
                               />
-                            ) : (
-                              <div style={styles.noThumbnail}>Không có ảnh</div>
-                            )}
+                            ) : null}
+                            <div
+                              style={{
+                                ...styles.noThumbnail,
+                                display: imageUrl ? 'none' : 'flex',
+                              }}
+                            >
+                              Không có ảnh
+                            </div>
                           </div>
                         </td>
 
@@ -401,6 +419,9 @@ export default function NoDamageReportsView() {
               src={lightboxImageUrl}
               alt="Ảnh phóng to"
               style={styles.lightboxImage}
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
             />
             <button
               type="button"

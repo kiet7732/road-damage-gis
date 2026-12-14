@@ -1,6 +1,8 @@
 from collections.abc import Generator
 from datetime import datetime, timezone
+import math
 from pathlib import Path
+import re
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -26,9 +28,14 @@ from app.provinces_data import (
 )
 from app.modules.auth.schemas import AuthUser
 from app.modules.auth.repository import AuthRepository
+from app.modules.notifications.repository import NotificationRepository
 from app.modules.reports.ai_client import AiServiceClient
 from app.modules.reports.exif_service import extract_gis_exif, inject_gis_exif
-from app.modules.reports.repository import CHECKIN_NEAR_THRESHOLD_METERS, ReportRepository
+from app.modules.reports.repository import (
+    CHECKIN_MAX_ACCURACY_METERS,
+    CHECKIN_NEAR_THRESHOLD_METERS,
+    ReportRepository,
+)
 from app.modules.reports.schemas import (
     AdminAssignEngineerRequest,
     AdminDashboardResponse,
@@ -50,7 +57,7 @@ from app.modules.reports.schemas import (
     UpdateReportDamageTypeRequest,
     UpdateReportStatusRequest,
 )
-from app.modules.reports.service import ReportService
+from app.modules.reports.service import ReportService, validate_and_read_image_upload
 
 
 router = APIRouter(tags=["reports"])
@@ -126,8 +133,8 @@ async def preview_report_ai(
 
 @router.get("/reports/history", response_model=ReporterReportListResponse)
 def list_report_history(
-    limit: int = 50,
-    offset: int = 0,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     current_user: AuthUser = Depends(get_current_user),
 ) -> ReporterReportListResponse:
     enforce_web_only_role_restriction(current_user)
@@ -147,11 +154,16 @@ def get_nearby_reports(
     latitude: float = Query(..., ge=-90.0, le=90.0),
     longitude: float = Query(..., ge=-180.0, le=180.0),
     radius_meters: float = Query(default=200.0, ge=10.0, le=5000.0),
-    status: str | None = Query(default=None),
+    status_query: str | None = Query(default=None, alias="status"),
     exclude_repaired: bool = Query(default=True),
     limit: int = Query(default=50, ge=1, le=200),
     current_user: AuthUser = Depends(get_current_user),
 ) -> NearbyReportsResponse:
+    if not all(math.isfinite(val) for val in (latitude, longitude, radius_meters)):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Tọa độ hoặc bán kính tìm kiếm không hợp lệ.",
+        )
     role = (current_user.role or "").strip().lower()
     engineer_id = current_user.id if role == "field_engineer" else None
     managed_province = (
@@ -164,7 +176,7 @@ def get_nearby_reports(
             latitude=latitude,
             longitude=longitude,
             radius_meters=radius_meters,
-            status=status,
+            status=status_query,
             exclude_repaired=exclude_repaired,
             engineer_id=engineer_id,
             province=managed_province,
@@ -280,6 +292,32 @@ def get_report(
     return report
 
 
+def _validate_optional_date_range(from_date: str | None, to_date: str | None) -> None:
+    if not (from_date and from_date.strip() and to_date and to_date.strip()):
+        return
+
+    def _parse_bound(raw: str, *, end_of_day: bool) -> datetime | None:
+        text = raw.strip()
+        normalized = f"{text[:-1]}+00:00" if text.endswith("Z") else text
+        try:
+            parsed = datetime.fromisoformat(normalized)
+        except ValueError:
+            return None
+        if end_of_day and len(text) == 10 and "T" not in text and " " not in text:
+            parsed = parsed.replace(hour=23, minute=59, second=59, microsecond=999999)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+
+    start_dt = _parse_bound(from_date, end_of_day=False)
+    end_dt = _parse_bound(to_date, end_of_day=True)
+    if start_dt is not None and end_dt is not None and start_dt > end_dt:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="from_date không được lớn hơn to_date.",
+        )
+
+
 @router.get("/admin/reports", response_model=AdminReportListResponse)
 def list_admin_reports(
     limit: int = 10,
@@ -300,6 +338,7 @@ def list_admin_reports(
     to_date: str | None = None,
     current_user: AuthUser = Depends(get_admin_user),
 ) -> AdminReportListResponse:
+    _validate_optional_date_range(from_date, to_date)
     effective_status = status or status_filter
     effective_province = enforce_spatial_province_access(current_user, province)
     effective_district = enforce_spatial_district_access(current_user, district)
@@ -334,6 +373,7 @@ def get_admin_dashboard(
     to_date: str | None = None,
     current_user: AuthUser = Depends(get_admin_user),
 ) -> AdminDashboardResponse:
+    _validate_optional_date_range(from_date, to_date)
     effective_province = enforce_spatial_province_access(current_user, province)
     effective_district = enforce_spatial_district_access(current_user, district)
     with get_connection() as connection:
@@ -353,6 +393,7 @@ def get_admin_dashboard_administrative_stats(
     to_date: str | None = None,
     current_user: AuthUser = Depends(get_admin_user),
 ) -> AdministrativeStatsResponse:
+    _validate_optional_date_range(from_date, to_date)
     effective_province = enforce_spatial_province_access(current_user, province)
     effective_district = enforce_spatial_district_access(current_user, district)
     with get_connection() as connection:
@@ -391,11 +432,49 @@ def get_admin_report(
     return report
 
 
+def _report_location_label(report: AdminReportResponse) -> str:
+    return (
+        report.formatted_address
+        or ", ".join(part for part in (report.road_name, report.ward, report.district, report.province) if part)
+        or f"#{report.id[:8]}"
+    )
+
+
+def _create_report_notification(
+    connection,
+    settings: Settings,
+    *,
+    user_id: str | None,
+    notification_type: str,
+    title: str,
+    message: str,
+    report_id: str,
+    extra_metadata: dict | None = None,
+) -> None:
+    if not user_id or not user_id.strip():
+        return
+    metadata = {"report_id": report_id, **(extra_metadata or {})}
+    try:
+        NotificationRepository(connection, settings).create_notification(
+            user_id=user_id,
+            notification_type=notification_type,
+            title=title,
+            message=message,
+            metadata=metadata,
+            deduplicate_window_seconds=60,
+            deduplicate_key=f"{notification_type}:{report_id}:{user_id}",
+        )
+    except Exception:
+        # Non-blocking notification failure must not break core workflow state transitions.
+        pass
+
+
 @router.patch("/admin/reports/{report_id}/status", response_model=AdminReportResponse)
 def update_admin_report_status(
     report_id: str,
     payload: UpdateReportStatusRequest = Body(...),
     current_user: AuthUser = Depends(get_admin_user),
+    settings: Settings = Depends(get_settings),
 ) -> AdminReportResponse:
     with get_connection() as connection:
         repository = ReportRepository(connection)
@@ -424,6 +503,25 @@ def update_admin_report_status(
             updated_at=datetime.now(timezone.utc).isoformat(),
             include_admin_fields=True,
         )
+
+        if updated_report is not None and updated_report.status != existing_report.status:
+            status_labels = {
+                "pending": "Chờ xác minh",
+                "processing": "Đang xử lý",
+                "repaired": "Đã sửa chữa",
+                "rejected": "Từ chối",
+            }
+            next_label = status_labels.get(updated_report.status, updated_report.status)
+            _create_report_notification(
+                connection,
+                settings,
+                user_id=existing_report.user_id,
+                notification_type="report_status_updated",
+                title=f"Phản ánh chuyển trạng thái: {next_label}",
+                message=f"Phản ánh tại {_report_location_label(existing_report)} đã được cập nhật sang trạng thái {next_label}.",
+                report_id=report_id,
+                extra_metadata={"status": updated_report.status},
+            )
 
     if updated_report is None:
         raise HTTPException(
@@ -657,6 +755,14 @@ def check_in_engineer_report(
     payload: EngineerCheckInRequest = Body(...),
     current_user: AuthUser = Depends(get_engineer_user),
 ) -> EngineerReportResponse:
+    if not all(
+        math.isfinite(val)
+        for val in (payload.latitude, payload.longitude, payload.gps_accuracy)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Tọa độ hoặc độ chính xác GPS check-in không hợp lệ.",
+        )
     engineer_province = get_user_managed_province(current_user)
     if payload.is_mocked:
         with get_connection() as connection:
@@ -700,6 +806,20 @@ def check_in_engineer_report(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Từ chối check-in: Cự ly hiện tại ({round(server_distance, 1)}m) vượt quá bán kính tiếp cận cho phép (30m).",
+            )
+        if payload.gps_accuracy > CHECKIN_MAX_ACCURACY_METERS:
+            repo.log_rejected_check_in(
+                report_id=report_id,
+                engineer_id=current_user.id,
+                reason="accuracy_too_low",
+                payload=payload.model_dump(),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Từ chối check-in: Độ chính xác GPS (±{round(payload.gps_accuracy, 1)}m) "
+                    f"vượt ngưỡng cho phép (±{int(CHECKIN_MAX_ACCURACY_METERS)}m)."
+                ),
             )
 
         report = repo.check_in_engineer_report(
@@ -769,61 +889,128 @@ async def upload_engineer_survey_attachments(
     current_user: AuthUser = Depends(get_engineer_user),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, list[dict]]:
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Vui lòng chọn ít nhất một ảnh khảo sát.",
+        )
+    max_attachments = 10
+    if len(files) > max_attachments:
+        for extra_file in files:
+            await extra_file.close()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Chỉ cho phép tải lên tối đa {max_attachments} ảnh trong một lần.",
+        )
+
     upload_dir = settings.resolved_upload_dir.parent / "engineer-survey"
     upload_dir.mkdir(parents=True, exist_ok=True)
     created_at = datetime.now(timezone.utc).isoformat()
     items: list[dict] = []
+    written_paths: list[Path] = []
+    prepared_uploads: list[tuple[UploadFile, bytes, str, str]] = []
     engineer_province = get_user_managed_province(current_user)
-    with get_connection() as connection:
-        repository = ReportRepository(connection)
-        report = repository.get_engineer_report(
-            report_id,
-            engineer_id=current_user.id,
-            engineer_province=engineer_province,
-        )
-        if report is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phản ánh.")
-        for file in files:
-            try:
-                suffix = Path(file.filename or "attachment.jpg").suffix.lower() or ".jpg"
-                stored_name = f"{report_id}-{uuid4()}{suffix}"
-                stored_path = upload_dir / stored_name
-                raw_bytes = await file.read()
+    try:
+        with get_connection() as connection:
+            repository = ReportRepository(connection)
+            report = repository.get_engineer_report(
+                report_id,
+                engineer_id=current_user.id,
+                engineer_province=engineer_province,
+            )
+            if report is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phản ánh.")
 
-                # Kiểm tra và nhúng EXIF chuẩn GIS vào ảnh khảo sát của kỹ sư
-                exif_data = extract_gis_exif(raw_bytes)
-                if exif_data is not None:
-                    save_bytes = inject_gis_exif(
-                        raw_bytes,
-                        latitude=exif_data.latitude,
-                        longitude=exif_data.longitude,
-                        gps_accuracy=exif_data.accuracy,
-                        altitude=exif_data.altitude,
-                        heading=exif_data.heading,
-                        recorded_at=exif_data.recorded_at or created_at,
-                        custom_metadata={
-                            "report_id": report_id,
-                            "engineer_id": current_user.id,
-                            "type": "engineer_survey_attachment",
-                        },
+            # Xác thực và chuẩn bị toàn bộ ảnh trong batch trước khi ghi đĩa hoặc chèn DB
+            for file in files:
+                try:
+                    raw_bytes, suffix = await validate_and_read_image_upload(
+                        file,
+                        settings,
+                        field_label="Ảnh khảo sát",
                     )
-                else:
-                    save_bytes = raw_bytes
+                    # Kiểm tra và nhúng EXIF chuẩn GIS vào ảnh khảo sát của kỹ sư (fallback sang check-in/tọa độ báo cáo nếu thiếu)
+                    exif_data = extract_gis_exif(raw_bytes)
+                    if exif_data is not None:
+                        save_bytes = inject_gis_exif(
+                            raw_bytes,
+                            latitude=exif_data.latitude,
+                            longitude=exif_data.longitude,
+                            gps_accuracy=exif_data.accuracy,
+                            altitude=exif_data.altitude,
+                            heading=exif_data.heading,
+                            recorded_at=exif_data.recorded_at or captured_at or created_at,
+                            custom_metadata={
+                                **(exif_data.raw_metadata if isinstance(exif_data.raw_metadata, dict) else {}),
+                                "report_id": report_id,
+                                "engineer_id": current_user.id,
+                                "type": "engineer_survey_attachment",
+                                "exif_source": "camera_exif",
+                            },
+                        )
+                    else:
+                        fallback_lat = report.field_checked_in_latitude or report.latitude
+                        fallback_lng = report.field_checked_in_longitude or report.longitude
+                        fallback_acc = report.field_checked_in_accuracy or report.gps_accuracy
+                        save_bytes = inject_gis_exif(
+                            raw_bytes,
+                            latitude=float(fallback_lat),
+                            longitude=float(fallback_lng),
+                            gps_accuracy=fallback_acc,
+                            recorded_at=captured_at or created_at,
+                            custom_metadata={
+                                "report_id": report_id,
+                                "engineer_id": current_user.id,
+                                "type": "engineer_survey_attachment",
+                                "exif_source": "checkin_fallback"
+                                if report.field_checked_in_latitude is not None
+                                else "report_fallback",
+                            },
+                        )
 
-                stored_path.write_bytes(save_bytes)
-                relative_path = stored_path.relative_to(settings.resolved_upload_dir.parent).as_posix()
-                attachment = repository.add_engineer_attachment(
-                    report_id,
-                    engineer_id=current_user.id,
-                    file_url=settings.build_public_upload_url(relative_path),
-                    original_filename=file.filename,
-                    content_type=file.content_type,
-                    note=(note or "").strip() or None,
-                    created_at=created_at,
-                )
-                items.append(attachment.model_dump())
-            finally:
-                await file.close()
+                    effective_suffix = ".jpg" if (save_bytes[:3] == b"\xff\xd8\xff" and suffix not in {".jpg", ".jpeg"}) else suffix
+                    stored_name = f"{report_id}-{uuid4()}{effective_suffix}"
+                    prepared_uploads.append((file, save_bytes, stored_name, file.content_type or "image/jpeg"))
+                finally:
+                    await file.close()
+
+            clean_attachment_note = (
+                re.sub(r"\s+", " ", re.sub(r"[\u0000-\u001F\u007F]", " ", note or "")).strip()[
+                    : settings.max_note_length
+                ]
+                or None
+            )
+            try:
+                for orig_file, save_bytes, stored_name, content_type in prepared_uploads:
+                    stored_path = upload_dir / stored_name
+                    stored_path.write_bytes(save_bytes)
+                    written_paths.append(stored_path)
+                    relative_path = stored_path.relative_to(settings.resolved_upload_dir.parent).as_posix()
+                    safe_original_name = Path(orig_file.filename).name if orig_file.filename else None
+                    attachment = repository.add_engineer_attachment(
+                        report_id,
+                        engineer_id=current_user.id,
+                        file_url=settings.build_public_upload_url(relative_path),
+                        original_filename=safe_original_name,
+                        content_type=content_type,
+                        note=clean_attachment_note,
+                        created_at=created_at,
+                        commit=False,
+                    )
+                    items.append(attachment.model_dump())
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+    except Exception:
+        for written_path in written_paths:
+            written_path.unlink(missing_ok=True)
+        for remaining_file in files:
+            try:
+                await remaining_file.close()
+            except Exception:
+                pass
+        raise
     return {"items": items}
 
 
@@ -832,6 +1019,7 @@ def assign_engineer_to_report(
     report_id: str,
     payload: AdminAssignEngineerRequest = Body(...),
     current_user: AuthUser = Depends(get_admin_user),
+    settings: Settings = Depends(get_settings),
 ) -> EngineerReportResponse:
     with get_connection() as connection:
         report_repo = ReportRepository(connection)
@@ -885,12 +1073,40 @@ def assign_engineer_to_report(
                 detail=f"Kỹ sư phụ trách {eng_province}, không cùng vùng với phản ánh ({report_province}).",
             )
 
+        previous_engineer_ids = {
+            eng_id
+            for eng_id in (existing_report.assigned_engineer_id, existing_report.claimed_by_engineer_id)
+            if eng_id and eng_id != payload.engineer_id
+        }
         updated = report_repo.assign_engineer(
             report_id,
             engineer_id=payload.engineer_id,
             actor_id=current_user.id,
             updated_at=datetime.now(timezone.utc).isoformat(),
         )
+        if updated is not None:
+            location_label = _report_location_label(existing_report)
+            _create_report_notification(
+                connection,
+                settings,
+                user_id=payload.engineer_id,
+                notification_type="engineer_assigned",
+                title="Được phân công kiểm tra hiện trường",
+                message=f"Bạn được giao kiểm tra sự cố tại {location_label}.",
+                report_id=report_id,
+                extra_metadata={"action": "assign", "province": report_province},
+            )
+            for prev_eng_id in previous_engineer_ids:
+                _create_report_notification(
+                    connection,
+                    settings,
+                    user_id=prev_eng_id,
+                    notification_type="engineer_revoked",
+                    title="Đã điều chuyển nhiệm vụ kiểm tra",
+                    message=f"Nhiệm vụ kiểm tra tại {location_label} đã được chuyển cho kỹ sư khác.",
+                    report_id=report_id,
+                    extra_metadata={"action": "reassign", "province": report_province},
+                )
     if updated is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy phản ánh.")
     return updated
@@ -901,14 +1117,16 @@ def reassign_engineer_to_report(
     report_id: str,
     payload: AdminAssignEngineerRequest = Body(...),
     current_user: AuthUser = Depends(get_admin_user),
+    settings: Settings = Depends(get_settings),
 ) -> EngineerReportResponse:
-    return assign_engineer_to_report(report_id, payload, current_user)
+    return assign_engineer_to_report(report_id, payload, current_user, settings)
 
 
 @router.patch("/admin/reports/{report_id}/revoke-engineer")
 def revoke_engineer_from_report(
     report_id: str,
     current_user: AuthUser = Depends(get_admin_user),
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, bool]:
     with get_connection() as connection:
         report_repo = ReportRepository(connection)
@@ -929,11 +1147,28 @@ def revoke_engineer_from_report(
             report_formatted_address=existing_report.formatted_address,
             action_description="thu hồi phân công",
         )
+        previous_engineer_ids = {
+            eng_id
+            for eng_id in (existing_report.assigned_engineer_id, existing_report.claimed_by_engineer_id)
+            if eng_id
+        }
         report_repo.revoke_engineer(
             report_id,
             actor_id=current_user.id,
             updated_at=datetime.now(timezone.utc).isoformat(),
         )
+        location_label = _report_location_label(existing_report)
+        for prev_eng_id in previous_engineer_ids:
+            _create_report_notification(
+                connection,
+                settings,
+                user_id=prev_eng_id,
+                notification_type="engineer_revoked",
+                title="Thu hồi phân công kiểm tra",
+                message=f"Quản lý đã thu hồi phân công kiểm tra sự cố tại {location_label}.",
+                report_id=report_id,
+                extra_metadata={"action": "revoke"},
+            )
     return {"success": True}
 
 

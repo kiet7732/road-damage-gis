@@ -1,4 +1,5 @@
 import {
+  FiAlertCircle,
   FiCalendar,
   FiMapPin,
   FiDownload,
@@ -17,6 +18,9 @@ export default function StatisticsFilterBar({
   setCustomFromDate,
   customToDate,
   setCustomToDate,
+  dateRangeError = '',
+  activeProvince = '',
+  districtOptions = ALL_DISTRICTS,
   activeDistrict,
   setSelectedDistrict,
   managedDistrict,
@@ -28,6 +32,7 @@ export default function StatisticsFilterBar({
   isRefreshing,
   onReload,
   exportNotice,
+  exportNoticeTone = 'success',
 }) {
   return (
     <Panel style={styles.filterCard}>
@@ -64,6 +69,7 @@ export default function StatisticsFilterBar({
               <input
                 type="date"
                 value={customFromDate}
+                max={customToDate || undefined}
                 onChange={(e) => setCustomFromDate(e.target.value)}
                 style={styles.dateInput}
               />
@@ -73,6 +79,7 @@ export default function StatisticsFilterBar({
               <input
                 type="date"
                 value={customToDate}
+                min={customFromDate || undefined}
                 onChange={(e) => setCustomToDate(e.target.value)}
                 style={styles.dateInput}
               />
@@ -95,8 +102,10 @@ export default function StatisticsFilterBar({
             }}
             title={managedDistrict ? `Tài khoản được phân công quản lý ${managedDistrict}` : 'Chọn Quận/Huyện'}
           >
-            <option value="">Toàn thành phố (Tất cả Quận/Huyện)</option>
-            {ALL_DISTRICTS.map((d) => (
+            <option value="">
+              {activeProvince ? `Toàn tỉnh/TP ${activeProvince}` : 'Toàn hệ thống (Tất cả Quận/Huyện)'}
+            </option>
+            {districtOptions.map((d) => (
               <option key={d} value={d}>
                 {d}
               </option>
@@ -107,7 +116,7 @@ export default function StatisticsFilterBar({
         <div style={styles.actionGroup}>
           <WebButton
             onClick={onOpenExportModal || onExportCsv}
-            disabled={isExporting || isLoading || totalReports === 0}
+            disabled={isExporting || isLoading || totalReports === 0 || Boolean(dateRangeError)}
             style={styles.exportBtn}
             title="Xuất báo cáo thống kê Excel (.xlsx) hoặc CSV (.csv)"
           >
@@ -118,7 +127,7 @@ export default function StatisticsFilterBar({
           <button
             type="button"
             onClick={onReload}
-            disabled={isLoading || isRefreshing}
+            disabled={isLoading || isRefreshing || Boolean(dateRangeError)}
             style={styles.refreshBtn}
             title="Tải lại số liệu thống kê"
           >
@@ -127,9 +136,36 @@ export default function StatisticsFilterBar({
         </div>
       </div>
 
+      {dateRangeError ? (
+        <div
+          style={{
+            ...styles.noticeBanner,
+            backgroundColor: '#FEF2F2',
+            borderColor: '#FECACA',
+            color: '#B91C1C',
+          }}
+        >
+          <FiAlertCircle size={14} color="#DC2626" />
+          <span>{dateRangeError}</span>
+        </div>
+      ) : null}
+
       {exportNotice ? (
-        <div style={styles.noticeBanner}>
-          <FiCheckCircle size={14} color="#16a34a" />
+        <div
+          style={{
+            ...styles.noticeBanner,
+            ...(exportNoticeTone === 'error'
+              ? { backgroundColor: '#FEF2F2', borderColor: '#FECACA', color: '#B91C1C' }
+              : exportNoticeTone === 'warning'
+              ? { backgroundColor: '#FFFBEB', borderColor: '#FDE68A', color: '#B45309' }
+              : null),
+          }}
+        >
+          {exportNoticeTone === 'error' || exportNoticeTone === 'warning' ? (
+            <FiAlertCircle size={14} color={exportNoticeTone === 'error' ? '#DC2626' : '#D97706'} />
+          ) : (
+            <FiCheckCircle size={14} color="#16a34a" />
+          )}
           <span>{exportNotice}</span>
         </div>
       ) : null}

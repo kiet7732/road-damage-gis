@@ -29,7 +29,7 @@ export default function ConfirmAiPreviewCard({
             Kết quả nhận dạng & Mức độ ưu tiên
           </Text>
           <Text selectable style={styles.sectionSubtitle}>
-            Gợi ý hư hỏng và chỉ số ưu tiên S_priority từ ảnh.
+            Gợi ý loại hư hỏng và mức độ ưu tiên từ ảnh.
           </Text>
         </View>
         {predictedDamageType ? (
@@ -90,13 +90,7 @@ export default function ConfirmAiPreviewCard({
                 <Text selectable style={[styles.priorityTitle, { color: priorityAssessment.color }]}>
                   {priorityAssessment.levelLabel}
                 </Text>
-                <Text selectable style={[styles.priorityScore, { color: priorityAssessment.color }]}>
-                  S_priority = {priorityAssessment.scorePercent}%
-                </Text>
               </View>
-              <Text selectable style={styles.priorityFormula}>
-                {priorityAssessment.formulaText}
-              </Text>
               <Text selectable style={styles.priorityCitizenSummary}>
                 {priorityAssessment.citizenSummary}
               </Text>

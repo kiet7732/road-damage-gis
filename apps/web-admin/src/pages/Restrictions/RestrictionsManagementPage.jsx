@@ -24,6 +24,7 @@ import {
   ProvinceBoundaryBadge,
   ProvinceBoundaryLayers,
 } from '../../components/gis/ProvinceBoundaryOverlay';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import RoadRestrictionModal from '../../components/gis/RoadRestrictionModal';
 import {
   RESTRICTION_SEVERITY_META,
@@ -36,6 +37,7 @@ import { PROVINCE_BOUNDARIES_FALLBACK, PROVINCE_CENTERS } from '../../constants/
 import { PROVINCE_OPTIONS } from '../../constants/userConstants';
 import { useAuth } from '../../hooks/useAuth';
 import useRoadRestrictionPicker from '../../hooks/useRoadRestrictionPicker';
+import { getRestrictionScheduleStatus, getRestrictionStatusMeta } from '../../utils/restrictionSchedule';
 import {
   DEFAULT_GIS_CENTER,
   createRoadRestriction,
@@ -72,7 +74,13 @@ function RestrictionMapBridge({
   }, [map, isPickingPoint]);
 
   useEffect(() => {
-    if (fitTargetBounds) {
+    if (
+      Array.isArray(fitTargetBounds) &&
+      fitTargetBounds.length === 2 &&
+      Array.isArray(fitTargetBounds[0]) &&
+      Array.isArray(fitTargetBounds[1]) &&
+      fitTargetBounds.every((pair) => pair.length >= 2 && Number.isFinite(Number(pair[0])) && Number.isFinite(Number(pair[1])))
+    ) {
       map.fitBounds(fitTargetBounds, { padding: [36, 36], maxZoom: 16, animate: true });
     }
   }, [map, fitTargetBounds]);
@@ -109,6 +117,12 @@ export default function RestrictionsManagementPage() {
   const [provinceBoundary, setProvinceBoundary] = useState(null);
   const [wardBoundaries, setWardBoundaries] = useState(null);
   const [showWardBoundaries, setShowWardBoundaries] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const mapRef = useRef(null);
   const lastAutoFittedProvinceRef = useRef('');
@@ -255,8 +269,11 @@ export default function RestrictionsManagementPage() {
 
   const filteredRestrictions = useMemo(() => {
     return restrictions.filter((item) => {
-      if (statusFilter === 'active' && !item.is_active) return false;
-      if (statusFilter === 'inactive' && item.is_active) return false;
+      const scheduleStatus = getRestrictionScheduleStatus(item, nowMs);
+      if (statusFilter === 'active' && scheduleStatus !== 'active') return false;
+      if (statusFilter === 'scheduled' && scheduleStatus !== 'scheduled') return false;
+      if (statusFilter === 'expired' && scheduleStatus !== 'expired') return false;
+      if (statusFilter === 'inactive' && scheduleStatus !== 'inactive' && scheduleStatus !== 'expired') return false;
       if (typeFilter !== 'all' && item.restriction_type !== typeFilter) return false;
       if (searchTerm.trim()) {
         const q = searchTerm.trim().toLowerCase();
@@ -274,13 +291,16 @@ export default function RestrictionsManagementPage() {
       }
       return true;
     });
-  }, [restrictions, statusFilter, typeFilter, searchTerm]);
+  }, [restrictions, statusFilter, typeFilter, searchTerm, nowMs]);
 
   const stats = useMemo(() => {
     const total = restrictions.length;
-    const activeItems = restrictions.filter((r) => r.is_active);
+    const activeItems = restrictions.filter((r) => getRestrictionScheduleStatus(r, nowMs) === 'active');
+    const scheduledCount = restrictions.filter((r) => getRestrictionScheduleStatus(r, nowMs) === 'scheduled').length;
+    const expiredCount = restrictions.filter((r) => getRestrictionScheduleStatus(r, nowMs) === 'expired').length;
+    const manualInactiveCount = restrictions.filter((r) => getRestrictionScheduleStatus(r, nowMs) === 'inactive').length;
     const activeCount = activeItems.length;
-    const inactiveCount = total - activeCount;
+    const inactiveCount = manualInactiveCount + expiredCount;
     const activeDistanceMeters = activeItems.reduce(
       (sum, item) => sum + (Number(item.route_distance_meters) || 0),
       0
@@ -288,10 +308,13 @@ export default function RestrictionsManagementPage() {
     return {
       total,
       activeCount,
+      scheduledCount,
+      expiredCount,
+      manualInactiveCount,
       inactiveCount,
       activeDistanceMeters,
     };
-  }, [restrictions]);
+  }, [restrictions, nowMs]);
 
   const focusOnRestriction = useCallback((restr) => {
     if (!restr) return;
@@ -381,10 +404,12 @@ export default function RestrictionsManagementPage() {
 
   const handleToggleStatus = async (restrictionId, nextStatus) => {
     try {
-      await updateRoadRestrictionStatus(restrictionId, nextStatus);
+      const updated = await updateRoadRestrictionStatus(restrictionId, nextStatus);
       setRestrictions((prev) =>
         prev.map((item) =>
-          item.id === restrictionId ? { ...item, is_active: nextStatus } : item
+          item.id === restrictionId
+            ? updated || { ...item, is_active: nextStatus }
+            : item
         )
       );
       setFeedbackMessage(
@@ -395,8 +420,17 @@ export default function RestrictionsManagementPage() {
     }
   };
 
-  const handleDeleteRestriction = async (restrictionId) => {
-    if (!window.confirm('Bạn có chắc chắn muốn xóa vĩnh viễn đoạn đường hạn chế này?')) return;
+  const [pendingDeleteRestrictionId, setPendingDeleteRestrictionId] = useState(null);
+  const [isDeletingRestriction, setIsDeletingRestriction] = useState(false);
+
+  const handleDeleteRestriction = (restrictionId) => {
+    setPendingDeleteRestrictionId(restrictionId);
+  };
+
+  const handleConfirmDeleteRestriction = async () => {
+    if (!pendingDeleteRestrictionId || isDeletingRestriction) return;
+    const restrictionId = pendingDeleteRestrictionId;
+    setIsDeletingRestriction(true);
     try {
       await deleteRoadRestriction(restrictionId);
       setRestrictions((prev) => prev.filter((item) => item.id !== restrictionId));
@@ -406,9 +440,12 @@ export default function RestrictionsManagementPage() {
           setSearchParams({});
         }
       }
+      setPendingDeleteRestrictionId(null);
       setFeedbackMessage('Đã xóa đoạn đường hạn chế.');
     } catch (err) {
       setErrorMessage(getMapErrorMessage(err));
+    } finally {
+      setIsDeletingRestriction(false);
     }
   };
 
@@ -532,7 +569,9 @@ export default function RestrictionsManagementPage() {
         >
           <option value="all">Tất cả trạng thái ({stats.total})</option>
           <option value="active">Đang áp dụng ({stats.activeCount})</option>
-          <option value="inactive">Tạm dừng ({stats.inactiveCount})</option>
+          <option value="scheduled">Chờ áp dụng ({stats.scheduledCount})</option>
+          <option value="expired">Đã hết hạn ({stats.expiredCount})</option>
+          <option value="inactive">Tạm dừng / Ngừng áp dụng ({stats.inactiveCount})</option>
         </select>
 
         <select
@@ -600,6 +639,7 @@ export default function RestrictionsManagementPage() {
                   label: item.restriction_type,
                 };
                 const vertexCount = Array.isArray(item.coordinates) ? item.coordinates.length : 2;
+                const statusMeta = getRestrictionStatusMeta(item, nowMs);
 
                 return (
                   <div
@@ -620,11 +660,11 @@ export default function RestrictionsManagementPage() {
                       <span
                         style={{
                           ...styles.statusPill,
-                          backgroundColor: item.is_active ? '#DCFCE7' : '#F1F5F9',
-                          color: item.is_active ? '#15803D' : '#64748B',
+                          backgroundColor: statusMeta.bg,
+                          color: statusMeta.color,
                         }}
                       >
-                        {item.is_active ? 'Đang áp dụng' : 'Tạm dừng'}
+                        {statusMeta.label}
                       </span>
                     </div>
 
@@ -688,14 +728,27 @@ export default function RestrictionsManagementPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleToggleStatus(item.id, !item.is_active)}
+                          onClick={() => {
+                            if (statusMeta.status === 'expired') {
+                              setFeedbackMessage('Tuyến đường đã tự tắt do hết hạn. Hãy gia hạn thời gian kết thúc để kích hoạt lại.');
+                              picker.startEditing(item);
+                            } else {
+                              handleToggleStatus(item.id, !item.is_active);
+                            }
+                          }}
                           style={styles.iconBtn}
-                          title={item.is_active ? 'Tạm dừng áp dụng' : 'Kích hoạt lại'}
+                          title={
+                            statusMeta.status === 'expired'
+                              ? 'Gia hạn thời gian để kích hoạt lại'
+                              : item.is_active
+                              ? 'Tạm dừng áp dụng'
+                              : 'Kích hoạt lại'
+                          }
                         >
                           {item.is_active ? (
                             <FiPauseCircle size={14} color="#D97706" />
                           ) : (
-                            <FiCheckCircle size={14} color="#16A34A" />
+                            <FiCheckCircle size={14} color={statusMeta.status === 'expired' ? '#B45309' : '#16A34A'} />
                           )}
                         </button>
                         <button
@@ -832,6 +885,17 @@ export default function RestrictionsManagementPage() {
         defaultProvince={isProvinceOfficer ? managedProvince : provinceFilter}
         isProvinceOfficer={isProvinceOfficer}
         onSave={handleSaveRestriction}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingDeleteRestrictionId)}
+        title="Xóa đoạn đường hạn chế"
+        message="Bạn có chắc chắn muốn xóa vĩnh viễn đoạn đường hạn chế này?"
+        confirmLabel="Xóa vĩnh viễn"
+        tone="danger"
+        isProcessing={isDeletingRestriction}
+        onConfirm={handleConfirmDeleteRestriction}
+        onCancel={() => setPendingDeleteRestrictionId(null)}
       />
     </div>
   );

@@ -97,7 +97,7 @@ export default function SurveyFormFields({
         </View>
 
         <Text style={[styles.sectionTitle, { marginTop: 8 }]}>
-          3. MỨC ĐỘ ƯU TIÊN XỬ LÝ (4 CẤP BẬC KỸ THUẬT)
+          3. MỨC ĐỘ ƯU TIÊN XỬ LÝ
         </Text>
 
         {priorityAssessment && priorityAssessment.levelCode !== 'unrated' ? (
@@ -111,9 +111,9 @@ export default function SurveyFormFields({
             ]}
           >
             <Text style={[styles.aiPriorityHintTitle, { color: priorityAssessment.color }]}>
-              🤖 Gợi ý từ AI: {priorityAssessment.levelLabel} (S_priority = {priorityAssessment.scorePercent}%)
+              🤖 Gợi ý từ AI: {priorityAssessment.levelLabel}
             </Text>
-            <Text style={styles.aiPriorityHintSub}>{priorityAssessment.formulaText}</Text>
+            <Text style={styles.aiPriorityHintSub}>{priorityAssessment.technicalDescription}</Text>
           </View>
         ) : null}
 
@@ -144,16 +144,6 @@ export default function SurveyFormFields({
                   >
                     {option.label}
                   </Text>
-                  {option.thresholdText ? (
-                    <Text
-                      style={[
-                        styles.priorityThresholdBadge,
-                        selected && { color: option.color },
-                      ]}
-                    >
-                      {option.thresholdText}
-                    </Text>
-                  ) : null}
                 </View>
               </Pressable>
             );

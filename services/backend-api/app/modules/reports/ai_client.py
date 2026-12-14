@@ -21,6 +21,30 @@ class AiServiceError(Exception):
 
 logger = logging.getLogger(__name__)
 
+_SHARED_HTTP_CLIENTS: dict[float, httpx.AsyncClient] = {}
+
+
+def _get_shared_ai_client(timeout_seconds: float) -> httpx.AsyncClient:
+    key = round(float(timeout_seconds), 2)
+    client = _SHARED_HTTP_CLIENTS.get(key)
+    if client is None or client.is_closed:
+        timeout = httpx.Timeout(
+            timeout=timeout_seconds,
+            connect=min(5.0, timeout_seconds),
+        )
+        limits = httpx.Limits(max_connections=20, max_keepalive_connections=10, keepalive_expiry=30.0)
+        client = httpx.AsyncClient(timeout=timeout, limits=limits)
+        _SHARED_HTTP_CLIENTS[key] = client
+    return client
+
+
+async def close_shared_ai_clients() -> None:
+    clients = list(_SHARED_HTTP_CLIENTS.values())
+    _SHARED_HTTP_CLIENTS.clear()
+    for client in clients:
+        if not client.is_closed:
+            await client.aclose()
+
 
 class AiServiceClient:
     def __init__(self, settings: Settings) -> None:
@@ -33,22 +57,18 @@ class AiServiceClient:
         content_type: str,
     ) -> AiDetectionResult:
         try:
-            timeout = httpx.Timeout(
-                timeout=self.settings.ai_timeout_seconds,
-                connect=min(5.0, self.settings.ai_timeout_seconds),
+            client = _get_shared_ai_client(self.settings.ai_timeout_seconds)
+            response = await client.post(
+                self.settings.ai_detect_url,
+                files={
+                    "image": (
+                        filename,
+                        image_bytes,
+                        content_type,
+                    )
+                },
+                headers={"Accept": "application/json"},
             )
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                response = await client.post(
-                    self.settings.ai_detect_url,
-                    files={
-                        "image": (
-                            filename,
-                            image_bytes,
-                            content_type,
-                        )
-                    },
-                    headers={"Accept": "application/json"},
-                )
 
             if response.status_code >= 400:
                 message, error_code = self._extract_error_payload(response)
@@ -76,7 +96,7 @@ class AiServiceClient:
             if isinstance(exc, AiServiceError):
                 raise
             logger.exception("Unexpected AI Service error")
-            raise AiServiceError(f"Lỗi khi gọi AI Service: {exc}") from exc
+            raise AiServiceError("AI Service gặp sự cố tạm thời khi phân tích ảnh.") from exc
 
     def _extract_error_payload(
         self,
@@ -91,7 +111,7 @@ class AiServiceClient:
             )
 
         if isinstance(payload, dict):
-            message = payload.get("message")
+            message = payload.get("message") or payload.get("detail")
             error_code = payload.get("error_code")
             if isinstance(message, str) and message.strip():
                 return message.strip(), error_code if isinstance(error_code, str) else None

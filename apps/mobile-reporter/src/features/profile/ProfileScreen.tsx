@@ -3,7 +3,9 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -51,7 +53,7 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
     cacheKey: 'report_history',
     ttlMs: 60_000,
   });
-  const notificationState = useAsyncData(() => fetchUserNotifications(), [], {
+  const notificationState = useAsyncData(fetchUserNotifications, [], {
     cacheKey: 'user_notifications',
     ttlMs: 30_000,
   });
@@ -75,11 +77,16 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
   const hasHandledInitialFocusRef = useRef(false);
   const lastFocusReloadAtRef = useRef(Date.now());
   const isMountedRef = useRef(true);
+  const pwdModalTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (pwdModalTimeoutRef.current) {
+        clearTimeout(pwdModalTimeoutRef.current);
+        pwdModalTimeoutRef.current = null;
+      }
     };
   }, []);
 
@@ -111,9 +118,14 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      setTimeout(() => {
-        setShowChangePwdModal(false);
-        setPwdSuccess('');
+      if (pwdModalTimeoutRef.current) {
+        clearTimeout(pwdModalTimeoutRef.current);
+      }
+      pwdModalTimeoutRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          setShowChangePwdModal(false);
+          setPwdSuccess('');
+        }
       }, 1500);
     } catch (err: any) {
       setPwdError(err?.message || 'Có lỗi xảy ra khi đổi mật khẩu.');
@@ -297,11 +309,15 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
         animationType="fade"
         onRequestClose={() => !isSubmittingPwd && setShowChangePwdModal(false)}
       >
-        <Pressable
-          style={styles.modalBackdrop}
-          onPress={() => !isSubmittingPwd && setShowChangePwdModal(false)}
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
+          <Pressable
+            style={styles.modalBackdrop}
+            onPress={() => !isSubmittingPwd && setShowChangePwdModal(false)}
+          >
+            <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
             <View style={styles.modalHeaderRow}>
               <View style={styles.modalIconWrap}>
                 <AppIcon name="key-outline" size={22} color={colors.primary} containerSize={36} />
@@ -404,6 +420,7 @@ export default function ProfileScreen({ onLogout }: ProfileScreenProps) {
             </View>
           </Pressable>
         </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Forgot Password Modal */}

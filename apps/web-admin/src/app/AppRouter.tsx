@@ -8,7 +8,7 @@ import {
 } from 'react-router-dom';
 import AppLayout from './AppLayout';
 import LoginPage from '../pages/Auth/LoginPage';
-import DashboardPage from '../pages/Dashboard/DashboardPage';
+import { useAuth } from '../hooks/useAuth';
 
 // Robust lazy loader with automated retry to withstand transient tunnel/network glitches
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -40,6 +40,7 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
 
 // Code-split heavy secondary pages with resilient auto-retry
 const AccountPage = lazyWithRetry(() => import('../pages/Account/AccountPage'));
+const DashboardPage = lazyWithRetry(() => import('../pages/Dashboard/DashboardPage'));
 const DamageMapPage = lazyWithRetry(() => import('../pages/MapManagement/DamageMapPage'));
 const ReportDetailPage = lazyWithRetry(() => import('../pages/Reports/ReportDetailPage'));
 const ReportsPage = lazyWithRetry(() => import('../pages/Reports/ReportsPage'));
@@ -104,7 +105,11 @@ export default function AppRouter({
         <Route element={<AppLayout onLogout={onLogout} />}>
           <Route
             index
-            element={<DashboardPage />}
+            element={
+              <Suspense fallback={<PageLoadingFallback />}>
+                <DashboardPage />
+              </Suspense>
+            }
           />
           <Route
             path="map"
@@ -118,7 +123,7 @@ export default function AppRouter({
             path="reports"
             element={
               <Suspense fallback={<PageLoadingFallback />}>
-                <ReportsPage />
+                <ReportsPage key="all" mode="all" />
               </Suspense>
             }
           />
@@ -126,7 +131,7 @@ export default function AppRouter({
             path="reports/manual-review"
             element={
               <Suspense fallback={<PageLoadingFallback />}>
-                <ReportsPage mode="manual-review" />
+                <ReportsPage key="manual-review" mode="manual-review" />
               </Suspense>
             }
           />
@@ -154,14 +159,16 @@ export default function AppRouter({
               </Suspense>
             }
           />
-          <Route
-            path="users"
-            element={
-              <Suspense fallback={<PageLoadingFallback />}>
-                <UsersManagementPage />
-              </Suspense>
-            }
-          />
+          <Route element={<SuperAdminRoute />}>
+            <Route
+              path="users"
+              element={
+                <Suspense fallback={<PageLoadingFallback />}>
+                  <UsersManagementPage />
+                </Suspense>
+              }
+            />
+          </Route>
           <Route
             path="account"
             element={
@@ -176,6 +183,20 @@ export default function AppRouter({
       <Route path="*" element={<Navigate to={isAuthenticated ? '/' : '/login'} replace />} />
     </Routes>
   );
+}
+
+function SuperAdminRoute() {
+  const { isSuperAdmin, loading } = useAuth();
+
+  if (loading) {
+    return <PageLoadingFallback />;
+  }
+
+  if (!isSuperAdmin) {
+    return <Navigate to="/" replace />;
+  }
+
+  return <Outlet />;
 }
 
 function PrivateRoute({ isAuthenticated }: PrivateRouteProps) {

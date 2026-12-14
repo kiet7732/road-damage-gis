@@ -362,13 +362,13 @@ def seed_database():
             assigned_engineer_id = "seed-user-engineer_a" if idx % 2 == 0 else "seed-user-engineer_b"
             claimed_by_engineer_id = assigned_engineer_id
             claimed_at = (created_dt + timedelta(hours=1)).isoformat()
-            claim_status = "claimed"
-            field_status = "in_progress" if idx % 3 != 0 else "surveyed"
-            if field_status == "surveyed":
+            claim_status = "active"
+            field_status = "inspection_in_progress" if idx % 3 != 0 else "survey_completed"
+            if field_status == "survey_completed":
                 survey_started_at = (created_dt + timedelta(hours=2)).isoformat()
                 survey_completed_at = (created_dt + timedelta(hours=3)).isoformat()
                 field_verified_damage_type = primary_damage_type
-                field_severity = "high" if primary_damage_type == "D40" else "medium"
+                field_severity = "Nặng" if primary_damage_type == "D40" else "Trung bình"
                 field_priority = computed_priority_level
                 field_note = f"Đã có mặt tại hiện trường đường {loc['road']}. Hư hỏng đúng mô tả AI ({primary_damage_type})."
         elif status == "repaired":
@@ -379,7 +379,7 @@ def seed_database():
             field_status = "completed"
             survey_completed_at = (created_dt + timedelta(hours=24)).isoformat()
             field_verified_damage_type = primary_damage_type
-            field_severity = "high"
+            field_severity = "Nặng"
             field_priority = computed_priority_level
             field_note = "Đơn vị duy tu đã thi công trải thảm nhựa nóng hoàn tất. Nghiệm thu đạt chuẩn."
             admin_note = "Đã xác nhận biên bản hoàn thành thi công."

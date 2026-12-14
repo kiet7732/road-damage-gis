@@ -45,9 +45,18 @@ function MiniMapViewportController({ latitude, longitude, recenterNonce }) {
 }
 
 function ReportMiniMap({ latitude, longitude }) {
-  const lat = Number(latitude);
-  const lng = Number(longitude);
-  const hasValidCoords = Number.isFinite(lat) && Number.isFinite(lng);
+  const lat =
+    latitude !== null && latitude !== undefined && latitude !== '' ? Number(latitude) : NaN;
+  const lng =
+    longitude !== null && longitude !== undefined && longitude !== '' ? Number(longitude) : NaN;
+  const hasValidCoords =
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180 &&
+    !(lat === 0 && lng === 0);
   const [recenterNonce, setRecenterNonce] = useState(0);
 
   const handleRecenter = useCallback(() => {

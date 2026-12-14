@@ -6,6 +6,28 @@ import {
   WEB_ADMIN_AUTH_CONTEXT_HEADER,
   WEB_ADMIN_AUTH_CONTEXT_VALUE,
 } from './configureApiClient';
+import { clearMapAdminCaches } from './mapAdminService';
+
+type AdminAuthListener = (user: AdminUser | null) => void;
+const adminAuthListeners = new Set<AdminAuthListener>();
+
+export const subscribeAdminAuthState = (listener: AdminAuthListener): (() => void) => {
+  adminAuthListeners.add(listener);
+  return () => {
+    adminAuthListeners.delete(listener);
+  };
+};
+
+const notifyAdminAuthChanged = (user: AdminUser | null): void => {
+  cachedAdminUser = user;
+  adminAuthListeners.forEach((listener) => {
+    try {
+      listener(user);
+    } catch {
+      // ignore listener errors
+    }
+  });
+};
 
 export type AdminRole =
   | 'admin'
@@ -136,7 +158,8 @@ export const loginAdmin = async (payload: LoginPayload): Promise<AdminSession> =
     });
   }
 
-  cachedAdminUser = response.user;
+  clearMapAdminCaches();
+  notifyAdminAuthChanged(response.user);
   if (typeof window !== 'undefined') {
     localStorage.setItem('rd_admin_session', 'true');
   }
@@ -164,12 +187,13 @@ export const fetchCurrentAdminUser = async (skipRetry = false): Promise<AdminUse
       details: user,
     });
   }
-  cachedAdminUser = user;
+  notifyAdminAuthChanged(user);
   return user;
 };
 
 export const logoutAdmin = async (): Promise<void> => {
-  cachedAdminUser = null;
+  clearMapAdminCaches();
+  notifyAdminAuthChanged(null);
   if (typeof window !== 'undefined') {
     localStorage.removeItem('rd_admin_session');
   }

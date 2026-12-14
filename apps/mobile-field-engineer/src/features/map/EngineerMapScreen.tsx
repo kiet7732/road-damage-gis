@@ -1,7 +1,7 @@
 import { useFocusEffect, type CompositeScreenProps } from '@react-navigation/native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getFieldEngineerActionLabel, getFieldEngineerUiLabel, getFieldWorkflowStatus } from '../../../../../packages/shared-constants/src/engineerLabels';
@@ -105,6 +105,7 @@ export default function EngineerMapScreen({ navigation }: Props) {
   const [assignedProvince, setAssignedProvince] = useState<string | null>(null);
   const [regionNotice, setRegionNotice] = useState<string>('');
   const [selectedTask, setSelectedTask] = useState<EngineerTask | null>(null);
+  const [selectionCardHeight, setSelectionCardHeight] = useState(260);
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(cachedLocation);
   const [isLoading, setIsLoading] = useState(true);
   const [isClaiming, setIsClaiming] = useState(false);
@@ -118,8 +119,19 @@ export default function EngineerMapScreen({ navigation }: Props) {
   );
 
   const hasLoadedRef = useRef(false);
+  const hasAutoFittedInitialBoundsRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const latestRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadMapData = useCallback(async () => {
+    const requestId = ++latestRequestIdRef.current;
     // SWR: Only show blocking loader on first cold start
     if (!hasLoadedRef.current) {
       setIsLoading(true);
@@ -127,6 +139,8 @@ export default function EngineerMapScreen({ navigation }: Props) {
     setError('');
     try {
       const currentUser = await fetchCurrentMobileUser(true).catch(() => null);
+      if (!isMountedRef.current || requestId !== latestRequestIdRef.current) return;
+
       const userProvince = currentUser?.managedProvince || currentUser?.managed_province || null;
       setAssignedProvince(userProvince);
 
@@ -136,36 +150,48 @@ export default function EngineerMapScreen({ navigation }: Props) {
         fetchEngineerRoadRestrictions(userProvince),
       ]);
 
+      if (!isMountedRef.current || requestId !== latestRequestIdRef.current) return;
+
       hasLoadedRef.current = true;
       setTasks(nextTasks);
+      setSelectedTask((prev) =>
+        prev ? (nextTasks.find((item) => item.id === prev.id) ?? null) : null,
+      );
       setProvinceBoundary(boundaryGeoJson);
       setRestrictions(nextRestrictions);
       setIsLoading(false);
 
       // Refresh user location in background without blocking map display
       void getOrLoadUserLocation().then((location) => {
-        if (location) {
+        if (location && isMountedRef.current) {
           setUserLocation(location);
           setCachedUserLocation(location);
         }
       });
 
-      const boundaryBounds = extractProvinceBounds(boundaryGeoJson);
-      if (nextTasks.length > 0) {
-        const bounds = calculateTasksBounds(nextTasks);
-        if (bounds) {
-          setRegion(bounds);
-          mapRef.current?.animateToRegion(bounds, 650);
+      if (!hasAutoFittedInitialBoundsRef.current) {
+        const boundaryBounds = extractProvinceBounds(boundaryGeoJson);
+        if (nextTasks.length > 0) {
+          const bounds = calculateTasksBounds(nextTasks);
+          if (bounds) {
+            hasAutoFittedInitialBoundsRef.current = true;
+            setRegion(bounds);
+            mapRef.current?.animateToRegion(bounds, 650);
+          }
+        } else if (boundaryBounds) {
+          hasAutoFittedInitialBoundsRef.current = true;
+          const provRegion = bboxToMapRegion(boundaryBounds);
+          setRegion(provRegion);
+          mapRef.current?.animateToRegion(provRegion, 650);
         }
-      } else if (boundaryBounds) {
-        const provRegion = bboxToMapRegion(boundaryBounds);
-        setRegion(provRegion);
-        mapRef.current?.animateToRegion(provRegion, 650);
       }
     } catch (loadError) {
+      if (!isMountedRef.current || requestId !== latestRequestIdRef.current) return;
       setError(loadError instanceof Error ? loadError.message : getFieldEngineerUiLabel('mapLoadError'));
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && requestId === latestRequestIdRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -227,8 +253,8 @@ export default function EngineerMapScreen({ navigation }: Props) {
     }, [loadMapData]),
   );
 
-  const selectedMeta = selectedTask ? getFieldWorkflowStatus(selectedTask.fieldStatus) : null;
   const selectedMapState = selectedTask ? resolveTaskMapState(selectedTask) : null;
+  const selectedMeta = selectedMapState ? getFieldWorkflowStatus(selectedMapState) : null;
   const taskStateSummary = useMemo(() => {
     return tasks.reduce<Record<string, number>>((accumulator, task) => {
       const key = resolveTaskMapState(task);
@@ -323,11 +349,18 @@ export default function EngineerMapScreen({ navigation }: Props) {
     if (selectedTask?.canClaim) {
       return getFieldEngineerUiLabel('taskActionClaimHint');
     }
+    if (
+      selectedTask?.canCheckIn ||
+      selectedMapState === 'inspection_in_progress' ||
+      selectedMapState === 'survey_completed'
+    ) {
+      return null;
+    }
     if (selectedTask && !selectedTask.canCheckIn && checkinBlockedReason) {
       return checkinBlockedReason;
     }
     return claimBlockedReason;
-  }, [checkinBlockedReason, claimBlockedReason, selectedTask]);
+  }, [checkinBlockedReason, claimBlockedReason, selectedMapState, selectedTask]);
 
   const selectedDistanceMeters = useMemo(() => {
     if (!userLocation || !selectedTask) {
@@ -349,10 +382,10 @@ export default function EngineerMapScreen({ navigation }: Props) {
 
   const selectionBottomOffset = Math.max(96, insets.bottom + 88);
   const locateFabBottom = selectedTask
-    ? selectionBottomOffset + 246
+    ? selectionBottomOffset + selectionCardHeight + 12
     : Math.max(104, insets.bottom + 94);
   const fitAllFabBottom = selectedTask
-    ? selectionBottomOffset + 306
+    ? locateFabBottom + 60
     : Math.max(164, insets.bottom + 154);
 
   return (
@@ -478,6 +511,9 @@ export default function EngineerMapScreen({ navigation }: Props) {
           hint={buildTaskAvailabilityHint(selectedTask)}
           distanceMeters={selectedDistanceMeters}
           bottomOffset={selectionBottomOffset}
+          onCardLayout={(height) => {
+            setSelectionCardHeight((current) => (current === height ? current : height));
+          }}
           onClose={() => setSelectedTask(null)}
           primaryAction={primaryAction}
           secondaryActions={[

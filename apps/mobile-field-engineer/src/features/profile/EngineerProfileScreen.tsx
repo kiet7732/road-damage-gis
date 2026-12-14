@@ -5,7 +5,9 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -23,6 +25,7 @@ import {
   fetchCurrentEngineerUser,
   logoutEngineer,
 } from '../../services/authService';
+import { fetchEngineerNotifications } from '../../services/engineerReportService';
 import { engineerColors, engineerRadius, engineerSpacing } from '../../styles/engineerTheme';
 
 type Props = CompositeScreenProps<
@@ -46,13 +49,19 @@ export default function EngineerProfileScreen({ navigation, onLogout }: Props) {
   const [pwdError, setPwdError] = useState('');
   const [pwdSuccess, setPwdSuccess] = useState('');
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
   const hasLoadedRef = useRef(false);
   const isMountedRef = useRef(true);
+  const pwdModalTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (pwdModalTimeoutRef.current) {
+        clearTimeout(pwdModalTimeoutRef.current);
+        pwdModalTimeoutRef.current = null;
+      }
     };
   }, []);
 
@@ -81,7 +90,14 @@ export default function EngineerProfileScreen({ navigation, onLogout }: Props) {
       setIsLoading(true);
     }
     try {
-      setProfile(await fetchCurrentEngineerUser());
+      const [user, notifResp] = await Promise.all([
+        fetchCurrentEngineerUser(),
+        fetchEngineerNotifications(10).catch(() => null),
+      ]);
+      setProfile(user);
+      if (notifResp) {
+        setUnreadNotifCount(notifResp.unread_count);
+      }
       hasLoadedRef.current = true;
     } catch {
       setProfile(null);
@@ -129,9 +145,14 @@ export default function EngineerProfileScreen({ navigation, onLogout }: Props) {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      setTimeout(() => {
-        setShowChangePwdModal(false);
-        setPwdSuccess('');
+      if (pwdModalTimeoutRef.current) {
+        clearTimeout(pwdModalTimeoutRef.current);
+      }
+      pwdModalTimeoutRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          setShowChangePwdModal(false);
+          setPwdSuccess('');
+        }
       }, 1500);
     } catch (err: any) {
       setPwdError(err?.message || 'Có lỗi xảy ra khi đổi mật khẩu.');
@@ -197,6 +218,40 @@ export default function EngineerProfileScreen({ navigation, onLogout }: Props) {
             </>
           )}
         </View>
+
+        {/* Notifications Link */}
+        <Pressable
+          onPress={() => navigation.navigate('EngineerNotifications')}
+          style={({ pressed }) => [styles.linkCard, pressed && styles.linkCardPressed]}
+        >
+          <View style={[styles.linkIconBox, { backgroundColor: '#EFF6FF' }]}>
+            <AppIcon name="notifications-outline" size={22} color="#0F52BA" containerSize={32} />
+          </View>
+          <View style={styles.linkBody}>
+            <Text style={styles.linkTitle}>Thông báo điều phối</Text>
+            <Text style={styles.linkDescription}>
+              {unreadNotifCount > 0
+                ? `${unreadNotifCount} thông báo phân công mới chưa đọc`
+                : 'Theo dõi thông báo phân công và thu hồi nhiệm vụ'}
+            </Text>
+          </View>
+          {unreadNotifCount > 0 ? (
+            <View
+              style={{
+                paddingHorizontal: 8,
+                paddingVertical: 2,
+                borderRadius: 999,
+                backgroundColor: '#2563EB',
+                marginRight: 4,
+              }}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
+                {unreadNotifCount}
+              </Text>
+            </View>
+          ) : null}
+          <AppIcon name="chevron-forward" size={18} color="#94A3B8" containerSize={20} />
+        </Pressable>
 
         {/* Tactical History Link */}
         <Pressable
@@ -278,11 +333,15 @@ export default function EngineerProfileScreen({ navigation, onLogout }: Props) {
         animationType="fade"
         onRequestClose={() => !isSubmittingPwd && setShowChangePwdModal(false)}
       >
-        <Pressable
-          style={styles.modalBackdrop}
-          onPress={() => !isSubmittingPwd && setShowChangePwdModal(false)}
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
+          <Pressable
+            style={styles.modalBackdrop}
+            onPress={() => !isSubmittingPwd && setShowChangePwdModal(false)}
+          >
+            <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
             <View style={styles.modalHeaderRow}>
               <View style={styles.modalIconWrap}>
                 <AppIcon name="key-outline" size={22} color="#0F52BA" containerSize={36} />
@@ -391,6 +450,7 @@ export default function EngineerProfileScreen({ navigation, onLogout }: Props) {
             </View>
           </Pressable>
         </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Forgot Password Modal */}

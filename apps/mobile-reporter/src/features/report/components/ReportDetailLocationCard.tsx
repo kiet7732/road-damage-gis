@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import AppIcon from '../../../components/AppIcon';
 import InfoCard from '../../../components/InfoCard';
 import { colors, iconSize, radius, spacing } from '../../../constants/theme';
+import { formatGpsCoordinates } from '../../../services/locationService';
 import { getLocationSourceLabel } from '../../../services/reportService';
 import type { ReportDetail } from '../../../types/roadDamage';
 
@@ -101,7 +102,7 @@ export default function ReportDetailLocationCard({
       <View style={styles.gpsDivider} />
 
       <Text selectable style={styles.gpsCoordText}>
-        Tọa độ GPS: {report.gps.latitude.toFixed(6)}, {report.gps.longitude.toFixed(6)}
+        Tọa độ GPS: {formatGpsCoordinates(report.gps?.latitude, report.gps?.longitude)}
       </Text>
       <Text selectable style={styles.meta}>
         Độ chính xác vị trí: ±{Math.round(report.gps.accuracy || 0)}m

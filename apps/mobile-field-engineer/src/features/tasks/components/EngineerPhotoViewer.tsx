@@ -133,6 +133,7 @@ export default function EngineerPhotoViewer({ visible, imageUri, title = 'Ảnh 
                   },
                 ]}
                 resizeMode="contain"
+                onError={onClose}
               />
             </ScrollView>
           </View>
