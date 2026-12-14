@@ -126,7 +126,9 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
     }
 
     var map;
-    var markersMap = {};
+    var reportLayerGroup = null;
+    var lastReportsData = [];
+    var lastSelectedId = null;
     var restrictionLayers = [];
     var boundaryLayers = [];
     var lastFittedProvinceKey = null;
@@ -134,6 +136,7 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
     var isUserInteracting = false;
     var isMapReady = false;
     var svgBoundaryRenderer = L.svg({ padding: 0.5 });
+    var DETAIL_ZOOM = 16;
 
     function escapeHtml(raw) {
       return String(raw == null ? '' : raw)
@@ -168,6 +171,13 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
     });
 
     tileLayer.addTo(map);
+    reportLayerGroup = L.layerGroup().addTo(map);
+
+    map.on('zoomend', function() {
+      if (Array.isArray(lastReportsData) && lastReportsData.length > 0) {
+        renderClusteredReports(lastReportsData, lastSelectedId);
+      }
+    });
 
     map.on('movestart', function() {
       isUserInteracting = true;
@@ -193,10 +203,13 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
     });
 
     function createMarkerIcon(damageColor, borderColor, isSelected) {
-      var size = isSelected ? 26 : 18;
-      var innerSize = isSelected ? 12 : 8;
+      var size = isSelected ? 28 : 20;
+      var innerSize = isSelected ? 12 : 9;
       var borderWidth = isSelected ? 3 : 2.5;
-      var html = '<div class="custom-marker" style="width:' + size + 'px;height:' + size + 'px;border-radius:50%;background:#ffffff;border:' + borderWidth + 'px solid ' + borderColor + ';box-shadow:0 3px 10px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;">' +
+      var ringShadow = isSelected
+        ? '0 0 0 6px rgba(37,99,235,0.22), 0 4px 12px rgba(15,23,42,0.34)'
+        : '0 3px 10px rgba(15,23,42,0.28)';
+      var html = '<div class="custom-marker" style="width:' + size + 'px;height:' + size + 'px;border-radius:50%;background:#ffffff;border:' + borderWidth + 'px solid ' + borderColor + ';box-shadow:' + ringShadow + ';display:flex;align-items:center;justify-content:center;box-sizing:border-box;">' +
         '<div style="width:' + innerSize + 'px;height:' + innerSize + 'px;border-radius:50%;background:' + damageColor + ';"></div>' +
         '</div>';
       return L.divIcon({
@@ -207,39 +220,302 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
       });
     }
 
-    window.renderReports = function(reportsData, selectedId) {
-      var currentIds = {};
-      for (var i = 0; i < reportsData.length; i++) {
-        var r = reportsData[i];
-        if (!r || !isFinite(r.lat) || !isFinite(r.lng)) continue;
-        currentIds[r.id] = true;
-        var isSelected = (r.id === selectedId);
-        var icon = createMarkerIcon(r.damageColor, isSelected ? r.selectedBorderColor : r.markerBorderColor, isSelected);
+    function hexToRgba(hex, alpha) {
+      var cleaned = String(hex || '#2563EB').replace('#', '').trim();
+      if (cleaned.length === 3) {
+        cleaned = cleaned[0] + cleaned[0] + cleaned[1] + cleaned[1] + cleaned[2] + cleaned[2];
+      }
+      if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) {
+        return 'rgba(37, 99, 235, ' + alpha + ')';
+      }
+      var r = parseInt(cleaned.slice(0, 2), 16);
+      var g = parseInt(cleaned.slice(2, 4), 16);
+      var b = parseInt(cleaned.slice(4, 6), 16);
+      return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
+    }
 
-        if (markersMap[r.id]) {
-          markersMap[r.id].setLatLng([r.lat, r.lng]);
-          markersMap[r.id].setIcon(icon);
-          markersMap[r.id].setZIndexOffset(isSelected ? 1000 : 1);
-        } else {
-          var marker = L.marker([r.lat, r.lng], { icon: icon, zIndexOffset: isSelected ? 1000 : 1 });
+    function createClusterIcon(count, primaryColor, hasSelected) {
+      var outerSize = count >= 50 ? 56 : (count >= 10 ? 48 : 42);
+      var innerSize = count >= 50 ? 40 : (count >= 10 ? 34 : 30);
+      var fontSize = count >= 50 ? 13 : (count >= 10 ? 12 : 11);
+      var label = count > 999 ? '999+' : String(count);
+      var haloBg = hexToRgba(primaryColor, hasSelected ? 0.34 : 0.24);
+      var haloBorder = hasSelected ? '2px solid #1D4ED8' : '1.5px solid ' + hexToRgba(primaryColor, 0.38);
+      var html = '<div class="custom-marker" style="width:' + outerSize + 'px;height:' + outerSize + 'px;border-radius:50%;background:' + haloBg + ';border:' + haloBorder + ';display:flex;align-items:center;justify-content:center;box-sizing:border-box;">' +
+        '<div style="width:' + innerSize + 'px;height:' + innerSize + 'px;border-radius:50%;background:' + primaryColor + ';border:2.5px solid #ffffff;box-shadow:0 5px 14px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;color:#ffffff;font-weight:900;font-size:' + fontSize + 'px;font-family:-apple-system,Roboto,sans-serif;box-sizing:border-box;">' +
+        label +
+        '</div></div>';
+      return L.divIcon({
+        className: 'report-cluster-icon',
+        html: html,
+        iconSize: [outerSize, outerSize],
+        iconAnchor: [outerSize / 2, outerSize / 2]
+      });
+    }
+
+    function projectToPixel(lat, lng, zoom) {
+      var sinY = Math.sin((lat * Math.PI) / 180);
+      var clamped = Math.min(Math.max(sinY, -0.9999), 0.9999);
+      var scale = 256 * Math.pow(2, zoom);
+      return {
+        x: ((lng + 180) / 360) * scale,
+        y: (0.5 - Math.log((1 + clamped) / (1 - clamped)) / (4 * Math.PI)) * scale
+      };
+    }
+
+    function getMobileClusterThreshold(zoom) {
+      if (zoom <= 10) return 52;
+      if (zoom <= 13) return 46;
+      return 38;
+    }
+
+    function getDominantColor(items) {
+      var counts = {};
+      var bestColor = '#D97706';
+      var bestCount = -1;
+      for (var i = 0; i < items.length; i++) {
+        var c = items[i].markerBorderColor || '#D97706';
+        counts[c] = (counts[c] || 0) + 1;
+        if (counts[c] > bestCount) {
+          bestCount = counts[c];
+          bestColor = c;
+        }
+      }
+      return bestColor;
+    }
+
+    function renderSpiderfiedPoints(validReports, selectedId) {
+      var buckets = {};
+      var bucketOrder = [];
+      for (var i = 0; i < validReports.length; i++) {
+        var r = validReports[i];
+        var key = Math.round(r.lat / 0.00005) + ':' + Math.round(r.lng / 0.00005);
+        if (!buckets[key]) {
+          buckets[key] = [];
+          bucketOrder.push(key);
+        }
+        buckets[key].push(r);
+      }
+
+      for (var b = 0; b < bucketOrder.length; b++) {
+        var group = buckets[bucketOrder[b]];
+        if (group.length === 1) {
+          var single = group[0];
+          var isSel = (single.id === selectedId);
+          var singleIcon = createMarkerIcon(single.damageColor, isSel ? single.selectedBorderColor : single.markerBorderColor, isSel);
+          var singleMarker = L.marker([single.lat, single.lng], { icon: singleIcon, zIndexOffset: isSel ? 1000 : 10 });
           (function(reportId) {
-            marker.on('click', function() {
+            singleMarker.on('click', function() {
               if (window.ReactNativeWebView) {
                 window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'SELECT_REPORT', id: reportId }));
               }
             });
-          })(r.id);
-          marker.addTo(map);
-          markersMap[r.id] = marker;
+          })(single.id);
+          reportLayerGroup.addLayer(singleMarker);
+          continue;
+        }
+
+        var originLat = 0;
+        var originLng = 0;
+        for (var g = 0; g < group.length; g++) {
+          originLat += group[g].lat;
+          originLng += group[g].lng;
+        }
+        originLat /= group.length;
+        originLng /= group.length;
+        var lngScale = Math.max(0.35, Math.cos((originLat * Math.PI) / 180));
+
+        reportLayerGroup.addLayer(
+          L.circleMarker([originLat, originLng], {
+            radius: 3,
+            color: '#334155',
+            weight: 1,
+            fillColor: '#FFFFFF',
+            fillOpacity: 0.95,
+            interactive: false
+          })
+        );
+
+        for (var idx = 0; idx < group.length; idx++) {
+          var item = group[idx];
+          var ring = 0;
+          var posInRing = idx;
+          var cap = Math.min(group.length, 6);
+          while (posInRing >= cap) {
+            posInRing -= cap;
+            ring += 1;
+            cap = 6 + ring * 4;
+          }
+          var radiusDeg = 0.00006 * (ring + 1);
+          var angleOffset = ring % 2 === 1 ? Math.PI / cap : 0;
+          var angle = (posInRing * 2 * Math.PI) / cap + angleOffset;
+          var lat = originLat + Math.sin(angle) * radiusDeg;
+          var lng = originLng + (Math.cos(angle) * radiusDeg) / lngScale;
+
+          reportLayerGroup.addLayer(
+            L.polyline([[originLat, originLng], [lat, lng]], {
+              color: '#64748B',
+              weight: 1.5,
+              opacity: 0.72,
+              dashArray: '3 3',
+              interactive: false
+            })
+          );
+
+          var itemSel = (item.id === selectedId);
+          var itemIcon = createMarkerIcon(item.damageColor, itemSel ? item.selectedBorderColor : item.markerBorderColor, itemSel);
+          var itemMarker = L.marker([lat, lng], { icon: itemIcon, zIndexOffset: itemSel ? 1000 : 20 });
+          (function(reportId) {
+            itemMarker.on('click', function() {
+              if (window.ReactNativeWebView) {
+                window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'SELECT_REPORT', id: reportId }));
+              }
+            });
+          })(item.id);
+          reportLayerGroup.addLayer(itemMarker);
+        }
+      }
+    }
+
+    function renderClusteredReports(reportsData, selectedId) {
+      if (!reportLayerGroup) return;
+      reportLayerGroup.clearLayers();
+      if (!Array.isArray(reportsData) || reportsData.length === 0) return;
+
+      var validReports = [];
+      for (var i = 0; i < reportsData.length; i++) {
+        var r = reportsData[i];
+        if (r && isFinite(r.lat) && isFinite(r.lng)) {
+          validReports.push(r);
+        }
+      }
+      if (validReports.length === 0) return;
+
+      var zoom = map.getZoom();
+      if (zoom >= DETAIL_ZOOM) {
+        renderSpiderfiedPoints(validReports, selectedId);
+        return;
+      }
+
+      var thresholdPx = getMobileClusterThreshold(zoom);
+      var clusters = [];
+
+      for (var p = 0; p < validReports.length; p++) {
+        var pt = validReports[p];
+        var ptPx = projectToPixel(pt.lat, pt.lng, zoom);
+        var bestIdx = -1;
+        var bestDist = Infinity;
+
+        for (var c = 0; c < clusters.length; c++) {
+          var existing = clusters[c];
+          var dx = ptPx.x - existing.px.x;
+          var dy = ptPx.y - existing.px.y;
+          var dist = Math.sqrt(dx * dx + dy * dy);
+          if (dist <= thresholdPx && dist < bestDist) {
+            bestDist = dist;
+            bestIdx = c;
+          }
+        }
+
+        if (bestIdx >= 0) {
+          var target = clusters[bestIdx];
+          var n = target.items.length;
+          target.lat = (target.lat * n + pt.lat) / (n + 1);
+          target.lng = (target.lng * n + pt.lng) / (n + 1);
+          target.px = projectToPixel(target.lat, target.lng, zoom);
+          target.items.push(pt);
+        } else {
+          clusters.push({
+            lat: pt.lat,
+            lng: pt.lng,
+            px: ptPx,
+            items: [pt]
+          });
         }
       }
 
-      for (var id in markersMap) {
-        if (!currentIds[id]) {
-          map.removeLayer(markersMap[id]);
-          delete markersMap[id];
+      // Pass 2: hợp nhất cụm gần nhau tránh chồng đè bong bóng
+      for (var pass = 0; pass < 2; pass++) {
+        var merged = false;
+        var nextClusters = [];
+        var consumed = {};
+        for (var a = 0; a < clusters.length; a++) {
+          if (consumed[a]) continue;
+          var cur = clusters[a];
+          for (var b = a + 1; b < clusters.length; b++) {
+            if (consumed[b]) continue;
+            var cand = clusters[b];
+            var mdx = cur.px.x - cand.px.x;
+            var mdy = cur.px.y - cand.px.y;
+            var mdist = Math.sqrt(mdx * mdx + mdy * mdy);
+            var pairLimit = cur.items.length > 1 && cand.items.length > 1 ? thresholdPx * 1.12 : thresholdPx;
+            if (mdist <= pairLimit) {
+              consumed[b] = true;
+              merged = true;
+              var totalN = cur.items.length + cand.items.length;
+              cur.lat = (cur.lat * cur.items.length + cand.lat * cand.items.length) / totalN;
+              cur.lng = (cur.lng * cur.items.length + cand.lng * cand.items.length) / totalN;
+              cur.px = projectToPixel(cur.lat, cur.lng, zoom);
+              cur.items = cur.items.concat(cand.items);
+            }
+          }
+          nextClusters.push(cur);
+        }
+        clusters = nextClusters;
+        if (!merged) break;
+      }
+
+      for (var k = 0; k < clusters.length; k++) {
+        var cl = clusters[k];
+        if (cl.items.length === 1) {
+          var one = cl.items[0];
+          var isSelected = (one.id === selectedId);
+          var icon = createMarkerIcon(one.damageColor, isSelected ? one.selectedBorderColor : one.markerBorderColor, isSelected);
+          var m = L.marker([one.lat, one.lng], { icon: icon, zIndexOffset: isSelected ? 1000 : 10 });
+          (function(reportId) {
+            m.on('click', function() {
+              if (window.ReactNativeWebView) {
+                window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'SELECT_REPORT', id: reportId }));
+              }
+            });
+          })(one.id);
+          reportLayerGroup.addLayer(m);
+        } else {
+          var hasSel = false;
+          var minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
+          for (var mIdx = 0; mIdx < cl.items.length; mIdx++) {
+            var member = cl.items[mIdx];
+            if (member.id === selectedId) hasSel = true;
+            if (member.lat < minLat) minLat = member.lat;
+            if (member.lat > maxLat) maxLat = member.lat;
+            if (member.lng < minLng) minLng = member.lng;
+            if (member.lng > maxLng) maxLng = member.lng;
+          }
+          var clusterIcon = createClusterIcon(cl.items.length, getDominantColor(cl.items), hasSel);
+          var clusterMarker = L.marker([cl.lat, cl.lng], { icon: clusterIcon, zIndexOffset: hasSel ? 900 : 200 });
+          (function(cLat, cLng, bMinLat, bMaxLat, bMinLng, bMaxLng) {
+            clusterMarker.on('click', function() {
+              isUserInteracting = false;
+              if (bMaxLat - bMinLat > 0.00025 || bMaxLng - bMinLng > 0.00025) {
+                map.fitBounds([[bMinLat, bMinLng], [bMaxLat, bMaxLng]], {
+                  padding: [56, 56],
+                  animate: true,
+                  maxZoom: Math.max(map.getZoom() + 2, 17)
+                });
+              } else {
+                map.flyTo([cLat, cLng], Math.min(Math.max(map.getZoom() + 3, DETAIL_ZOOM), 17), { duration: 0.45 });
+              }
+            });
+          })(cl.lat, cl.lng, minLat, maxLat, minLng, maxLng);
+          reportLayerGroup.addLayer(clusterMarker);
         }
       }
+    }
+
+    window.renderReports = function(reportsData, selectedId) {
+      lastReportsData = Array.isArray(reportsData) ? reportsData : [];
+      lastSelectedId = selectedId;
+      renderClusteredReports(lastReportsData, lastSelectedId);
     };
 
     window.renderRestrictions = function(restrictionsData) {

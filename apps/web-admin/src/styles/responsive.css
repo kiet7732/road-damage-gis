@@ -487,3 +487,25 @@ body {
   outline: none !important;
 }
 
+/* Crisp cluster & marker hover polish on GIS Map */
+.road-admin-gis-cluster:hover .road-cluster-shell {
+  transform: scale(1.1);
+}
+
+.road-admin-gis-marker:hover .road-marker-pin {
+  transform: scale(1.12) !important;
+}
+
+.leaflet-tooltip.road-cluster-tooltip {
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16);
+  padding: 8px 10px;
+}
+
+.leaflet-tooltip.road-cluster-tooltip::before {
+  border-top-color: rgba(255, 255, 255, 0.97);
+}
+
+
