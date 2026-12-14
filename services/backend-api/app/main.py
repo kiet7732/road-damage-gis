@@ -193,7 +193,7 @@ async def request_validation_exception_handler(
     exc: RequestValidationError,
 ) -> JSONResponse:
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status_code=422,
         content=build_error_response(
             error_code="VALIDATION_ERROR",
             message="Thông tin gửi lên chưa hợp lệ.",

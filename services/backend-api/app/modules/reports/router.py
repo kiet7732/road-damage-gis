@@ -300,7 +300,7 @@ def _validate_optional_date_range(from_date: str | None, to_date: str | None) ->
             parsed = datetime.fromisoformat(normalized)
         except ValueError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                status_code=422,
                 detail=f"{field_name} không đúng định dạng ngày/giờ ISO-8601.",
             ) from exc
         if end_of_day and len(text) == 10 and "T" not in text and " " not in text:
@@ -313,7 +313,7 @@ def _validate_optional_date_range(from_date: str | None, to_date: str | None) ->
     end_dt = _parse_bound(to_date, end_of_day=True, field_name="to_date") if (to_date and to_date.strip()) else None
     if start_dt is not None and end_dt is not None and start_dt > end_dt:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="from_date không được lớn hơn to_date.",
         )
 
@@ -822,7 +822,7 @@ def check_in_engineer_report(
                 age_seconds = (datetime.now(timezone.utc) - recorded_dt.astimezone(timezone.utc)).total_seconds()
             except ValueError as exc:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    status_code=422,
                     detail="Thời gian ghi nhận GPS check-in không hợp lệ.",
                 ) from exc
             if age_seconds > 120 or age_seconds < -30:

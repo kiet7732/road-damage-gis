@@ -467,7 +467,7 @@ def update_road_restriction(
 
     if payload.province is not None and not payload.province.strip():
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="Tỉnh/Thành phố của đoạn đường hạn chế không được để trống.",
         )
 
@@ -501,7 +501,7 @@ def update_road_restriction(
         end_dt = _parse_iso_datetime(effective_end, end_of_day_if_date=True)
         if start_dt is not None and end_dt is not None and start_dt > end_dt:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                status_code=422,
                 detail="start_date không được lớn hơn end_date",
             )
 
@@ -535,7 +535,7 @@ def update_road_restriction_status(
 
     if payload.is_active and is_restriction_expired(existing.end_date):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="Tuyến đường hạn chế đã quá thời gian kết thúc. Vui lòng gia hạn thời gian kết thúc trước khi kích hoạt lại.",
         )
 
