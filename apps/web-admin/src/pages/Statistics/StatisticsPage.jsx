@@ -62,14 +62,15 @@ export default function StatisticsPage() {
     }
   }, [managedDistrict, selectedDistrict]);
 
+  const isSystemAdmin = !managedProvince && !managedDistrict;
   const activeProvince = managedProvince || selectedProvince || null;
-  const activeDistrict = managedDistrict || selectedDistrict || null;
+  const activeDistrict = isSystemAdmin ? null : (managedDistrict || selectedDistrict || null);
   const districtOptions = useMemo(() => {
-    if (activeProvince) {
-      return PROVINCE_DISTRICTS[activeProvince] || [];
+    if (!managedProvince) {
+      return [];
     }
-    return ALL_DISTRICTS;
-  }, [activeProvince]);
+    return PROVINCE_DISTRICTS[managedProvince] || [];
+  }, [managedProvince]);
 
   const handleProvinceChange = useCallback((nextProvince) => {
     if (managedProvince) return;

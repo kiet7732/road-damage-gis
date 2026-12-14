@@ -154,11 +154,19 @@ class RoadDamageDetector:
         assert self._model is not None
         dummy = Image.new("RGB", (64, 64), (0, 0, 0))
         try:
-            self._run_predict_locked(dummy)
+            self._run_predict_locked(dummy, imgsz=self.settings.image_size)
+            if (
+                self.settings.secondary_image_size > 0
+                and self.settings.secondary_image_size != self.settings.image_size
+            ):
+                self._run_predict_locked(dummy, imgsz=self.settings.secondary_image_size)
             logger.info(
-                "AI model warmed up (imgsz=%s, conf=%s, iou=%s, agnostic_nms=%s, max_det=%s, device=%s).",
+                "AI model warmed up (imgsz=%s, secondary_imgsz=%s, conf=%s, consensus_conf=%s, flip_fallback=%s, iou=%s, agnostic_nms=%s, max_det=%s, device=%s).",
                 self.settings.image_size,
+                self.settings.secondary_image_size,
                 self.settings.confidence_threshold,
+                self.settings.consensus_confidence_threshold,
+                self.settings.enable_flip_fallback,
                 self.settings.iou_threshold,
                 self.settings.agnostic_nms,
                 self.settings.max_detections,

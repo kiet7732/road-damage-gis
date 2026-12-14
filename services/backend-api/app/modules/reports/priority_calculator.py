@@ -352,30 +352,54 @@ def compute_priority_assessment(
 
     total_count = len(scored_entries)
 
-    # Trường hợp AI không phát hiện vùng hư hỏng nào
+    # Trường hợp AI không phát hiện vùng hư hỏng nào (level_code của AI luôn là unrated)
     if total_count == 0:
+        if field_level_code is not None:
+            eff_meta = PRIORITY_LEVEL_METADATA[field_level_code]
+            return PriorityAssessment(
+                score=0.0,
+                score_percent=0.0,
+                level_code="unrated",
+                level_number=None,
+                level_label="Chưa xác định mức ưu tiên AI",
+                short_label="Chưa xếp cấp",
+                threshold_text=eff_meta["threshold_text"],
+                formula_text="AI không phát hiện hư hỏng; áp dụng mức ưu tiên do kỹ sư thẩm định thực địa",
+                technical_description=eff_meta["technical_description"],
+                citizen_summary=eff_meta["citizen_summary"],
+                top_detections=[],
+                total_detections_count=0,
+                distinct_damage_types=[normalized_verified_type] if normalized_verified_type else [],
+                effective_level_code=field_level_code,
+                effective_level_number=eff_meta["level_number"],
+                effective_level_label=eff_meta["level_label"],
+                effective_short_label=eff_meta["short_label"],
+                is_field_verified=True,
+                color=eff_meta["color"],
+                background_color=eff_meta["background_color"],
+                border_color=eff_meta["border_color"],
+            )
+
         if normalized_verified_type:
             fallback_points = round(VERIFIED_DAMAGE_FALLBACK_SCORE[normalized_verified_type], 1)
             fallback_score = round(fallback_points / 100.0, 4)
-            level_code = classify_priority_score(fallback_score, 1)
-            effective_code: PriorityLevelCode = field_level_code if field_level_code is not None else level_code
-            meta = PRIORITY_LEVEL_METADATA[level_code]
-            eff_meta = PRIORITY_LEVEL_METADATA.get(effective_code, meta)
+            effective_code: PriorityLevelCode = classify_priority_score(fallback_score, 1)
+            eff_meta = PRIORITY_LEVEL_METADATA[effective_code]
             dmg_label = DAMAGE_LABELS.get(normalized_verified_type, normalized_verified_type)
             return PriorityAssessment(
                 score=fallback_score,
                 score_percent=fallback_points,
-                level_code=level_code,
-                level_number=meta["level_number"],
-                level_label=meta["level_label"],
-                short_label=meta["short_label"],
-                threshold_text=meta["threshold_text"],
+                level_code="unrated",
+                level_number=None,
+                level_label="Chưa xác định mức ưu tiên AI",
+                short_label="Chưa xếp cấp",
+                threshold_text=eff_meta["threshold_text"],
                 formula_text=(
-                    f"Đánh giá nền theo loại hư hỏng đã xác minh "
+                    f"Đánh giá nền theo loại hư hỏng đã xác minh thủ công "
                     f"({normalized_verified_type} – {dmg_label}): {fallback_points} điểm"
                 ),
-                technical_description=meta["technical_description"],
-                citizen_summary=meta["citizen_summary"],
+                technical_description=eff_meta["technical_description"],
+                citizen_summary=eff_meta["citizen_summary"],
                 color=eff_meta["color"],
                 background_color=eff_meta["background_color"],
                 border_color=eff_meta["border_color"],
@@ -386,11 +410,9 @@ def compute_priority_assessment(
                 effective_level_number=eff_meta["level_number"],
                 effective_level_label=eff_meta["level_label"],
                 effective_short_label=eff_meta["short_label"],
-                is_field_verified=is_field_verified,
+                is_field_verified=False,
             )
 
-        effective_code = field_level_code if field_level_code is not None else "unrated"
-        eff_meta = PRIORITY_LEVEL_METADATA.get(effective_code)
         return PriorityAssessment(
             score=0.0,
             score_percent=0.0,
@@ -403,18 +425,30 @@ def compute_priority_assessment(
             top_detections=[],
             total_detections_count=0,
             distinct_damage_types=[],
-            effective_level_code=effective_code,
-            effective_level_number=eff_meta["level_number"] if eff_meta else None,
-            effective_level_label=eff_meta["level_label"] if eff_meta else "Chưa xác định mức ưu tiên",
-            effective_short_label=eff_meta["short_label"] if eff_meta else "Chưa xếp cấp",
-            is_field_verified=is_field_verified,
-            color=eff_meta["color"] if eff_meta else "#64748B",
-            background_color=eff_meta["background_color"] if eff_meta else "#F1F5F9",
-            border_color=eff_meta["border_color"] if eff_meta else "#CBD5E1",
+            effective_level_code="unrated",
+            effective_level_number=None,
+            effective_level_label="Chưa xác định mức ưu tiên",
+            effective_short_label="Chưa xếp cấp",
+            is_field_verified=False,
+            color="#64748B",
+            background_color="#F1F5F9",
+            border_color="#CBD5E1",
         )
 
     # Sắp xếp giảm dần theo điểm nguy hiểm từng vùng (tie-break theo confidence)
     scored_entries.sort(key=lambda pair: (pair[0], pair[1].confidence), reverse=True)
+
+    # Nếu Admin/Kỹ sư xác minh loại hư hỏng khác với nhãn chính AI nhận diện (nâng hoặc hạ loại),
+    # tính lại trọng số vùng hư hỏng chính theo đúng loại đã xác minh để điểm & công thức nhất quán.
+    if normalized_verified_type and scored_entries[0][1].damage_type != normalized_verified_type:
+        top_item = scored_entries[0][1]
+        reweighted_primary = DAMAGE_TYPE_BASE_WEIGHT.get(normalized_verified_type, 30.0) * _confidence_factor(
+            top_item.confidence
+        )
+        scored_entries[0] = (reweighted_primary, top_item)
+        if normalized_verified_type not in distinct_types:
+            distinct_types[0] = normalized_verified_type
+
     top_detections = [pair[1] for pair in scored_entries[:3]]
 
     primary_points = scored_entries[0][0]
@@ -438,11 +472,6 @@ def compute_priority_assessment(
 
     multi_points = min(MAX_MULTI_BONUS, multi_det_points + combo_points)
     total_points = min(100.0, primary_points + area_points + multi_points)
-
-    # Nếu Admin/Kỹ sư xác minh loại hư hỏng nặng hơn AI nhận diện ban đầu (VD sửa D00 -> D40),
-    # đảm bảo điểm không thấp hơn điểm nền của loại hư hỏng đã xác minh.
-    if normalized_verified_type:
-        total_points = max(total_points, VERIFIED_DAMAGE_FALLBACK_SCORE[normalized_verified_type])
 
     score_percent = round(total_points, 1)
     score = round(score_percent / 100.0, 4)
@@ -468,10 +497,12 @@ def compute_priority_assessment(
         level_number=meta["level_number"],
         level_label=meta["level_label"],
         short_label=meta["short_label"],
-        threshold_text=meta["threshold_text"],
+        threshold_text=eff_meta["threshold_text"] if is_field_verified else meta["threshold_text"],
         formula_text=formula_text,
-        technical_description=meta["technical_description"],
-        citizen_summary=meta["citizen_summary"],
+        technical_description=(
+            eff_meta["technical_description"] if is_field_verified else meta["technical_description"]
+        ),
+        citizen_summary=eff_meta["citizen_summary"],
         color=eff_meta["color"],
         background_color=eff_meta["background_color"],
         border_color=eff_meta["border_color"],

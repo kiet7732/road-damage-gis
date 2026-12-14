@@ -256,6 +256,7 @@ function hydrateBackendPriorityAssessment(raw, explicitFieldPriority = null) {
   const rawEffMeta = PRIORITY_LEVEL_METADATA[effectiveFromRaw] || null;
   const effectiveMeta = fieldMeta || rawEffMeta || aiMeta;
   const isFieldVerified = Boolean(fieldMeta || raw.isFieldVerified || raw.is_field_verified);
+  const isOverriddenLocally = Boolean(fieldMeta && fieldMeta.code !== effectiveFromRaw);
 
   const rawTop = Array.isArray(raw.topDetections || raw.top_detections)
     ? raw.topDetections || raw.top_detections
@@ -268,18 +269,22 @@ function hydrateBackendPriorityAssessment(raw, explicitFieldPriority = null) {
     levelNumber: raw.levelNumber ?? raw.level_number ?? aiMeta?.levelNumber ?? null,
     levelLabel: raw.levelLabel ?? raw.level_label ?? aiMeta?.label ?? 'Chưa xác định mức ưu tiên',
     shortLabel: raw.shortLabel ?? raw.short_label ?? aiMeta?.shortLabel ?? 'Chưa xếp cấp',
-    thresholdText: raw.thresholdText ?? raw.threshold_text ?? aiMeta?.thresholdText ?? 'Chưa có đánh giá tự động',
+    thresholdText: isOverriddenLocally
+      ? (effectiveMeta?.thresholdText ?? 'Chưa có đánh giá tự động')
+      : (raw.thresholdText ?? raw.threshold_text ?? effectiveMeta?.thresholdText ?? 'Chưa có đánh giá tự động'),
     formulaText: raw.formulaText ?? raw.formula_text ?? 'Chưa phát hiện hư hỏng rõ ràng trong ảnh',
-    technicalDescription:
-      raw.technicalDescription ??
-      raw.technical_description ??
-      aiMeta?.technicalDescription ??
-      'Chưa nhận dạng được hư hỏng từ ảnh; chờ kỹ sư thẩm định.',
-    citizenSummary:
-      raw.citizenSummary ??
-      raw.citizen_summary ??
-      aiMeta?.citizenSummary ??
-      'Phản ánh đã được tiếp nhận và chờ kiểm tra thực tế.',
+    technicalDescription: isOverriddenLocally
+      ? (effectiveMeta?.technicalDescription ?? 'Chưa nhận dạng được hư hỏng từ ảnh; chờ kỹ sư thẩm định.')
+      : (raw.technicalDescription ??
+          raw.technical_description ??
+          effectiveMeta?.technicalDescription ??
+          'Chưa nhận dạng được hư hỏng từ ảnh; chờ kỹ sư thẩm định.'),
+    citizenSummary: isOverriddenLocally
+      ? (effectiveMeta?.citizenSummary ?? 'Phản ánh đã được tiếp nhận và chờ kiểm tra thực tế.')
+      : (raw.citizenSummary ??
+          raw.citizen_summary ??
+          effectiveMeta?.citizenSummary ??
+          'Phản ánh đã được tiếp nhận và chờ kiểm tra thực tế.'),
     color: effectiveMeta?.color ?? raw.color ?? '#64748B',
     backgroundColor: effectiveMeta?.backgroundColor ?? raw.backgroundColor ?? raw.background_color ?? '#F1F5F9',
     borderColor: effectiveMeta?.borderColor ?? raw.borderColor ?? raw.border_color ?? '#CBD5E1',
@@ -462,24 +467,49 @@ export function computePriorityAssessment(reportOrAiResult, explicitFieldPriorit
   const totalDetectionsCount = scoredEntries.length;
 
   if (totalDetectionsCount === 0) {
+    if (fieldMeta) {
+      return {
+        score: 0,
+        scorePercent: 0,
+        levelCode: 'unrated',
+        levelNumber: null,
+        levelLabel: 'Chưa xác định mức ưu tiên',
+        shortLabel: 'Chưa xếp cấp',
+        thresholdText: fieldMeta.thresholdText,
+        formulaText: 'AI không phát hiện hư hỏng; áp dụng mức ưu tiên do kỹ sư thẩm định thực địa',
+        technicalDescription: fieldMeta.technicalDescription,
+        citizenSummary: fieldMeta.citizenSummary,
+        color: fieldMeta.color,
+        backgroundColor: fieldMeta.backgroundColor,
+        borderColor: fieldMeta.borderColor,
+        topDetections: [],
+        totalDetectionsCount: 0,
+        distinctDamageTypes: normalizedVerifiedType ? [normalizedVerifiedType] : [],
+        effectiveLevelCode: fieldMeta.code,
+        effectiveLevelNumber: fieldMeta.levelNumber,
+        effectiveLevelLabel: fieldMeta.label,
+        effectiveShortLabel: fieldMeta.shortLabel,
+        isFieldVerified: true,
+      };
+    }
+
     if (normalizedVerifiedType) {
       const fallbackPoints = Number(VERIFIED_DAMAGE_FALLBACK_SCORE[normalizedVerifiedType].toFixed(1));
       const fallbackScore = Number((fallbackPoints / 100).toFixed(4));
-      const levelCode = classifyPriorityScore(fallbackScore, 1);
-      const aiMeta = PRIORITY_LEVEL_METADATA[levelCode] || null;
-      const effectiveMeta = fieldMeta || aiMeta;
+      const effectiveCode = classifyPriorityScore(fallbackScore, 1);
+      const effectiveMeta = PRIORITY_LEVEL_METADATA[effectiveCode] || null;
       const dMeta = getRoadDamageType(normalizedVerifiedType);
       return {
         score: fallbackScore,
         scorePercent: fallbackPoints,
-        levelCode,
-        levelNumber: aiMeta?.levelNumber ?? null,
-        levelLabel: aiMeta?.label ?? 'Chưa xác định mức ưu tiên',
-        shortLabel: aiMeta?.shortLabel ?? 'Chưa xếp cấp',
-        thresholdText: aiMeta?.thresholdText ?? 'Chưa có đánh giá tự động',
-        formulaText: `Đánh giá nền theo loại hư hỏng đã xác minh (${normalizedVerifiedType} – ${dMeta?.label || normalizedVerifiedType}): ${fallbackPoints} điểm`,
-        technicalDescription: aiMeta?.technicalDescription ?? '',
-        citizenSummary: aiMeta?.citizenSummary ?? '',
+        levelCode: 'unrated',
+        levelNumber: null,
+        levelLabel: 'Chưa xác định mức ưu tiên',
+        shortLabel: 'Chưa xếp cấp',
+        thresholdText: effectiveMeta?.thresholdText ?? 'Chưa có đánh giá tự động',
+        formulaText: `Đánh giá nền theo loại hư hỏng đã xác minh thủ công (${normalizedVerifiedType} – ${dMeta?.label || normalizedVerifiedType}): ${fallbackPoints} điểm`,
+        technicalDescription: effectiveMeta?.technicalDescription ?? '',
+        citizenSummary: effectiveMeta?.citizenSummary ?? '',
         color: effectiveMeta?.color ?? '#64748B',
         backgroundColor: effectiveMeta?.backgroundColor ?? '#F1F5F9',
         borderColor: effectiveMeta?.borderColor ?? '#CBD5E1',
@@ -490,11 +520,10 @@ export function computePriorityAssessment(reportOrAiResult, explicitFieldPriorit
         effectiveLevelNumber: effectiveMeta?.levelNumber ?? null,
         effectiveLevelLabel: effectiveMeta?.label ?? 'Chưa xác định mức ưu tiên',
         effectiveShortLabel: effectiveMeta?.shortLabel ?? 'Chưa xếp cấp',
-        isFieldVerified,
+        isFieldVerified: false,
       };
     }
 
-    const effectiveMeta = fieldMeta || null;
     return {
       score: 0,
       scorePercent: 0,
@@ -506,21 +535,33 @@ export function computePriorityAssessment(reportOrAiResult, explicitFieldPriorit
       formulaText: 'Chưa phát hiện hư hỏng rõ ràng trong ảnh',
       technicalDescription: 'Chưa nhận dạng được hư hỏng từ ảnh; chờ kỹ sư thẩm định.',
       citizenSummary: 'Phản ánh đã được tiếp nhận và chờ kiểm tra thực tế.',
-      color: effectiveMeta?.color ?? '#64748B',
-      backgroundColor: effectiveMeta?.backgroundColor ?? '#F1F5F9',
-      borderColor: effectiveMeta?.borderColor ?? '#CBD5E1',
+      color: '#64748B',
+      backgroundColor: '#F1F5F9',
+      borderColor: '#CBD5E1',
       topDetections: [],
       totalDetectionsCount: 0,
       distinctDamageTypes: [],
-      effectiveLevelCode: effectiveMeta?.code ?? 'unrated',
-      effectiveLevelNumber: effectiveMeta?.levelNumber ?? null,
-      effectiveLevelLabel: effectiveMeta?.label ?? 'Chưa xác định mức ưu tiên',
-      effectiveShortLabel: effectiveMeta?.shortLabel ?? 'Chưa xếp cấp',
-      isFieldVerified,
+      effectiveLevelCode: 'unrated',
+      effectiveLevelNumber: null,
+      effectiveLevelLabel: 'Chưa xác định mức ưu tiên',
+      effectiveShortLabel: 'Chưa xếp cấp',
+      isFieldVerified: false,
     };
   }
 
   scoredEntries.sort((a, b) => b.detScore - a.detScore || b.item.confidence - a.item.confidence);
+
+  if (normalizedVerifiedType && scoredEntries[0].item.damageType !== normalizedVerifiedType) {
+    const topItem = scoredEntries[0].item;
+    scoredEntries[0] = {
+      detScore: (DAMAGE_TYPE_BASE_WEIGHT[normalizedVerifiedType] ?? 30.0) * getConfidenceFactor(topItem.confidence),
+      item: topItem,
+    };
+    if (!distinctDamageTypes.includes(normalizedVerifiedType)) {
+      distinctDamageTypes[0] = normalizedVerifiedType;
+    }
+  }
+
   const topDetections = scoredEntries.slice(0, 3).map((entry) => entry.item);
 
   const primaryPoints = scoredEntries[0].detScore;
@@ -543,11 +584,7 @@ export function computePriorityAssessment(reportOrAiResult, explicitFieldPriorit
         : 0;
 
   const multiPoints = Math.min(MAX_MULTI_BONUS, multiDetPoints + comboPoints);
-  let totalPoints = Math.min(100, primaryPoints + areaPoints + multiPoints);
-
-  if (normalizedVerifiedType) {
-    totalPoints = Math.max(totalPoints, VERIFIED_DAMAGE_FALLBACK_SCORE[normalizedVerifiedType]);
-  }
+  const totalPoints = Math.min(100, primaryPoints + areaPoints + multiPoints);
 
   const scorePercent = Number(totalPoints.toFixed(1));
   const score = Number((scorePercent / 100).toFixed(4));
@@ -565,13 +602,13 @@ export function computePriorityAssessment(reportOrAiResult, explicitFieldPriorit
     levelNumber: aiMeta?.levelNumber ?? null,
     levelLabel: aiMeta?.label ?? 'Chưa xác định mức ưu tiên',
     shortLabel: aiMeta?.shortLabel ?? 'Chưa xếp cấp',
-    thresholdText: aiMeta?.thresholdText ?? 'Chưa có đánh giá tự động',
+    thresholdText: (isFieldVerified ? effectiveMeta?.thresholdText : aiMeta?.thresholdText) ?? 'Chưa có đánh giá tự động',
     formulaText,
     technicalDescription:
-      aiMeta?.technicalDescription ??
+      (isFieldVerified ? effectiveMeta?.technicalDescription : aiMeta?.technicalDescription) ??
       'Chưa nhận dạng được hư hỏng từ ảnh; chờ kỹ sư thẩm định.',
     citizenSummary:
-      aiMeta?.citizenSummary ??
+      effectiveMeta?.citizenSummary ??
       'Phản ánh đã được tiếp nhận và chờ kiểm tra thực tế.',
     color: effectiveMeta?.color ?? '#64748B',
     backgroundColor: effectiveMeta?.backgroundColor ?? '#F1F5F9',

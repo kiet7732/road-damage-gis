@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FiFilter, FiMapPin } from 'react-icons/fi';
+import { FiFilter, FiGlobe, FiMapPin, FiRotateCcw } from 'react-icons/fi';
 
 import DashboardBarChart from '../../components/DashboardBarChart';
 import DashboardLineChart from '../../components/DashboardLineChart';
@@ -12,7 +12,8 @@ import AdministrativeDistributionChart from '../../components/dashboard/Administ
 import TopDamagedRoadsChart from '../../components/dashboard/TopDamagedRoadsChart';
 import WardProgressTable from '../../components/dashboard/WardProgressTable';
 import { UI_COLORS } from '../../constants/statusColors';
-import { ALL_DISTRICTS, PROVINCE_DISTRICTS } from '../../constants/statisticsConstants';
+import { PROVINCE_DISTRICTS } from '../../constants/statisticsConstants';
+import { PROVINCE_OPTIONS } from '../../constants/userConstants';
 import useAsyncData from '../../hooks/useAsyncData';
 import { useAuth } from '../../hooks/useAuth';
 import {
@@ -23,7 +24,15 @@ import {
 
 export default function DashboardPage() {
   const { managedProvince, managedDistrict } = useAuth();
+  const isSystemAdmin = !managedProvince && !managedDistrict;
+  const [selectedProvince, setSelectedProvince] = useState(managedProvince || '');
   const [selectedDistrict, setSelectedDistrict] = useState(managedDistrict || '');
+
+  useEffect(() => {
+    if (managedProvince && selectedProvince !== managedProvince) {
+      setSelectedProvince(managedProvince);
+    }
+  }, [managedProvince, selectedProvince]);
 
   useEffect(() => {
     if (managedDistrict && selectedDistrict !== managedDistrict) {
@@ -31,14 +40,14 @@ export default function DashboardPage() {
     }
   }, [managedDistrict, selectedDistrict]);
 
-  const activeProvince = managedProvince || null;
-  const activeDistrict = managedDistrict || selectedDistrict || null;
+  const activeProvince = managedProvince || (isSystemAdmin ? selectedProvince || null : null);
+  const activeDistrict = isSystemAdmin ? null : (managedDistrict || selectedDistrict || null);
   const districtOptions = useMemo(() => {
-    if (activeProvince) {
-      return PROVINCE_DISTRICTS[activeProvince] || [];
+    if (!managedProvince) {
+      return [];
     }
-    return ALL_DISTRICTS;
-  }, [activeProvince]);
+    return PROVINCE_DISTRICTS[managedProvince] || [];
+  }, [managedProvince]);
 
   const loadAllDashboardData = useCallback(async () => {
     try {
@@ -75,60 +84,96 @@ export default function DashboardPage() {
   const topRoads = Array.isArray(adminStats?.top_roads) ? adminStats.top_roads : [];
 
   const isDistrictSpecific = Boolean(activeDistrict);
+  const scopeSuffix = activeDistrict
+    ? ` (${activeDistrict})`
+    : activeProvince
+    ? ` (${activeProvince})`
+    : '';
   const distributionData = isDistrictSpecific ? wardStats : districtStats;
   const distributionTitle = isDistrictSpecific
     ? `Tỷ trọng phân bổ sự cố theo Phường (${activeDistrict})`
-    : 'Tỷ trọng phân bổ sự cố giữa các Quận/Huyện';
+    : activeProvince
+    ? `Tỷ trọng phân bổ sự cố theo Quận/Huyện (${activeProvince})`
+    : 'Tỷ trọng phân bổ sự cố giữa các địa bàn';
+
+  const headerAction = isSystemAdmin ? (
+    <div style={styles.filterToolbar}>
+      <div style={styles.districtFilterWrap}>
+        <FiGlobe size={15} color={UI_COLORS.primary} style={{ flexShrink: 0 }} />
+        <span style={styles.filterLabel}>Vùng / Tỉnh-TP:</span>
+        <select
+          value={selectedProvince}
+          onChange={(e) => setSelectedProvince(e.target.value)}
+          style={styles.districtSelect}
+          aria-label="Lọc tổng quan theo Tỉnh hoặc Thành phố"
+        >
+          <option value="">Toàn quốc (34 Tỉnh/TP)</option>
+          {PROVINCE_OPTIONS.map((prov) => (
+            <option key={prov} value={prov}>
+              {prov}
+            </option>
+          ))}
+        </select>
+        {selectedProvince ? (
+          <button
+            type="button"
+            onClick={() => setSelectedProvince('')}
+            style={styles.resetFilterBtn}
+            title="Quay về toàn quốc"
+            aria-label="Quay về toàn quốc"
+          >
+            <FiRotateCcw size={13} />
+            <span>Toàn quốc</span>
+          </button>
+        ) : null}
+      </div>
+    </div>
+  ) : !managedDistrict ? (
+    <div style={styles.filterToolbar}>
+      <div style={styles.lockedDistrictBadge}>
+        <FiMapPin size={15} color={UI_COLORS.primary} />
+        <span>Vùng: <strong>{managedProvince}</strong></span>
+      </div>
+      <div style={styles.districtFilterWrap}>
+        <FiFilter size={15} color={UI_COLORS.primary} style={{ flexShrink: 0 }} />
+        <span style={styles.filterLabel}>Quận/Huyện:</span>
+        <select
+          value={selectedDistrict}
+          onChange={(e) => setSelectedDistrict(e.target.value)}
+          style={styles.districtSelect}
+          aria-label="Lọc theo Quận hoặc Huyện"
+        >
+          <option value="">Toàn tỉnh/TP {managedProvince}</option>
+          {districtOptions.map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  ) : (
+    <div style={styles.lockedDistrictBadge}>
+      <FiMapPin size={15} color={UI_COLORS.primary} />
+      <span>Địa bàn: <strong>{managedDistrict}</strong></span>
+    </div>
+  );
 
   return (
     <section style={styles.page}>
-      <div style={styles.headerRow}>
-        <PageHeader
-          title="Tổng quan hệ thống"
-          subtitle={
-            managedDistrict
-              ? `Theo dõi tình hình tiếp nhận và xử lý sự cố hạ tầng giao thông trên địa bàn ${managedDistrict}.`
-              : managedProvince
-              ? `Theo dõi tình hình tiếp nhận và xử lý sự cố hạ tầng giao thông trong vùng quản lý Tỉnh/TP ${managedProvince}.`
-              : 'Theo dõi nhanh tình hình tiếp nhận và xử lý phản ánh hư hỏng mặt đường toàn hệ thống.'
-          }
-        />
-
-        {/* Bộ lọc địa bàn cho Quản trị viên hệ thống & Quản trị viên cấp tỉnh */}
-        {!managedDistrict ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            {managedProvince ? (
-              <div style={styles.lockedDistrictBadge}>
-                <FiMapPin size={16} color={UI_COLORS.primary} />
-                <span>Vùng quản lý: <strong>{managedProvince}</strong></span>
-              </div>
-            ) : null}
-            <div style={styles.districtFilterWrap}>
-              <FiFilter size={16} color={UI_COLORS.primary} />
-              <span style={styles.filterLabel}>Đơn vị cấp huyện/TP:</span>
-              <select
-                value={selectedDistrict}
-                onChange={(e) => setSelectedDistrict(e.target.value)}
-                style={styles.districtSelect}
-              >
-                <option value="">
-                  {managedProvince ? `Toàn tỉnh/TP ${managedProvince}` : 'Toàn hệ thống (Tất cả Quận/Huyện/TP)'}
-                </option>
-                {districtOptions.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        ) : (
-          <div style={styles.lockedDistrictBadge}>
-            <FiMapPin size={16} color={UI_COLORS.primary} />
-            <span>Địa bàn: <strong>{managedDistrict}</strong></span>
-          </div>
-        )}
-      </div>
+      <PageHeader
+        title="Tổng quan hệ thống"
+        subtitle={
+          managedDistrict
+            ? `Theo dõi tình hình tiếp nhận và xử lý sự cố hạ tầng giao thông trên địa bàn ${managedDistrict}.`
+            : managedProvince
+            ? `Theo dõi tình hình tiếp nhận và xử lý sự cố hạ tầng giao thông trong vùng quản lý ${managedProvince}.`
+            : activeProvince
+            ? `Theo dõi tình hình tiếp nhận và xử lý phản ánh hư hỏng mặt đường tại khu vực ${activeProvince}.`
+            : 'Theo dõi nhanh tình hình tiếp nhận và xử lý phản ánh hư hỏng mặt đường trên toàn quốc (34 Tỉnh/TP).'
+        }
+        action={headerAction}
+      />
 
       {isLoading ? <DashboardSkeleton /> : null}
 
@@ -196,7 +241,7 @@ export default function DashboardPage() {
               />
             </Panel>
 
-            <Panel title={`Top 10 Tuyến đường có nhiều sự cố nhất${isDistrictSpecific ? ` (${activeDistrict})` : ''}`}>
+            <Panel title={`Top 10 Tuyến đường có nhiều sự cố nhất${scopeSuffix}`}>
               <TopDamagedRoadsChart
                 data={topRoads}
                 emptyText="Chưa có dữ liệu thống kê tuyến đường."
@@ -205,7 +250,7 @@ export default function DashboardPage() {
           </div>
 
           {/* 4. Ticket 10: Bảng Thống kê Tiến độ Sửa chữa theo Phường */}
-          <Panel title={`Tiến độ sửa chữa theo từng Phường${isDistrictSpecific ? ` - ${activeDistrict}` : ''}`}>
+          <Panel title={`Tiến độ sửa chữa theo từng Phường${scopeSuffix}`}>
             <WardProgressTable
               data={wardStats}
               showDistrict={!isDistrictSpecific}
@@ -247,23 +292,24 @@ const styles = {
     flexDirection: 'column',
     gap: 24,
   },
-  headerRow: {
+  filterToolbar: {
     display: 'flex',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
     flexWrap: 'wrap',
-    gap: 16,
+    gap: 10,
+    maxWidth: '100%',
   },
   districtFilterWrap: {
-    display: 'flex',
+    display: 'inline-flex',
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 8,
-    padding: '6px 14px',
+    padding: '6px 12px',
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     border: `1px solid ${UI_COLORS.border}`,
-    boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)',
+    boxShadow: '0 2px 8px rgba(15, 23, 42, 0.05)',
     maxWidth: '100%',
     boxSizing: 'border-box',
   },
@@ -278,9 +324,8 @@ const styles = {
     height: 'auto',
     lineHeight: '16px',
     maxWidth: '100%',
-    minWidth: 0,
-    flex: '1 1 200px',
-    padding: '8px 10px',
+    minWidth: 210,
+    padding: '7px 10px',
     boxSizing: 'border-box',
     fontSize: 13,
     fontWeight: 600,
@@ -290,6 +335,21 @@ const styles = {
     borderRadius: 8,
     outline: 'none',
     cursor: 'pointer',
+  },
+  resetFilterBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 34,
+    padding: '0 10px',
+    borderRadius: 8,
+    border: `1px solid ${UI_COLORS.border}`,
+    backgroundColor: '#F8FAFC',
+    color: UI_COLORS.primary,
+    fontSize: 12.5,
+    fontWeight: 700,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
   },
   lockedDistrictBadge: {
     display: 'inline-flex',

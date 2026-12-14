@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from dotenv import load_dotenv
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -58,6 +58,13 @@ class Settings(BaseSettings):
     max_image_dimension: int = Field(default=1600, alias="AI_MAX_IMAGE_DIMENSION")
     max_image_pixels: int = Field(default=25_000_000, alias="AI_MAX_IMAGE_PIXELS")
     cors_allowed_origins: str = Field(default="*", alias="AI_CORS_ALLOWED_ORIGINS")
+
+    @field_validator("secondary_image_size")
+    @classmethod
+    def validate_secondary_image_size(cls, value: int) -> int:
+        if value != 0 and value < 64:
+            raise ValueError("AI_SECONDARY_IMAGE_SIZE phải bằng 0 (tắt) hoặc trong khoảng 64..2048")
+        return value
 
     @property
     def resolved_model_path(self) -> Path:

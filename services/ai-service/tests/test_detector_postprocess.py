@@ -141,6 +141,10 @@ class DetectorPostprocessTests(unittest.TestCase):
             Settings(AI_MAX_DETECTIONS=0)
         with self.assertRaises(ValidationError):
             Settings(AI_IMAGE_SIZE=32)
+        with self.assertRaises(ValidationError):
+            Settings(AI_SECONDARY_IMAGE_SIZE=32)
+        # 0 is allowed to disable secondary scale
+        self.assertEqual(Settings(AI_SECONDARY_IMAGE_SIZE=0).secondary_image_size, 0)
 
     def test_predict_lock_serializes_concurrent_calls(self) -> None:
         import threading

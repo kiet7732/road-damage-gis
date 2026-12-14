@@ -124,27 +124,29 @@ export default function StatisticsFilterBar({
             )}
           </select>
 
-          <select
-            value={activeDistrict || ''}
-            onChange={(e) => setSelectedDistrict(e.target.value)}
-            disabled={Boolean(managedDistrict) || (Boolean(activeProvince) && districtOptions.length === 0)}
-            style={{
-              ...styles.districtSelect,
-              ...(managedDistrict || (Boolean(activeProvince) && districtOptions.length === 0)
-                ? styles.districtSelectDisabled
-                : null),
-            }}
-            title={managedDistrict ? `Tài khoản được phân công quản lý ${managedDistrict}` : 'Chọn Quận/Huyện'}
-          >
-            <option value="">
-              {activeProvince ? `Toàn tỉnh/TP ${activeProvince}` : 'Tất cả Quận/Huyện'}
-            </option>
-            {districtOptions.map((d) => (
-              <option key={d} value={d}>
-                {d}
+          {managedProvince || managedDistrict ? (
+            <select
+              value={activeDistrict || ''}
+              onChange={(e) => setSelectedDistrict(e.target.value)}
+              disabled={Boolean(managedDistrict) || (Boolean(activeProvince) && districtOptions.length === 0)}
+              style={{
+                ...styles.districtSelect,
+                ...(managedDistrict || (Boolean(activeProvince) && districtOptions.length === 0)
+                  ? styles.districtSelectDisabled
+                  : null),
+              }}
+              title={managedDistrict ? `Tài khoản được phân công quản lý ${managedDistrict}` : 'Chọn Quận/Huyện'}
+            >
+              <option value="">
+                {activeProvince ? `Toàn tỉnh/TP ${activeProvince}` : 'Tất cả Quận/Huyện'}
               </option>
-            ))}
-          </select>
+              {districtOptions.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          ) : null}
         </div>
 
         <div style={styles.actionGroup}>

@@ -31,7 +31,7 @@ export default function ReportImageInspector({ report }) {
     const sorted = [...detections].sort(
       (a, b) => (Number(b?.confidence) || 0) - (Number(a?.confidence) || 0),
     );
-    const confident = sorted.filter((item) => (Number(item?.confidence) || 0) >= 0.15);
+    const confident = sorted.filter((item) => (Number(item?.confidence) || 0) >= 0.14);
     return (confident.length > 0 ? confident : sorted).slice(0, 3);
   }, [detections]);
   const imageWidth = Number(report?.ai_result?.image_width);

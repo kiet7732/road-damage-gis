@@ -43,6 +43,10 @@ export default function ReportPriorityAssessmentCard({ report }) {
                 <>
                   <FiCheckCircle size={13} /> Kỹ sư xác minh
                 </>
+              ) : assessment.levelCode === 'unrated' && assessment.effectiveLevelCode !== 'unrated' ? (
+                <>
+                  <FiCheckCircle size={13} /> Xác minh thủ công
+                </>
               ) : (
                 <>
                   <FiCpu size={13} /> Phân loại AI
@@ -55,7 +59,9 @@ export default function ReportPriorityAssessmentCard({ report }) {
             <div style={styles.shortSummary}>{shortSummary}</div>
           ) : null}
 
-          {assessment.isFieldVerified && assessment.levelCode !== assessment.effectiveLevelCode ? (
+          {assessment.isFieldVerified &&
+          assessment.levelCode !== 'unrated' &&
+          assessment.levelCode !== assessment.effectiveLevelCode ? (
             <div style={styles.overrideNotice}>
               AI ban đầu: <strong>{assessment.levelLabel}</strong> → Thực địa:{' '}
               <strong>{assessment.effectiveLevelLabel}</strong>

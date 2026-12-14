@@ -104,7 +104,7 @@ class TestPriorityCalculator(unittest.TestCase):
         self.assertEqual(assessment.level_label, "Cấp 4 – Hư hỏng nhẹ")
 
     def test_verified_damage_fallback_when_ai_has_no_detections(self) -> None:
-        # Báo cáo AI không phát hiện (0 box) nhưng Admin xác minh thủ công là D40 -> mức nền Cấp 3
+        # Báo cáo AI không phát hiện (0 box) nhưng Admin xác minh thủ công là D40 -> level_code AI vẫn unrated, effective Cấp 3
         ai_result = AiDetectionResult(
             success=True,
             detections_count=0,
@@ -112,9 +112,36 @@ class TestPriorityCalculator(unittest.TestCase):
             message="Không phát hiện",
         )
         assessment = compute_priority_assessment(ai_result, verified_damage_type="D40")
-        self.assertEqual(assessment.level_code, "level_3")
+        self.assertEqual(assessment.level_code, "unrated")
         self.assertEqual(assessment.effective_level_code, "level_3")
         self.assertEqual(assessment.score_percent, 45.0)
+        self.assertFalse(assessment.is_field_verified)
+
+        # Nếu Kỹ sư đã khảo sát chọn cả field_verified_damage_type=D40 lẫn field_priority=level_4
+        # -> AI vẫn unrated (không giả mạo AI chấm Cấp 3), effective là Cấp 4
+        field_only = compute_priority_assessment(
+            ai_result,
+            field_priority="level_4",
+            verified_damage_type="D40",
+        )
+        self.assertEqual(field_only.level_code, "unrated")
+        self.assertEqual(field_only.effective_level_code, "level_4")
+        self.assertTrue(field_only.is_field_verified)
+        self.assertIn("Cấp 4", field_only.citizen_summary)
+
+    def test_admin_downgrade_d40_to_d00_reduces_priority_cleanly(self) -> None:
+        # AI nhận nhầm vết nứt dọc thành ổ gà D40 (80%) -> Admin chỉnh xuống D00 -> tụt về Cấp 4
+        ai_result = AiDetectionResult(
+            success=True,
+            image_width=1000,
+            image_height=1000,
+            detections_count=1,
+            detections=[_make_detection("D40", 0.80, x1=300, y1=300, x2=600, y2=600)],
+            message="OK",
+        )
+        downgraded = compute_priority_assessment(ai_result, verified_damage_type="D00")
+        self.assertLess(downgraded.score_percent, 35.0)
+        self.assertEqual(downgraded.effective_level_code, "level_4")
 
     def test_field_priority_override(self) -> None:
         # AI chấm Cấp 4 (nứt dọc nhẹ), nhưng kỹ sư khảo sát thực địa xác nhận Cấp 1
@@ -134,6 +161,7 @@ class TestPriorityCalculator(unittest.TestCase):
         self.assertEqual(assessment.effective_level_code, "level_1")
         self.assertEqual(assessment.effective_level_label, "Cấp 1 – Cực kỳ nghiêm trọng")
         self.assertTrue(assessment.is_field_verified)
+        self.assertIn("Cấp 1", assessment.citizen_summary)
 
     def test_schemas_auto_populate_priority_assessment(self) -> None:
         ai_result = AiDetectionResult(
