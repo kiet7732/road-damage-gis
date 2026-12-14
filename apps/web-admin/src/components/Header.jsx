@@ -1,5 +1,5 @@
-import { FiBell, FiChevronDown, FiMenu } from 'react-icons/fi';
-import { useNavigate } from 'react-router-dom';
+import { FiArrowLeft, FiBell, FiChevronDown, FiMenu } from 'react-icons/fi';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { UI_COLORS } from '../constants/statusColors';
 import { useAuth } from '../hooks/useAuth';
 
@@ -22,7 +22,24 @@ const getRoleLabel = (role) => {
 
 export default function Header({ compact = false, onMenuClick, onLogout }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user: currentUser } = useAuth();
+  const pathname = location.pathname || '/';
+  const showBackButton = pathname !== '/' && pathname !== '/login';
+
+  const handleGoBack = () => {
+    const historyIdx = typeof window !== 'undefined' ? Number(window.history.state?.idx) : 0;
+    if (Number.isFinite(historyIdx) && historyIdx > 0) {
+      navigate(-1);
+      return;
+    }
+    if (pathname.startsWith('/reports/') && pathname !== '/reports/manual-review') {
+      navigate('/reports');
+      return;
+    }
+    navigate('/');
+  };
+
   const displayName = currentUser?.fullName?.trim() || currentUser?.name?.trim() || 'Tài khoản';
   const displayRole = getRoleLabel(currentUser?.role);
   const managedProvince = currentUser?.managed_province || currentUser?.managedProvince;
@@ -40,6 +57,20 @@ export default function Header({ compact = false, onMenuClick, onLogout }) {
         {compact ? (
           <button type="button" style={styles.menuButton} aria-label="Mở menu" onClick={onMenuClick}>
             <FiMenu size={NAV_ICON_SIZE} aria-hidden="true" />
+          </button>
+        ) : null}
+
+        {showBackButton ? (
+          <button
+            type="button"
+            className="road-admin-back-btn"
+            style={compact ? styles.backButtonCompact : styles.backButton}
+            aria-label="Quay lại trang trước"
+            title="Quay lại trang trước"
+            onClick={handleGoBack}
+          >
+            <FiArrowLeft size={17} aria-hidden="true" />
+            {!compact ? <span className="road-admin-back-btn-label">Quay lại</span> : null}
           </button>
         ) : null}
 
@@ -123,6 +154,39 @@ const styles = {
     background: UI_COLORS.surface,
     color: UI_COLORS.text,
     cursor: 'pointer',
+  },
+  backButton: {
+    height: 38,
+    flex: '0 0 auto',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    padding: '0 12px',
+    border: `1px solid ${UI_COLORS.border}`,
+    borderRadius: 12,
+    background: '#F8FAFC',
+    color: UI_COLORS.text,
+    fontSize: 13,
+    fontWeight: 700,
+    whiteSpace: 'nowrap',
+    cursor: 'pointer',
+    transition: 'background 0.15s ease, border-color 0.15s ease, color 0.15s ease',
+  },
+  backButtonCompact: {
+    width: 40,
+    height: 40,
+    flex: '0 0 40px',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 0,
+    border: `1px solid ${UI_COLORS.border}`,
+    borderRadius: 12,
+    background: '#F8FAFC',
+    color: UI_COLORS.text,
+    cursor: 'pointer',
+    transition: 'background 0.15s ease, border-color 0.15s ease, color 0.15s ease',
   },
   titleBlock: {
     flex: 1,

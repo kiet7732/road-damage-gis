@@ -508,4 +508,20 @@ body {
   border-top-color: rgba(255, 255, 255, 0.97);
 }
 
+.road-admin-back-btn:hover {
+  background: #EFF6FF !important;
+  border-color: #93C5FD !important;
+  color: #1D4ED8 !important;
+}
+
+@media (max-width: 1120px) {
+  .road-admin-back-btn {
+    padding: 0 10px !important;
+  }
+
+  .road-admin-back-btn-label {
+    display: none !important;
+  }
+}
+
 
