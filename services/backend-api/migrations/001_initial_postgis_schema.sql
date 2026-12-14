@@ -196,3 +196,15 @@ CREATE INDEX IF NOT EXISTS idx_road_restrictions_province ON road_restrictions(p
 CREATE INDEX IF NOT EXISTS idx_road_restrictions_active ON road_restrictions(is_active);
 CREATE INDEX IF NOT EXISTS idx_road_restrictions_dates ON road_restrictions(start_date, end_date);
 
+-- 11. Bảng password_reset_otps: Quản lý mã OTP đặt lại mật khẩu
+CREATE TABLE IF NOT EXISTS password_reset_otps (
+    id VARCHAR(64) PRIMARY KEY,
+    email VARCHAR(255) NOT NULL,
+    otp_code VARCHAR(32) NOT NULL,
+    expires_at TEXT NOT NULL,
+    is_used INTEGER NOT NULL DEFAULT 0,
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_password_reset_otps_email ON password_reset_otps(email);
+

@@ -231,6 +231,21 @@ def init_database() -> None:
                 connection.execute("CREATE EXTENSION IF NOT EXISTS postgis_topology;")
                 connection.execute('CREATE EXTENSION IF NOT EXISTS "uuid-ossp";')
             connection.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS managed_province VARCHAR(128);")
+            connection.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_revoked_at TIMESTAMPTZ;")
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS password_reset_otps (
+                    id VARCHAR(64) PRIMARY KEY,
+                    email VARCHAR(255) NOT NULL,
+                    otp_code VARCHAR(32) NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    is_used INTEGER NOT NULL DEFAULT 0,
+                    failed_attempts INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_password_reset_otps_email ON password_reset_otps(email);
+                """
+            )
             connection.execute("ALTER TABLE password_reset_otps ADD COLUMN IF NOT EXISTS failed_attempts INTEGER NOT NULL DEFAULT 0;")
             connection.execute("ALTER TABLE reports ALTER COLUMN field_priority TYPE VARCHAR(64);")
             connection.execute("ALTER TABLE reports ALTER COLUMN field_severity TYPE VARCHAR(64);")
