@@ -75,15 +75,23 @@ export default function AccountPage() {
 
   const handlePasswordSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) {
+      return;
+    }
     setChangeError('');
     setChangeSuccess('');
 
-    if (!currentPassword) {
+    if (!currentPassword || !currentPassword.trim()) {
       setChangeError('Vui lòng nhập mật khẩu hiện tại.');
       return;
     }
 
-    if (!newPassword || newPassword.length < 6) {
+    if (!newPassword || !newPassword.trim()) {
+      setChangeError('Mật khẩu mới không được chỉ chứa khoảng trắng.');
+      return;
+    }
+
+    if (newPassword.length < 6) {
       setChangeError('Mật khẩu mới phải có tối thiểu 6 ký tự.');
       return;
     }

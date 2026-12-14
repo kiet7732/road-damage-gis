@@ -177,8 +177,16 @@ export default function UserTable({
                         <button
                           type="button"
                           onClick={() => onResetPassword(u)}
-                          style={styles.iconActionBtn}
-                          title="Đặt lại mật khẩu"
+                          disabled={currentUser?.id === u.id}
+                          style={{
+                            ...styles.iconActionBtn,
+                            opacity: currentUser?.id === u.id ? 0.4 : 1,
+                          }}
+                          title={
+                            currentUser?.id === u.id
+                              ? 'Đổi mật khẩu của bạn tại trang Tài khoản'
+                              : 'Đặt lại mật khẩu'
+                          }
                         >
                           <FiKey size={15} color="#F59E0B" />
                         </button>

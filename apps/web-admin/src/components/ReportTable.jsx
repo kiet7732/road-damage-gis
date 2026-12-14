@@ -236,7 +236,11 @@ export default function ReportTable({
                           />
                           <div>
                             <div style={styles.damageTitle}>
-                              {damageType} - {damageMeta?.label ?? 'Chưa xác định'}
+                              {damageType
+                                ? `${damageType} - ${damageMeta?.label ?? 'Chưa xác định'}`
+                                : report?.ai_status === 'no_damage_detected'
+                                  ? 'AI không phát hiện hư hỏng'
+                                  : 'Chưa xác định'}
                             </div>
                             <div style={styles.muted}>
                               Độ tin cậy nhận dạng: {confidence ? `${confidence}%` : 'Chưa có kết quả'}

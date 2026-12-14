@@ -10,7 +10,16 @@ export { PRIORITY_FILTER_OPTIONS, PRIORITY_LEVEL_METADATA };
 export function getAiPredictedDamageType(report) {
   const detections = report?.ai_result?.detections;
   const firstDetection = Array.isArray(detections) && detections.length > 0 ? detections[0] : null;
-  return firstDetection?.damage_type || report?.damage_type || 'D40';
+  if (firstDetection?.damage_type) {
+    return firstDetection.damage_type;
+  }
+  if (report?.damage_type) {
+    return report.damage_type;
+  }
+  if (report?.ai_status === 'no_damage_detected' || report?.ai_status === 'manual_review_required') {
+    return null;
+  }
+  return null;
 }
 
 export function getEffectiveDamageType(report) {
@@ -18,17 +27,28 @@ export function getEffectiveDamageType(report) {
     report?.corrected_damage_type ||
     report?.field_verified_damage_type ||
     report?.damage_type ||
-    getAiPredictedDamageType(report)
+    getAiPredictedDamageType(report) ||
+    null
   );
 }
 
 export function getAiPredictedDamageTypeLabel(report) {
   const damageType = getAiPredictedDamageType(report);
+  if (!damageType) {
+    return report?.ai_status === 'no_damage_detected'
+      ? 'AI không phát hiện hư hỏng'
+      : 'Chưa xác định';
+  }
   return DAMAGE_TYPES[damageType]?.label || 'Chưa xác định';
 }
 
 export function getEffectiveDamageTypeLabel(report) {
   const damageType = getEffectiveDamageType(report);
+  if (!damageType) {
+    return report?.ai_status === 'no_damage_detected'
+      ? 'AI không phát hiện hư hỏng'
+      : 'Chưa xác định';
+  }
   return DAMAGE_TYPES[damageType]?.label || 'Chưa xác định';
 }
 

@@ -110,7 +110,8 @@ export default function UsersManagementPage() {
 
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
-    if (!createForm.fullName.trim() || !createForm.email.trim() || !createForm.password) {
+    if (actionLoading) return;
+    if (!createForm.fullName.trim() || !createForm.email.trim() || !createForm.password.trim()) {
       setActionError('Vui lòng điền đầy đủ họ tên, email và mật khẩu.');
       return;
     }
@@ -164,7 +165,7 @@ export default function UsersManagementPage() {
 
   const handleEditSubmit = async (e) => {
     e.preventDefault();
-    if (!selectedUser) return;
+    if (!selectedUser || actionLoading) return;
 
     const effectiveEditProvince = isProvinceOfficer
       ? (managedProvince || editForm.managedProvince)
@@ -224,9 +225,9 @@ export default function UsersManagementPage() {
 
   const handleResetPasswordSubmit = async (e) => {
     e.preventDefault();
-    if (!selectedUser) return;
-    if (!resetPwdForm.newPassword || resetPwdForm.newPassword.length < 6) {
-      setActionError('Mật khẩu mới phải có ít nhất 6 ký tự.');
+    if (!selectedUser || actionLoading) return;
+    if (!resetPwdForm.newPassword.trim() || resetPwdForm.newPassword.length < 6) {
+      setActionError('Mật khẩu mới phải có ít nhất 6 ký tự và không được chỉ chứa khoảng trắng.');
       return;
     }
     if (resetPwdForm.newPassword !== resetPwdForm.confirmPassword) {

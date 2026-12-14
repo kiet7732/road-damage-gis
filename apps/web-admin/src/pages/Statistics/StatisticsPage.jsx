@@ -58,8 +58,8 @@ export default function StatisticsPage() {
   const activeProvince = managedProvince || null;
   const activeDistrict = managedDistrict || selectedDistrict || null;
   const districtOptions = useMemo(() => {
-    if (activeProvince && PROVINCE_DISTRICTS[activeProvince]) {
-      return PROVINCE_DISTRICTS[activeProvince];
+    if (activeProvince) {
+      return PROVINCE_DISTRICTS[activeProvince] || [];
     }
     return ALL_DISTRICTS;
   }, [activeProvince]);
@@ -154,6 +154,7 @@ export default function StatisticsPage() {
 
   // Xử lý xuất file báo cáo Excel (.xlsx) / CSV (.csv)
   const handleExport = async ({ format = 'xlsx', includeImage = false } = {}) => {
+    if (isExporting) return;
     if (dateRangeError) {
       showTimedExportNotice(dateRangeError, 'error');
       return;
@@ -195,7 +196,15 @@ export default function StatisticsPage() {
       });
 
       setIsExportModalOpen(false);
-      showTimedExportNotice(`Đã xuất thành công ${reports.length} bản ghi ra file "${filename}"!`, 'success');
+      const totalMatched = Number(res?.total || reports.length);
+      if (totalMatched > reports.length) {
+        showTimedExportNotice(
+          `Đã xuất ${reports.length}/${totalMatched} bản ghi ra file "${filename}" (giới hạn tối đa 2.000 dòng/lần xuất). Vui lòng thu hẹp khoảng thời gian để xuất đầy đủ.`,
+          'warning'
+        );
+      } else {
+        showTimedExportNotice(`Đã xuất thành công ${reports.length} bản ghi ra file "${filename}"!`, 'success');
+      }
     } catch (err) {
       console.error('Lỗi khi xuất báo cáo thống kê:', err);
       showTimedExportNotice('Có lỗi xảy ra khi tải dữ liệu xuất báo cáo. Vui lòng thử lại.', 'error');
