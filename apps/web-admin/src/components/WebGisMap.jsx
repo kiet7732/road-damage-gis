@@ -8,6 +8,7 @@ import {
   DEFAULT_ZOOM,
   MIN_ZOOM,
   MAX_ZOOM,
+  MIN_VISIBLE_ZOOM,
   DETAIL_ZOOM,
   buildScreenClusters,
   createPointIcon,
@@ -82,7 +83,7 @@ function WebGisMap({
   }, [zoom]);
 
   const clusters = useMemo(() => {
-    if (!showDamageMarkers) {
+    if (!showDamageMarkers || activeZoom < MIN_VISIBLE_ZOOM) {
       return [];
     }
 
@@ -132,7 +133,7 @@ function WebGisMap({
         />
         <MapResizeBridge triggerKey={layoutTrigger} />
         <MapFocusBridge focusTarget={focusTarget} fitBoundsTarget={fitBoundsTarget} />
-        <ZoomLevelIndicator activeZoom={activeZoom} totalCount={safeItems.length} />
+        <ZoomLevelIndicator activeZoom={activeZoom} totalCount={showDamageMarkers ? safeItems.length : 0} />
         <RoadSelectionMapBridge isSelecting={isSelectingRoad && !endPoint} onMapClick={onRoadPointSelected} />
 
         <RoadRestrictionsLayer
