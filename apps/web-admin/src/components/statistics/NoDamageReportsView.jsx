@@ -405,17 +405,6 @@ export default function NoDamageReportsView({
 
                         <td style={{ ...styles.td, textAlign: 'right' }}>
                           <div style={styles.actionsWrap}>
-                            {!report.assigned_engineer_id && !isTerminal && canManageReport ? (
-                              <WebButton
-                                size="sm"
-                                style={styles.approveBtn}
-                                onClick={() => navigate(`/reports/${report.id}`)}
-                              >
-                                <FiUserCheck size={14} style={{ marginRight: 4 }} />
-                                Phân công KS
-                              </WebButton>
-                            ) : null}
-
                             <WebButton
                               variant="secondary"
                               size="sm"

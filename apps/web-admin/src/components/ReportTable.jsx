@@ -432,18 +432,6 @@ export default function ReportTable({
 
                       <td style={styles.td}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          {!report?.assigned_engineer_id &&
-                          !['repaired', 'rejected'].includes(String(report?.status || '').toLowerCase()) &&
-                          (!canApproveReport || canApproveReport(report)) ? (
-                            <WebButton
-                              variant="primary"
-                              onClick={() => onViewDetail?.(report?.id)}
-                              style={{ ...styles.actionButton, background: '#1D4ED8', borderColor: '#1D4ED8' }}
-                            >
-                              <FiUserCheck size={15} aria-hidden="true" />
-                              Phân công KS
-                            </WebButton>
-                          ) : null}
                           <WebButton
                             variant="secondary"
                             onClick={() => onViewDetail?.(report?.id)}
