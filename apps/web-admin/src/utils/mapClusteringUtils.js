@@ -172,9 +172,9 @@ export const createClusterIcon = (count, dominantStatus, options = {}) => {
   const statusCounts = options?.statusCounts || null;
 
   const sizeTier = safeCount >= 50 ? 'lg' : safeCount >= 10 ? 'md' : 'sm';
-  const outerSize = sizeTier === 'lg' ? 60 : sizeTier === 'md' ? 52 : 44;
-  const innerSize = sizeTier === 'lg' ? 44 : sizeTier === 'md' ? 38 : 32;
-  const fontSize = sizeTier === 'lg' ? 14 : sizeTier === 'md' ? 13 : 12;
+  const outerSize = sizeTier === 'lg' ? 42 : sizeTier === 'md' ? 36 : 30;
+  const innerSize = sizeTier === 'lg' ? 31 : sizeTier === 'md' ? 26 : 22;
+  const fontSize = sizeTier === 'lg' ? 12 : sizeTier === 'md' ? 11.5 : 11;
 
   const countsSig = statusCounts
     ? CLUSTER_STATUS_ORDER.map((s) => `${s}:${statusCounts[s] || 0}`).join('|')
@@ -188,25 +188,25 @@ export const createClusterIcon = (count, dominantStatus, options = {}) => {
 
   const tone = getStatusColor(normalizedStatus);
   const primaryColor = isServerCluster ? '#DC2626' : tone.text;
-  const haloColor = hexToRgba(primaryColor, isServerCluster ? 0.26 : 0.22);
+  const haloColor = hexToRgba(primaryColor, isServerCluster ? 0.22 : 0.18);
   const ringBorder = isServerCluster
-    ? `2px dashed ${hexToRgba('#DC2626', 0.65)}`
-    : `1.5px solid ${hexToRgba(primaryColor, 0.34)}`;
+    ? `1.5px dashed ${hexToRgba('#DC2626', 0.65)}`
+    : `1px solid ${hexToRgba(primaryColor, 0.34)}`;
   const conicRing = !isServerCluster ? buildStatusConicGradient(statusCounts, primaryColor) : null;
-  const ringPad = conicRing ? 3 : 0;
+  const ringPad = conicRing ? 2 : 0;
   const ringWrapperSize = innerSize + ringPad * 2;
 
   const hotspotDot = isServerCluster
     ? `<span style="
         position: absolute;
-        top: 1px;
-        right: 1px;
-        width: 12px;
-        height: 12px;
+        top: 0px;
+        right: 0px;
+        width: 8px;
+        height: 8px;
         border-radius: 999px;
         background: #F59E0B;
-        border: 2px solid #ffffff;
-        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.35);
+        border: 1.5px solid #ffffff;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.3);
       "></span>`
     : '';
 
@@ -232,7 +232,7 @@ export const createClusterIcon = (count, dominantStatus, options = {}) => {
           display: grid;
           place-items: center;
           background: ${conicRing || 'transparent'};
-          box-shadow: 0 6px 16px rgba(15, 23, 42, 0.26);
+          box-shadow: 0 3px 10px rgba(15, 23, 42, 0.22);
         ">
           <div style="
             width: ${innerSize}px;
@@ -242,10 +242,10 @@ export const createClusterIcon = (count, dominantStatus, options = {}) => {
             place-items: center;
             background: ${primaryColor};
             color: #ffffff;
-            border: ${conicRing ? '2px' : '2.5px'} solid #ffffff;
+            border: ${conicRing ? '1.5px' : '2px'} solid #ffffff;
             box-sizing: border-box;
             font-size: ${fontSize}px;
-            font-weight: 900;
+            font-weight: 800;
             font-variant-numeric: tabular-nums;
             letter-spacing: -0.2px;
             line-height: 1;
@@ -256,7 +256,7 @@ export const createClusterIcon = (count, dominantStatus, options = {}) => {
     `,
     iconSize: [outerSize, outerSize],
     iconAnchor: [outerSize / 2, outerSize / 2],
-    popupAnchor: [0, -(outerSize / 2) + 4],
+    popupAnchor: [0, -(outerSize / 2) + 2],
   });
 
   setBoundedCache(clusterIconCache, cacheKey, icon);
