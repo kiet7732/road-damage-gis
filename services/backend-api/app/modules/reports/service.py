@@ -402,6 +402,14 @@ class ReportService:
             saved_image_path.unlink(missing_ok=True)
             raise
 
+        await run_in_threadpool(
+            self._write_thumbnail,
+            upload_dir=saved_image_path.parent,
+            report_id=report_id,
+            image_bytes=saved_image_path.read_bytes(),
+        )
+        created_report.thumbnail_url = self.settings.build_public_thumbnail_url(relative_image_path)
+
         if background_tasks is not None:
             background_tasks.add_task(
                 geocode_report_background,
@@ -647,6 +655,20 @@ class ReportService:
         image_path.write_bytes(gis_tagged_bytes)
 
         return image_path
+
+    @staticmethod
+    def _write_thumbnail(*, upload_dir: Path, report_id: str, image_bytes: bytes) -> None:
+        try:
+            thumbs_dir = upload_dir / "thumbs"
+            thumbs_dir.mkdir(parents=True, exist_ok=True)
+            with Image.open(BytesIO(image_bytes)) as img:
+                thumb = ImageOps.exif_transpose(img).convert("RGB")
+                thumb.thumbnail((360, 360))
+                buf = BytesIO()
+                thumb.save(buf, format="JPEG", quality=78, optimize=True)
+                (thumbs_dir / f"{report_id}.jpg").write_bytes(buf.getvalue())
+        except Exception as exc:
+            logger.debug("Skipped thumbnail generation for report %s: %s", report_id, exc)
 
     def _to_upload_relative_path(self, image_path: Path) -> str:
         relative_path = image_path.relative_to(self.settings.resolved_upload_dir.parent)

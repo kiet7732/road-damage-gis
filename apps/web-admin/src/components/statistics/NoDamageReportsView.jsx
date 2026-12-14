@@ -237,6 +237,7 @@ export default function NoDamageReportsView() {
                     const coords = formatCoordinate(report.latitude, report.longitude);
                     const accuracy = formatAccuracy(report.gps_accuracy);
                     const imageUrl = getReportImageUrl(report.image_url);
+                    const thumbUrl = getReportImageUrl(report.thumbnail_url || report.image_url);
 
                     return (
                       <tr key={report.id} style={styles.trBody}>
@@ -246,12 +247,13 @@ export default function NoDamageReportsView() {
                             onClick={() => imageUrl && setLightboxImageUrl(imageUrl)}
                             title="Bấm để xem ảnh phóng to"
                           >
-                            {imageUrl ? (
+                            {thumbUrl ? (
                               <img
-                                src={imageUrl}
+                                src={thumbUrl}
                                 alt="Ảnh hiện trường"
                                 style={styles.thumbnail}
                                 loading="lazy"
+                                decoding="async"
                                 onError={(e) => {
                                   e.currentTarget.style.display = 'none';
                                   const fallback = e.currentTarget.nextElementSibling;

@@ -9,14 +9,11 @@ import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppButton from '../../components/AppButton';
 import AppIcon from '../../components/AppIcon';
-import BlockingOverlay from '../../components/BlockingOverlay';
 import { colors, iconSize, radius, spacing } from '../../constants/theme';
 import {
   checkRestrictedZone,
-  getSubmitReportErrorMessage,
   MAX_GPS_ACCURACY_METERS,
   MAX_REPORT_IMAGE_DIMENSION,
-  previewRoadDamageDetection,
 } from '../../services/reportService';
 import {
   ensureLocationReady,
@@ -39,7 +36,6 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
   const [isGettingGps, setIsGettingGps] = useState(true);
   const [isCapturing, setIsCapturing] = useState(false);
   const [cameraError, setCameraError] = useState('');
-  const [isCheckingPhoto, setIsCheckingPhoto] = useState(false);
   const [restrictedWarning, setRestrictedWarning] = useState('');
 
   useEffect(() => {
@@ -353,42 +349,13 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
         return;
       }
 
-      setIsCheckingPhoto(true);
-
-      try {
-        const initialPreviewResult = await previewRoadDamageDetection(finalPhotoUri);
-
-        if (!isMountedRef.current) {
-          deleteTempFileQuietly(rawCapturedUri);
-          deleteTempFileQuietly(optimizedCapturedUri);
-          return;
-        }
-
-        didNavigate = true;
-        navigation.navigate('ConfirmReportScreen', {
-          photoUri: finalPhotoUri,
-          gps: snapshotGps,
-          initialPreviewResult,
-          initialPreviewError: null,
-          initialPreviewPhotoUri: finalPhotoUri,
-        });
-      } catch (error) {
-        if (!isMountedRef.current) {
-          deleteTempFileQuietly(rawCapturedUri);
-          deleteTempFileQuietly(optimizedCapturedUri);
-          return;
-        }
-
-        const previewErrorMessage = getSubmitReportErrorMessage(error);
-        didNavigate = true;
-        navigation.navigate('ConfirmReportScreen', {
-          photoUri: finalPhotoUri,
-          gps: snapshotGps,
-          initialPreviewResult: null,
-          initialPreviewError: previewErrorMessage,
-          initialPreviewPhotoUri: finalPhotoUri,
-        });
-      }
+      // Chuyển thẳng sang ConfirmReportScreen ngay sau khi chụp + nhúng EXIF;
+      // ConfirmReportScreen sẽ hiển thị ảnh ngay lập tức và chạy AI preview song song.
+      didNavigate = true;
+      navigation.navigate('ConfirmReportScreen', {
+        photoUri: finalPhotoUri,
+        gps: snapshotGps,
+      });
     } catch (error) {
       if (!didNavigate) {
         deleteTempFileQuietly(rawCapturedUri);
@@ -407,7 +374,6 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
     } finally {
       if (isMountedRef.current) {
         setIsCapturing(false);
-        setIsCheckingPhoto(false);
       }
     }
   }
@@ -455,25 +421,21 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
   return (
     <View style={styles.container}>
       <StatusBar style="light" />
-      {isCheckingPhoto ? (
-        <View style={styles.cameraPausedBackdrop} />
-      ) : (
-        <CameraView
-          ref={cameraRef}
-          style={styles.camera}
-          facing="back"
-          animateShutter={false}
-          onMountError={(event) => {
-            if (isMountedRef.current) {
-              setCameraError(
-                event?.message
-                  ? `Không khởi động được camera: ${event.message}`
-                  : 'Không thể khởi động camera trên thiết bị. Vui lòng thử lại.',
-              );
-            }
-          }}
-        />
-      )}
+      <CameraView
+        ref={cameraRef}
+        style={styles.camera}
+        facing="back"
+        animateShutter={false}
+        onMountError={(event) => {
+          if (isMountedRef.current) {
+            setCameraError(
+              event?.message
+                ? `Không khởi động được camera: ${event.message}`
+                : 'Không thể khởi động camera trên thiết bị. Vui lòng thử lại.',
+            );
+          }
+        }}
+      />
       <View pointerEvents="none" style={styles.overlay} />
 
       <SafeAreaView edges={['top', 'bottom']} style={styles.safeArea}>
@@ -572,11 +534,6 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
           </Text>
         </View>
       </SafeAreaView>
-      <BlockingOverlay
-        visible={isCheckingPhoto}
-        variant="toast"
-        message="Đang kiểm tra ảnh, vui lòng chờ hệ thống trả kết quả..."
-      />
     </View>
   );
 }

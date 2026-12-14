@@ -186,6 +186,15 @@ class Settings(BaseSettings):
         normalized_relative_path = relative_path.replace("\\", "/").lstrip("/")
         return f"{self.normalized_backend_public_base_url}{self.normalized_upload_url_prefix}/{normalized_relative_path}"
 
+    def build_public_thumbnail_url(self, relative_path: str) -> str:
+        normalized_relative_path = relative_path.replace("\\", "/").lstrip("/")
+        rel_obj = Path(normalized_relative_path)
+        thumb_rel = (rel_obj.parent / "thumbs" / f"{rel_obj.stem}.jpg").as_posix().lstrip("./")
+        thumb_abs = self.resolved_upload_dir.parent / thumb_rel
+        if thumb_abs.is_file():
+            return self.build_public_upload_url(thumb_rel)
+        return self.build_public_upload_url(normalized_relative_path)
+
     @model_validator(mode="after")
     def validate_security_defaults(self) -> "Settings":
         secret = (self.jwt_secret_key or "").strip()

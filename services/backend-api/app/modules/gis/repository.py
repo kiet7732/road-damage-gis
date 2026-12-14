@@ -151,10 +151,13 @@ class GisRepository:
             )
 
         features = [self._row_to_feature(row) for row in rows]
-        aggregate = self._get_search_aggregate(
-            where_clauses=where_clauses,
-            params=params,
-        )
+        if len(rows) < limit:
+            aggregate = self._compute_aggregate_from_rows(rows)
+        else:
+            aggregate = self._get_search_aggregate(
+                where_clauses=where_clauses,
+                params=params,
+            )
         return ReportGeoJsonFeatureCollection(
             features=features,
             bbox=aggregate["bbox"],
@@ -166,6 +169,71 @@ class GisRepository:
             top_damage_type=aggregate["top_damage_type"],
             top_damage_label=aggregate["top_damage_label"],
         )
+
+    @staticmethod
+    def _compute_aggregate_from_rows(rows: list[Any]) -> dict[str, object]:
+        matched_total = len(rows)
+        if matched_total == 0:
+            return {
+                "matched_total": 0,
+                "pending_count": 0,
+                "processing_count": 0,
+                "repaired_count": 0,
+                "bbox": None,
+                "top_damage_type": None,
+                "top_damage_label": None,
+            }
+
+        pending_count = 0
+        processing_count = 0
+        repaired_count = 0
+        min_lng = float("inf")
+        min_lat = float("inf")
+        max_lng = float("-inf")
+        max_lat = float("-inf")
+        damage_counts: dict[tuple[str, str | None], int] = defaultdict(int)
+
+        for row in rows:
+            st = row["normalized_status"]
+            if st == "pending":
+                pending_count += 1
+            elif st == "processing":
+                processing_count += 1
+            elif st == "repaired":
+                repaired_count += 1
+
+            lng = float(row["longitude"])
+            lat = float(row["latitude"])
+            if lng < min_lng:
+                min_lng = lng
+            if lng > max_lng:
+                max_lng = lng
+            if lat < min_lat:
+                min_lat = lat
+            if lat > max_lat:
+                max_lat = lat
+
+            dt = row["effective_damage_type"]
+            if dt and str(dt).strip():
+                damage_counts[(str(dt).strip(), row["effective_damage_label"])] += 1
+
+        top_damage_type = None
+        top_damage_label = None
+        if damage_counts:
+            (top_damage_type, top_damage_label), _ = min(
+                damage_counts.items(),
+                key=lambda item: (-item[1], item[0][0]),
+            )
+
+        return {
+            "matched_total": matched_total,
+            "pending_count": pending_count,
+            "processing_count": processing_count,
+            "repaired_count": repaired_count,
+            "bbox": (min_lng, min_lat, max_lng, max_lat),
+            "top_damage_type": top_damage_type,
+            "top_damage_label": top_damage_label,
+        }
 
     def _build_search_filters(
         self,
@@ -419,6 +487,7 @@ class GisRepository:
 
     def _row_to_feature(self, row: sqlite3.Row) -> ReportGeoJsonFeature:
         image_url = self.settings.build_public_upload_url(row["image_path"])
+        thumbnail_url = self.settings.build_public_thumbnail_url(row["image_path"])
         effective_province, effective_address = self._resolve_row_province_and_address(row)
         return ReportGeoJsonFeature(
             id=row["id"],
@@ -428,6 +497,7 @@ class GisRepository:
             properties=ReportGeoJsonProperties(
                 id=row["id"],
                 image_url=image_url,
+                thumbnail_url=thumbnail_url,
                 user_id=row["user_id"],
                 status=row["normalized_status"],
                 ai_status=row["ai_status"],
@@ -452,10 +522,12 @@ class GisRepository:
 
     def _row_to_map_point(self, row: sqlite3.Row) -> ReportMapPoint:
         image_url = self.settings.build_public_upload_url(row["image_path"])
+        thumbnail_url = self.settings.build_public_thumbnail_url(row["image_path"])
         effective_province, effective_address = self._resolve_row_province_and_address(row)
         return ReportMapPoint(
             id=row["id"],
             image_url=image_url,
+            thumbnail_url=thumbnail_url,
             latitude=float(row["latitude"]),
             longitude=float(row["longitude"]),
             gps_accuracy=float(row["gps_accuracy"]) if row["gps_accuracy"] is not None else None,

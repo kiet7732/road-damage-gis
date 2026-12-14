@@ -72,6 +72,7 @@ class GeoJsonBBox(BaseModel):
 class ReportGeoJsonProperties(BaseModel):
     id: str
     image_url: str
+    thumbnail_url: str | None = None
     user_id: str | None = None
     status: str
     ai_status: str | None = None

@@ -26,7 +26,8 @@ export default function MapDetailCard({
   const priorityAssessment = getReportPriorityAssessment(selectedReport);
   const topOffset = hasTopBanner ? 68 : 16;
   const bottomClearance = hasBottomOverlay ? 96 : 16;
-  const resolvedImageUrl = selectedReport.image_url ? getMapImageUrl(selectedReport.image_url) : '';
+  const rawPreviewUrl = selectedReport.thumbnail_url || selectedReport.image_url;
+  const resolvedImageUrl = rawPreviewUrl ? getMapImageUrl(rawPreviewUrl) : '';
 
   return (
     <div

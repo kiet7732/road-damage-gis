@@ -631,6 +631,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
         base_payload = {
             "id": row["id"],
             "image_url": self.settings.build_public_upload_url(row["image_path"]),
+            "thumbnail_url": self.settings.build_public_thumbnail_url(row["image_path"]),
             "latitude": row["latitude"],
             "longitude": row["longitude"],
             "gps_accuracy": row["gps_accuracy"],

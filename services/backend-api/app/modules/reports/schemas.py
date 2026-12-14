@@ -47,6 +47,7 @@ class AiPreviewDetectionResult(AiDetectionResult):
 class ReporterReportResponse(BaseModel):
     id: str
     image_url: str
+    thumbnail_url: str | None = None
     latitude: float
     longitude: float
     gps_accuracy: float | None = None
@@ -194,6 +195,7 @@ class AdministrativeStatsResponse(BaseModel):
 class ReportMapPoint(BaseModel):
     id: str
     image_url: str
+    thumbnail_url: str | None = None
     latitude: float
     longitude: float
     gps_accuracy: float | None = None

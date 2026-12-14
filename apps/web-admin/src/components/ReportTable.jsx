@@ -201,9 +201,9 @@ export default function ReportTable({
 
                       <td style={styles.td}>
                         <div style={styles.thumbnailWrap}>
-                          {report?.image_url ? (
+                          {(report?.thumbnail_url || report?.image_url) ? (
                             <img
-                              src={getReportImageUrl(report.image_url)}
+                              src={getReportImageUrl(report.thumbnail_url || report.image_url)}
                               alt={report?.id ?? 'Ảnh báo cáo'}
                               loading="lazy"
                               decoding="async"
@@ -218,7 +218,7 @@ export default function ReportTable({
                           <div
                             style={{
                               ...styles.thumbnailFallback,
-                              display: report?.image_url ? 'none' : 'flex',
+                              display: (report?.thumbnail_url || report?.image_url) ? 'none' : 'flex',
                             }}
                           >
                             N/A
