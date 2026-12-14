@@ -34,8 +34,8 @@ export default function DashboardPage() {
   const activeProvince = managedProvince || null;
   const activeDistrict = managedDistrict || selectedDistrict || null;
   const districtOptions = useMemo(() => {
-    if (activeProvince && PROVINCE_DISTRICTS[activeProvince]) {
-      return PROVINCE_DISTRICTS[activeProvince];
+    if (activeProvince) {
+      return PROVINCE_DISTRICTS[activeProvince] || [];
     }
     return ALL_DISTRICTS;
   }, [activeProvince]);

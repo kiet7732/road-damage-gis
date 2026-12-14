@@ -150,7 +150,7 @@ const formatReportDateTime = (value) => {
 const getDamageTypeDisplay = (report) => {
   const code = getEffectiveDamageType(report);
   const label = getEffectiveDamageTypeLabel(report);
-  return `${code} - ${label}`;
+  return code ? `${code} - ${label}` : label;
 };
 
 export const REPORT_EXPORT_HEADERS = [

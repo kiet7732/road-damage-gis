@@ -87,9 +87,11 @@ export default function ReportDetailPage() {
     }
 
     setReportState(report);
-    setStatusDraft(report.status || 'pending');
+    setStatusDraft(
+      !report.status || report.status === 'new' ? 'pending' : report.status,
+    );
     setAdminNoteDraft(report.admin_note || '');
-    setDamageTypeDraft(getEffectiveDamageType(report));
+    setDamageTypeDraft(getEffectiveDamageType(report) || 'D40');
     setSelectedEngineerId(report.assigned_engineer_id || '');
   }, [report]);
 
@@ -164,9 +166,14 @@ export default function ReportDetailPage() {
             description: `${engineerName} · ${dist} (GPS ${acc}) · ${timeStr}`,
             isSuccess: true,
           });
-        } else if (event.action_type === 'rejected_check_in') {
-          const reason = event.action_payload_json?.rejection_reason === 'mock_location_detected'
+        } else if (event.action_type === 'check_in_rejected' || event.action_type === 'rejected_check_in') {
+          const rejectReason = event.action_payload_json?.reason || event.action_payload_json?.rejection_reason;
+          const reason = rejectReason === 'mock_location_detected'
             ? 'Phát hiện vị trí giả lập'
+            : rejectReason === 'accuracy_too_low'
+            ? 'Độ chính xác GPS vượt ngưỡng ±25m'
+            : rejectReason === 'stale_gps_timestamp'
+            ? 'Tọa độ GPS đã quá cũ (> 120s)'
             : 'Vượt quá bán kính 30m';
           items.push({
             key: `action-${event.id}`,
