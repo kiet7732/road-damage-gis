@@ -164,7 +164,9 @@ export default function ReportsPage({ mode = 'all' }) {
     ? managedDistrict
       ? `${managedDistrict}, ${managedProvince}`
       : managedProvince
-    : 'Toàn quốc (34 Tỉnh/TP)';
+    : adminFilters.province
+      ? adminFilters.province
+      : 'Toàn quốc (34 Tỉnh/TP)';
 
   return (
     <section style={styles.page}>
@@ -176,9 +178,16 @@ export default function ReportsPage({ mode = 'all' }) {
             : 'Danh sách phản ánh hư hỏng mặt đường đã tiếp nhận.'
         }
         action={(
-          <div style={managedProvince ? styles.scopeBadgeProvince : styles.scopeBadgeNational}>
-            <span>{managedProvince ? '📍' : '🌐'}</span>
-            <span>Vùng quản lý: <strong>{regionScopeLabel}</strong></span>
+          <div style={managedProvince || adminFilters.province ? styles.scopeBadgeProvince : styles.scopeBadgeNational}>
+            <span>{managedProvince || adminFilters.province ? '📍' : '🌐'}</span>
+            <span>
+              {managedProvince
+                ? 'Vùng quản lý:'
+                : adminFilters.province
+                  ? 'Đang lọc vùng:'
+                  : 'Phạm vi:'}{' '}
+              <strong>{regionScopeLabel}</strong>
+            </span>
           </div>
         )}
       />
@@ -189,6 +198,8 @@ export default function ReportsPage({ mode = 'all' }) {
         onChange={handleAdminFiltersChange}
         fixedProvince={managedProvince}
         fixedDistrict={managedDistrict}
+        totalResults={Number(data?.total) || 0}
+        isLoadingResults={isLoading}
       />
 
       <ReportTable

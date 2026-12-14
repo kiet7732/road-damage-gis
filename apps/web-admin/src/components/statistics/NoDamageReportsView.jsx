@@ -131,7 +131,9 @@ export default function NoDamageReportsView() {
     ? managedDistrict
       ? `${managedDistrict}, ${managedProvince}`
       : managedProvince
-    : 'Toàn quốc (34 Tỉnh/TP)';
+    : adminFilters.province
+      ? adminFilters.province
+      : 'Toàn quốc (34 Tỉnh/TP)';
 
   return (
     <div style={styles.container}>
@@ -157,6 +159,8 @@ export default function NoDamageReportsView() {
         onChange={handleAdminFiltersChange}
         fixedProvince={managedProvince}
         fixedDistrict={managedDistrict}
+        totalResults={total}
+        isLoadingResults={isLoading}
       />
 
       <Panel>

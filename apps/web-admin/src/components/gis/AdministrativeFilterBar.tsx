@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FiRotateCcw, FiCompass, FiSearch, FiX, FiLoader } from 'react-icons/fi';
 import { fetchAdministrativeHierarchy } from '../../services/mapAdminService';
 import { UI_COLORS } from '../../constants/statusColors';
+import { PROVINCE_OPTIONS } from '../../constants/userConstants';
 import { useAuth } from '../../hooks/useAuth';
 import { normalizeProvinceName } from '../../utils/formatters';
 
@@ -146,6 +147,30 @@ export default function AdministrativeFilterBar({
     }
   }, [lockedProvince, lockedDistrict, values, filters, onChange]);
 
+  // Full 34-province options merged with live report counts from hierarchy API
+  const provinceSelectOptions = useMemo(() => {
+    const countMap = new Map<string, number>();
+    const extraProvinces: string[] = [];
+
+    provinces.forEach((p) => {
+      const canonical = normalizeProvinceName(p.name) || p.name;
+      const total = (p.districts || []).reduce(
+        (sum, d) => sum + (Number(d.total_reports) || 0),
+        0,
+      );
+      countMap.set(canonical, (countMap.get(canonical) || 0) + total);
+      if (!PROVINCE_OPTIONS.includes(canonical) && !extraProvinces.includes(canonical)) {
+        extraProvinces.push(canonical);
+      }
+    });
+
+    const allNames = [...PROVINCE_OPTIONS, ...extraProvinces];
+    return allNames.map((name) => ({
+      name,
+      totalReports: countMap.get(name) || 0,
+    }));
+  }, [provinces]);
+
   // Selected province data
   const currentProvince = useMemo(() => {
     if (!activeValues.province) {
@@ -161,13 +186,13 @@ export default function AdministrativeFilterBar({
     );
   }, [provinces, activeValues.province]);
 
-  // Available districts: all districts across all provinces if no province selected, or current province districts
+  // Available districts: all districts across all provinces only when NO province is selected
   const districtList = useMemo(() => {
-    if (!currentProvince) {
-      return provinces.flatMap((p) => p.districts || []);
+    if (activeValues.province) {
+      return currentProvince?.districts || [];
     }
-    return currentProvince.districts || [];
-  }, [currentProvince, provinces]);
+    return provinces.flatMap((p) => p.districts || []);
+  }, [activeValues.province, currentProvince, provinces]);
 
   // Selected district data
   const currentDistrict = useMemo(() => {
@@ -181,19 +206,22 @@ export default function AdministrativeFilterBar({
     return currentDistrict?.wards || [];
   }, [currentDistrict]);
 
-  // Available roads: if district selected -> roads of that district; else all roads across all districts
+  // Available roads: scoped to selected district or selected province when active
   const availableRoads = useMemo(() => {
     if (currentDistrict?.roads?.length) {
       return currentDistrict.roads;
     }
     const roadSet = new Set<string>();
-    provinces.forEach((p) => {
+    const sourceProvinces = activeValues.province
+      ? (currentProvince ? [currentProvince] : [])
+      : provinces;
+    sourceProvinces.forEach((p) => {
       p.districts?.forEach((d) => {
         d.roads?.forEach((r) => roadSet.add(r));
       });
     });
     return Array.from(roadSet);
-  }, [currentDistrict, provinces]);
+  }, [activeValues.province, currentDistrict, currentProvince, provinces]);
 
   // Handlers for cascading selects
   const handleProvinceChange = (provinceName: string) => {
@@ -305,14 +333,14 @@ export default function AdministrativeFilterBar({
       style={containerStyle}
     >
       <div style={controlsGridStyle}>
-        <div style={styles.titleWrap} title="Lọc địa giới hành chính">
+        <div style={styles.titleWrap} title="Lọc theo vùng và địa giới hành chính">
           <FiCompass size={15} color={UI_COLORS.primary} style={{ flexShrink: 0 }} />
           {!isCompact && !compactToolbar ? (
-            <span className="road-admin-filter-bar-title" style={styles.title}>Địa giới:</span>
+            <span className="road-admin-filter-bar-title" style={styles.title}>Vùng / Địa giới:</span>
           ) : null}
         </div>
 
-        {/* 1. Tỉnh / Thành phố */}
+        {/* 1. Vùng / Tỉnh / Thành phố (34 Tỉnh/TP sau sáp nhập NQ 202/2025) */}
         {lockedProvince ? (
           <div style={selectWrapperStyle}>
             <select
@@ -329,7 +357,7 @@ export default function AdministrativeFilterBar({
               </option>
             </select>
           </div>
-        ) : provinces.length > 0 ? (
+        ) : (
           <div style={selectWrapperStyle}>
             <select
               value={activeValues.province || ''}
@@ -338,18 +366,18 @@ export default function AdministrativeFilterBar({
                 ...styles.select,
                 ...(activeValues.province ? styles.selectActive : null),
               }}
-              disabled={loading}
-              title="Chọn Tỉnh / Thành phố (Khoanh vùng bản đồ)"
+              title="Lọc theo vùng Tỉnh / Thành phố (34 vùng sau sáp nhập NQ 202/2025)"
+              aria-label="Lọc theo vùng Tỉnh / Thành phố"
             >
-              <option value="">Tất cả Tỉnh/TP</option>
-              {provinces.map((p) => (
+              <option value="">Tất cả vùng (34 Tỉnh/TP)</option>
+              {provinceSelectOptions.map((p) => (
                 <option key={p.name} value={p.name}>
-                  {p.name}
+                  {p.totalReports > 0 ? `${p.name} (${p.totalReports})` : p.name}
                 </option>
               ))}
             </select>
           </div>
-        ) : null}
+        )}
 
         {/* 2. Quận / Huyện (Cascading Dropdown 1) */}
         <div style={selectWrapperStyle}>
