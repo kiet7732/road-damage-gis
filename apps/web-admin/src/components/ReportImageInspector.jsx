@@ -4,6 +4,7 @@ import {
   FiEye,
   FiEyeOff,
   FiMaximize2,
+  FiRefreshCw,
   FiSmartphone,
   FiX,
 } from 'react-icons/fi';
@@ -19,7 +20,12 @@ function formatConfidence(value) {
   return `${Math.round(confidence * 100)}%`;
 }
 
-export default function ReportImageInspector({ report }) {
+export default function ReportImageInspector({
+  report,
+  canReverifyAi = false,
+  isReverifyingAi = false,
+  onReverifyAi = null,
+}) {
   const [naturalDims, setNaturalDims] = useState(null);
   const [showBoxes, setShowBoxes] = useState(true);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
@@ -238,13 +244,30 @@ export default function ReportImageInspector({ report }) {
       <div style={styles.legendWrap}>
         <div style={styles.legendHeader}>
           <strong style={styles.legendTitle}>Kết quả nhận diện AI</strong>
-          {detections.length > 0 ? (
-            <span style={styles.detectionCountBadge}>
-              {detections.length > 3
-                ? `Top 3 / ${detections.length} vùng hư hỏng`
-                : `Phát hiện ${detections.length} vùng hư hỏng`}
-            </span>
-          ) : null}
+          <div style={styles.legendHeaderActions}>
+            {detections.length > 0 ? (
+              <span style={styles.detectionCountBadge}>
+                {detections.length > 3
+                  ? `Top 3 / ${detections.length} vùng hư hỏng`
+                  : `Phát hiện ${detections.length} vùng hư hỏng`}
+              </span>
+            ) : null}
+            {canReverifyAi && typeof onReverifyAi === 'function' ? (
+              <button
+                type="button"
+                onClick={onReverifyAi}
+                disabled={isReverifyingAi}
+                style={{
+                  ...styles.reverifyAiButton,
+                  ...(isReverifyingAi ? styles.reverifyAiButtonDisabled : null),
+                }}
+                title="Chạy lại mô hình AI để xác minh hư hỏng trên ảnh hiện trường này"
+              >
+                <FiRefreshCw size={14} />
+                <span>{isReverifyingAi ? 'Đang xác minh AI...' : 'Xác minh lại bằng AI'}</span>
+              </button>
+            ) : null}
+          </div>
         </div>
 
         {topDetections.length > 0 ? (
@@ -517,6 +540,30 @@ const styles = {
     justifyContent: 'space-between',
     gap: 10,
     flexWrap: 'wrap',
+  },
+  legendHeaderActions: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  reverifyAiButton: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+    padding: '7px 12px',
+    borderRadius: 10,
+    border: '1px solid #93C5FD',
+    background: '#EFF6FF',
+    color: '#1D4ED8',
+    fontSize: 13,
+    fontWeight: 700,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+  },
+  reverifyAiButtonDisabled: {
+    opacity: 0.65,
+    cursor: 'not-allowed',
   },
   legendTitle: {
     color: UI_COLORS.text,

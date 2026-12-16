@@ -30,7 +30,7 @@ from app.provinces_data import (
 from app.modules.auth.schemas import AuthUser
 from app.modules.auth.repository import AuthRepository
 from app.modules.notifications.repository import NotificationRepository
-from app.modules.reports.ai_client import AiServiceClient
+from app.modules.reports.ai_client import AiServiceClient, AiServiceError
 from app.modules.reports.exif_service import extract_gis_exif, inject_gis_exif
 from app.modules.reports.repository import (
     CHECKIN_MAX_ACCURACY_METERS,
@@ -644,6 +644,128 @@ def update_admin_report_status(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Không thể cập nhật trạng thái báo cáo.",
+        )
+
+    return updated_report
+
+
+def _resolve_upload_file_safely(upload_dir: Path, stored_path: str | None) -> Path | None:
+    if not stored_path:
+        return None
+    normalized = str(stored_path).strip().replace("\\", "/")
+    if not normalized:
+        return None
+    if "/uploads/" in normalized:
+        normalized = normalized.split("/uploads/", 1)[1]
+    normalized = normalized.lstrip("/")
+    if not normalized:
+        return None
+
+    resolved_upload_dir = upload_dir.resolve()
+    uploads_root = resolved_upload_dir.parent.resolve()
+    candidates: list[tuple[Path, Path]] = [(uploads_root, uploads_root / normalized)]
+    if normalized.startswith("reports/"):
+        rel_in_reports = normalized[len("reports/"):]
+        if rel_in_reports:
+            candidates.append((resolved_upload_dir, resolved_upload_dir / rel_in_reports))
+    else:
+        candidates.append((resolved_upload_dir, resolved_upload_dir / normalized))
+
+    for allowed_root, raw_candidate in candidates:
+        try:
+            candidate = raw_candidate.resolve()
+            candidate.relative_to(allowed_root)
+        except (ValueError, OSError):
+            continue
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+@router.post("/admin/reports/{report_id}/reverify-ai", response_model=AdminReportResponse)
+async def reverify_admin_report_ai(
+    report_id: str,
+    current_user: AuthUser = Depends(get_admin_user),
+    settings: Settings = Depends(get_settings),
+) -> AdminReportResponse:
+    with get_connection() as connection:
+        repository = ReportRepository(connection)
+        existing_report = repository.get_report(report_id, include_admin_fields=True)
+
+        if existing_report is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Không tìm thấy phản ánh.",
+            )
+
+        verify_report_spatial_access(
+            current_user,
+            existing_report.district,
+            report_province=existing_report.province,
+            report_latitude=existing_report.latitude,
+            report_longitude=existing_report.longitude,
+            report_formatted_address=existing_report.formatted_address,
+            action_description="xác minh lại AI cho",
+        )
+
+    image_file = _resolve_upload_file_safely(
+        settings.resolved_upload_dir,
+        existing_report.image_path or existing_report.image_url,
+    )
+    if image_file is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Không tìm thấy tệp ảnh hiện trường trên máy chủ để AI xác minh lại.",
+        )
+
+    try:
+        image_bytes = image_file.read_bytes()
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Không thể đọc tệp ảnh hiện trường.",
+        ) from exc
+
+    suffix = image_file.suffix.lower()
+    content_type = (
+        "image/png"
+        if suffix == ".png"
+        else "image/webp"
+        if suffix == ".webp"
+        else "image/jpeg"
+    )
+
+    ai_client = AiServiceClient(settings)
+    try:
+        ai_result = await ai_client.detect_road_damage(
+            image_bytes=image_bytes,
+            filename=image_file.name,
+            content_type=content_type,
+        )
+    except AiServiceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc) or "AI Service tạm thời không phản hồi. Vui lòng thử lại sau.",
+        ) from exc
+
+    next_ai_status = "success" if ai_result.detections_count > 0 else "no_damage_detected"
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    with get_connection() as connection:
+        repository = ReportRepository(connection)
+        updated_report = repository.update_report_ai_result(
+            report_id,
+            ai_status=next_ai_status,
+            ai_result=ai_result,
+            updated_at=now_iso,
+            actor_id=current_user.id,
+            include_admin_fields=True,
+        )
+
+    if updated_report is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Không thể lưu kết quả xác minh lại AI.",
         )
 
     return updated_report

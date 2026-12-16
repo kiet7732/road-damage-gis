@@ -1,4 +1,5 @@
 import { ApiClientError, api } from '../../../../packages/api-client/src';
+import { clearMapAdminCaches } from './mapAdminService';
 
 export function getReportDetailErrorMessage(error) {
   if (error instanceof ApiClientError) {
@@ -74,4 +75,14 @@ export async function reassignReportEngineer(reportId, engineerId) {
 
 export async function revokeReportEngineer(reportId) {
   return api.patch(`/admin/reports/${reportId}/revoke-engineer`, {});
+}
+
+export async function reverifyAdminReportAi(reportId) {
+  const response = await api.post(
+    `/admin/reports/${encodeURIComponent(reportId)}/reverify-ai`,
+    {},
+    { timeout: 45000 },
+  );
+  clearMapAdminCaches();
+  return response;
 }

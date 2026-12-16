@@ -23,6 +23,7 @@ import {
   fetchProvinceEngineers,
   getReportDetailErrorMessage,
   reassignReportEngineer,
+  reverifyAdminReportAi,
   revokeReportEngineer,
   updateAdminReportDamageType,
   updateAdminReportStatus,
@@ -52,6 +53,7 @@ export default function ReportDetailPage() {
   const [selectedPhoto, setSelectedPhoto] = useState(null);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const [isDeletingReport, setIsDeletingReport] = useState(false);
+  const [isReverifyingAi, setIsReverifyingAi] = useState(false);
 
   const {
     data: report,
@@ -212,6 +214,14 @@ export default function ReportDetailPage() {
             title: 'Thu hồi quyền kiểm tra',
             description: `Thu hồi lúc ${timeStr}`,
           });
+        } else if (event.action_type === 'admin_reverify_ai') {
+          const detCount = Number(event.action_payload_json?.detections_count ?? 0);
+          items.push({
+            key: `action-${event.id}`,
+            title: 'Xác minh lại bằng AI',
+            description: `${detCount > 0 ? `Phát hiện ${detCount} vùng hư hỏng` : 'Chưa phát hiện hư hỏng rõ ràng'} · ${timeStr}`,
+            isSuccess: detCount > 0,
+          });
         }
       }
     }
@@ -310,10 +320,50 @@ export default function ReportDetailPage() {
     isUpdatingDamageType ||
     isAssigningEngineer ||
     isRevokingEngineer ||
-    isDeletingReport;
+    isDeletingReport ||
+    isReverifyingAi;
   const reportRegionLabel = activeReport.province || managedProvince || 'Chưa xác định';
   const isWithinManagedRegion = canAccessProvince(activeReport.province);
   const canDeleteCurrentReport = Boolean((isSuperAdmin || isProvinceOfficer) && isWithinManagedRegion);
+  const activeDetectionsCount = Array.isArray(activeReport?.ai_result?.detections)
+    ? activeReport.ai_result.detections.length
+    : Number(activeReport?.ai_result?.detections_count || 0);
+  const normalizedAiStatus = String(activeReport?.ai_status || '').trim().toLowerCase();
+  const isAiUnverified =
+    activeDetectionsCount === 0 ||
+    normalizedAiStatus === 'no_damage_detected' ||
+    normalizedAiStatus === 'manual_review_required' ||
+    normalizedAiStatus === 'failed' ||
+    normalizedAiStatus === 'error' ||
+    normalizedAiStatus === 'pending';
+  const canReverifyCurrentReportAi = Boolean(
+    (isSuperAdmin || isProvinceOfficer) && isWithinManagedRegion && isAiUnverified,
+  );
+
+  const handleReverifyAi = async () => {
+    if (!reportId || isMutatingAny || !canReverifyCurrentReportAi) {
+      return;
+    }
+
+    setIsReverifyingAi(true);
+    try {
+      const updated = await reverifyAdminReportAi(reportId);
+      if (updated) {
+        setReportState(updated);
+      }
+      await Promise.all([reload('refresh'), reloadTimeline('refresh')]);
+      const count = Number(updated?.ai_result?.detections_count ?? updated?.ai_result?.detections?.length ?? 0);
+      if (count > 0) {
+        showToast(`AI đã xác minh lại thành công và phát hiện ${count} vùng hư hỏng.`);
+      } else {
+        showToast('AI đã phân tích lại nhưng vẫn chưa phát hiện rõ hư hỏng trên ảnh này.', 'info');
+      }
+    } catch (requestError) {
+      showToast(getReportDetailErrorMessage(requestError), 'error');
+    } finally {
+      setIsReverifyingAi(false);
+    }
+  };
 
   const handleConfirmDeleteReport = async () => {
     if (!reportId || isMutatingAny || !canDeleteCurrentReport) {
@@ -458,7 +508,12 @@ export default function ReportDetailPage() {
       <div className="road-report-detail-layout" style={styles.layout}>
         <div style={styles.mainColumn}>
           <Panel title="Ảnh hiện trường và vùng nhận diện AI">
-            <ReportImageInspector report={activeReport} />
+            <ReportImageInspector
+              report={activeReport}
+              canReverifyAi={canReverifyCurrentReportAi}
+              isReverifyingAi={isReverifyingAi}
+              onReverifyAi={handleReverifyAi}
+            />
           </Panel>
 
           <ReportPriorityAssessmentCard report={activeReport} />

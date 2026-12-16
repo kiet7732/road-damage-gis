@@ -276,6 +276,47 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
 
         return self.get_report(report_id, include_admin_fields=include_admin_fields)
 
+    def update_report_ai_result(
+        self,
+        report_id: str,
+        *,
+        ai_status: str,
+        ai_result: AiDetectionResult,
+        updated_at: str,
+        actor_id: str | None = None,
+        include_admin_fields: bool = True,
+    ) -> ReporterReportResponse | AdminReportResponse | None:
+        detections_json = ai_result.model_dump_json()
+        self.connection.execute(
+            """
+            UPDATE reports
+            SET ai_status = ?, ai_message = ?, detections_json = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                ai_status,
+                ai_result.message,
+                detections_json,
+                updated_at,
+                report_id,
+            ),
+        )
+        if actor_id and hasattr(self, "_insert_engineer_action"):
+            self._insert_engineer_action(
+                report_id=report_id,
+                engineer_id=actor_id,
+                action_type="admin_reverify_ai",
+                action_payload={
+                    "ai_status": ai_status,
+                    "detections_count": ai_result.detections_count,
+                    "message": ai_result.message,
+                },
+                created_at=updated_at,
+            )
+        self.connection.commit()
+
+        return self.get_report(report_id, include_admin_fields=include_admin_fields)
+
     def approve_for_survey(
         self,
         report_id: str,
