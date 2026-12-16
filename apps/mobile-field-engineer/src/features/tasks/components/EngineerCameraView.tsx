@@ -19,6 +19,7 @@ import {
   radius,
   spacing,
   embedGisExifToPhoto,
+  ensureLocationReady,
   isValidGpsCoordinates,
   normalizeGpsAccuracy,
 } from '../../../shared/mobileShared';
@@ -31,7 +32,7 @@ type Props = {
   visible: boolean;
   task: EngineerTask;
   onClose: () => void;
-  onCapturePhoto: (photoUri: string) => void;
+  onCapturePhoto: (photoUri: string, capturedAt?: string) => void;
 };
 
 export default function EngineerCameraView({
@@ -42,6 +43,8 @@ export default function EngineerCameraView({
 }: Props) {
   const cameraRef = useRef<CameraView | null>(null);
   const isMountedRef = useRef(true);
+  const captureLockRef = useRef(false);
+  const isMockDetectedRef = useRef(false);
   const currentGpsRef = useRef<{
     latitude: number;
     longitude: number;
@@ -61,6 +64,7 @@ export default function EngineerCameraView({
     timestamp: number;
   } | null>(null);
   const [gpsAccuracyHint, setGpsAccuracyHint] = useState<number | null>(null);
+  const [isMockBlocked, setIsMockBlocked] = useState(false);
 
   const [isCapturing, setIsCapturing] = useState(false);
   const [cameraError, setCameraError] = useState('');
@@ -70,8 +74,10 @@ export default function EngineerCameraView({
     // Luôn xóa tọa độ cũ khi đóng hoặc mở lại camera ở góc chụp mới
     currentGpsRef.current = null;
     lastAcceptedTimestampRef.current = 0;
+    isMockDetectedRef.current = false;
     setCurrentGps(null);
     setGpsAccuracyHint(null);
+    setIsMockBlocked(false);
     setCameraError('');
 
     if (!visible) {
@@ -82,6 +88,7 @@ export default function EngineerCameraView({
 
     let cancelled = false;
     let watchSub: Location.LocationSubscription | null = null;
+    let gpsTimeout: ReturnType<typeof setTimeout> | null = null;
 
     const applySample = (loc: Location.LocationObject) => {
       if (cancelled || !isMountedRef.current) return;
@@ -92,14 +99,19 @@ export default function EngineerCameraView({
       if (sampleTimestamp < lastAcceptedTimestampRef.current) return;
 
       if (loc.mocked) {
+        isMockDetectedRef.current = true;
         currentGpsRef.current = null;
         setCurrentGps(null);
         setGpsAccuracyHint(null);
+        setIsMockBlocked(true);
         setCameraError(
           'Phát hiện thiết bị đang bật vị trí giả lập (Mock Location). Vui lòng tắt giả lập GPS trước khi chụp ảnh đối chứng.',
         );
         return;
       }
+
+      isMockDetectedRef.current = false;
+      setIsMockBlocked(false);
 
       if (!isValidGpsCoordinates(loc.coords.latitude, loc.coords.longitude)) {
         return;
@@ -115,6 +127,10 @@ export default function EngineerCameraView({
         return;
       }
 
+      if (gpsTimeout) {
+        clearTimeout(gpsTimeout);
+        gpsTimeout = null;
+      }
       const nextGps = {
         latitude: loc.coords.latitude,
         longitude: loc.coords.longitude,
@@ -131,8 +147,27 @@ export default function EngineerCameraView({
 
     void (async () => {
       try {
-        const { status } = await Location.getForegroundPermissionsAsync();
-        if (status !== 'granted' || cancelled) return;
+        const readiness = await ensureLocationReady({
+          requestPermission: true,
+          promptAlert: true,
+        });
+        if (cancelled || !isMountedRef.current) return;
+        if (!readiness.permissionGranted) {
+          setCameraError('Cần cấp quyền vị trí để gắn tọa độ đối chứng vào ảnh bổ sung.');
+          return;
+        }
+        if (!readiness.servicesEnabled) {
+          setCameraError('Vui lòng bật định vị GPS trên thiết bị trước khi chụp ảnh bổ sung.');
+          return;
+        }
+
+        gpsTimeout = setTimeout(() => {
+          if (!cancelled && isMountedRef.current && !currentGpsRef.current && !isMockDetectedRef.current) {
+            setCameraError(
+              `Tín hiệu GPS chưa đạt độ chính xác ≤ ±${MAX_GPS_ACCURACY_METERS}m. Vui lòng di chuyển ra nơi thoáng để khóa vị trí.`,
+            );
+          }
+        }, 12_000);
 
         watchSub = await Location.watchPositionAsync(
           {
@@ -154,13 +189,18 @@ export default function EngineerCameraView({
           .then(applySample)
           .catch(() => {});
       } catch {
-        // Fallback to task coords if needed
+        if (!cancelled && isMountedRef.current) {
+          setCameraError('Không thể khởi tạo tín hiệu GPS. Vui lòng bật định vị và thử lại.');
+        }
       }
     })();
 
     return () => {
       cancelled = true;
       isMountedRef.current = false;
+      if (gpsTimeout) {
+        clearTimeout(gpsTimeout);
+      }
       if (watchSub) {
         watchSub.remove();
       }
@@ -168,7 +208,32 @@ export default function EngineerCameraView({
   }, [visible]);
 
   async function handleSnapPhoto() {
-    if (isCapturing) return;
+    if (captureLockRef.current || isCapturing) return;
+
+    if (isMockDetectedRef.current || isMockBlocked) {
+      setCameraError(
+        'Phát hiện thiết bị đang bật vị trí giả lập (Mock Location). Vui lòng tắt giả lập GPS để chụp ảnh đối chứng.',
+      );
+      return;
+    }
+
+    if (!currentGpsRef.current && !currentGps) {
+      setCameraError(
+        `Đang chờ tín hiệu GPS đạt độ chính xác ≤ ±${MAX_GPS_ACCURACY_METERS}m trước khi chụp ảnh đối chứng.`,
+      );
+      return;
+    }
+
+    captureLockRef.current = true;
+    let rawUri: string | null = null;
+    let optimizedUri: string | null = null;
+    const deleteQuietly = (uri: string | null) => {
+      if (!uri || uri.startsWith('data:') || uri.startsWith('blob:') || uri.startsWith('http')) return;
+      try {
+        const f = new ExpoFile(uri) as unknown as { exists: boolean; delete: () => void };
+        if (f.exists) f.delete();
+      } catch {}
+    };
 
     try {
       setIsCapturing(true);
@@ -182,6 +247,7 @@ export default function EngineerCameraView({
       if (!photo?.uri) {
         throw new Error('Không thể chụp ảnh.');
       }
+      rawUri = photo.uri;
 
       const photoWidth = Number.isFinite(photo.width) ? photo.width : undefined;
       const photoHeight = Number.isFinite(photo.height) ? photo.height : undefined;
@@ -204,23 +270,15 @@ export default function EngineerCameraView({
           format: SaveFormat.JPEG,
         },
       );
+      optimizedUri = optimized.uri;
 
       if (photo.uri !== optimized.uri) {
-        try {
-          const rawPhoto = new ExpoFile(photo.uri) as unknown as {
-            exists: boolean;
-            delete: () => void;
-          };
-          if (rawPhoto.exists) {
-            rawPhoto.delete();
-          }
-        } catch {
-          // Ignore temp cleanup error
-        }
+        deleteQuietly(photo.uri);
+        rawUri = null;
       }
 
       let deviceGps = currentGpsRef.current ?? currentGps;
-      let isMockDetected = false;
+      let isMockDetected = isMockDetectedRef.current;
       const gpsAgeMs = deviceGps ? Date.now() - deviceGps.timestamp : Number.POSITIVE_INFINITY;
       if (!deviceGps || gpsAgeMs > 5000 || deviceGps.accuracy > MAX_GPS_ACCURACY_METERS) {
         let timer: ReturnType<typeof setTimeout> | null = null;
@@ -237,6 +295,7 @@ export default function EngineerCameraView({
             });
             if (loc?.mocked) {
               isMockDetected = true;
+              isMockDetectedRef.current = true;
             } else if (
               loc?.coords &&
               isValidGpsCoordinates(loc.coords.latitude, loc.coords.longitude)
@@ -273,61 +332,55 @@ export default function EngineerCameraView({
       }
 
       if (isMockDetected) {
-        try {
-          const optFile = new ExpoFile(optimized.uri) as unknown as { exists: boolean; delete: () => void };
-          if (optFile.exists) optFile.delete();
-        } catch {
-          // Ignore cleanup error
-        }
         throw new Error(
           'Phát hiện thiết bị đang bật vị trí giả lập (Mock Location). Vui lòng tắt giả lập GPS để chụp ảnh đối chứng.',
         );
       }
 
-      const finalPhotoUri = deviceGps
-        ? await embedGisExifToPhoto(
-            optimized.uri,
-            {
-              latitude: deviceGps.latitude,
-              longitude: deviceGps.longitude,
-              accuracy: deviceGps.accuracy,
-              altitude: deviceGps.altitude ?? null,
-              heading: deviceGps.heading ?? null,
-              capturedAt: new Date().toISOString(),
-              source: 'camera_gps',
-            },
-            {
-              source: 'engineer_survey',
-              task_id: task.id,
-            },
-          )
-        : optimized.uri;
+      if (!deviceGps || Date.now() - deviceGps.timestamp > 20_000) {
+        throw new Error(
+          'Tọa độ GPS đã cũ hoặc chưa đủ chính xác. Vui lòng đợi tín hiệu GPS cập nhật rồi chụp lại.',
+        );
+      }
+
+      const capturedAtIso = new Date().toISOString();
+      const finalPhotoUri = await embedGisExifToPhoto(
+        optimized.uri,
+        {
+          latitude: deviceGps.latitude,
+          longitude: deviceGps.longitude,
+          accuracy: deviceGps.accuracy,
+          altitude: deviceGps.altitude ?? null,
+          heading: deviceGps.heading ?? null,
+          capturedAt: capturedAtIso,
+          source: 'camera_gps',
+        },
+        {
+          source: 'engineer_survey',
+          task_id: task.id,
+        },
+      );
 
       if (optimized.uri !== finalPhotoUri) {
-        try {
-          const optFile = new ExpoFile(optimized.uri) as unknown as { exists: boolean; delete: () => void };
-          if (optFile.exists) optFile.delete();
-        } catch {
-          // Ignore intermediate temp cleanup error
-        }
+        deleteQuietly(optimized.uri);
       }
+      optimizedUri = null;
 
       if (isMountedRef.current) {
         setIsCapturing(false);
-        onCapturePhoto(finalPhotoUri);
+        onCapturePhoto(finalPhotoUri, capturedAtIso);
       } else {
-        try {
-          const orphanFile = new ExpoFile(finalPhotoUri) as unknown as { exists: boolean; delete: () => void };
-          if (orphanFile.exists) orphanFile.delete();
-        } catch {
-          // Ignore orphan cleanup error
-        }
+        deleteQuietly(finalPhotoUri);
       }
     } catch (err) {
+      deleteQuietly(rawUri);
+      deleteQuietly(optimizedUri);
       if (isMountedRef.current) {
         setIsCapturing(false);
         setCameraError(err instanceof Error ? err.message : 'Lỗi khi xử lý ảnh chụp.');
       }
+    } finally {
+      captureLockRef.current = false;
     }
   }
 
@@ -411,13 +464,13 @@ export default function EngineerCameraView({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Chụp ảnh khảo sát"
-                disabled={isCapturing}
+                disabled={isCapturing || !currentGps || isMockBlocked}
                 hitSlop={16}
                 onPress={() => void handleSnapPhoto()}
                 style={({ pressed }) => [
                   styles.shutterOuterRing,
                   pressed && styles.shutterPressed,
-                  isCapturing && styles.shutterDisabled,
+                  (isCapturing || !currentGps || isMockBlocked) && styles.shutterDisabled,
                 ]}
               >
                 <View style={styles.shutterInnerCircle}>
@@ -431,7 +484,13 @@ export default function EngineerCameraView({
             </View>
 
             <Text numberOfLines={1} style={styles.captureMeta}>
-              {isCapturing ? 'Đang xử lý ảnh...' : 'Chạm nút để chụp ảnh'}
+              {isCapturing
+                ? 'Đang xử lý ảnh...'
+                : isMockBlocked
+                  ? 'Tắt định vị giả lập để chụp ảnh'
+                  : !currentGps
+                    ? `Đang chờ GPS ≤ ±${MAX_GPS_ACCURACY_METERS}m...`
+                    : 'Chạm nút để chụp ảnh'}
             </Text>
           </View>
         </SafeAreaView>

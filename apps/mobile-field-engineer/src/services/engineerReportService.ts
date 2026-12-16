@@ -919,10 +919,18 @@ export function getEngineerTaskActionBlockReason(
         return 'Bạn chưa đủ điều kiện gửi khảo sát hoàn chỉnh cho điểm này.';
       }
       return null;
-    case 'upload_attachment':
+    case 'upload_attachment': {
+      const normalizedStatus = (task.status || '').toLowerCase();
+      if (normalizedStatus === 'repaired') {
+        return 'Điểm hư hỏng này đã được sửa chữa nên không thể tải thêm ảnh bổ sung.';
+      }
+      if (normalizedStatus === 'rejected') {
+        return 'Phản ánh này đã bị từ chối nên không thể tải thêm ảnh bổ sung.';
+      }
       return canUploadEngineerAttachment(task)
         ? null
         : 'Hãy nhận kiểm tra hoặc check-in hiện trường trước khi tải ảnh bổ sung.';
+    }
     default:
       return null;
   }

@@ -39,6 +39,7 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
   const [isLoading, setIsLoading] = useState(true);
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const [capturedPhotoUri, setCapturedPhotoUri] = useState<string | null>(null);
+  const [capturedAtIso, setCapturedAtIso] = useState<string | null>(null);
   const [viewerImageUri, setViewerImageUri] = useState<string | null>(null);
   const [attachmentNote, setAttachmentNote] = useState('');
   const [error, setError] = useState('');
@@ -152,6 +153,17 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
 
   const uploadLockRef = useRef(false);
 
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('beforeRemove', (event) => {
+      if (uploadLockRef.current) {
+        if ('preventDefault' in event && typeof event.preventDefault === 'function') {
+          event.preventDefault();
+        }
+      }
+    });
+    return unsubscribe;
+  }, [navigation]);
+
   const handleUploadAttachment = async () => {
     if (!task || !capturedPhotoUri || uploadLockRef.current || isUploading) {
       return;
@@ -164,15 +176,16 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
       const uploadedUri = capturedPhotoUri;
       await uploadEngineerSurveyAttachment(task.id, {
         photoUri: uploadedUri,
-        note: attachmentNote,
+        note: attachmentNote.trim().slice(0, 300),
         imageSource: 'camera_live',
-        capturedAt: new Date().toISOString(),
+        capturedAt: capturedAtIso || new Date().toISOString(),
       });
       cleanupTempPhoto(uploadedUri);
       if (!isMountedRef.current) {
         return;
       }
       setCapturedPhotoUri(null);
+      setCapturedAtIso(null);
       setAttachmentNote('');
       await loadTask();
     } catch (uploadError) {
@@ -247,6 +260,7 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
               placeholderTextColor={colors.textMuted}
               value={attachmentNote}
               onChangeText={setAttachmentNote}
+              maxLength={300}
               style={styles.noteInput}
             />
             <View style={styles.inlineActions}>
@@ -261,8 +275,21 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
                 onPress={() => {
                   const previousUri = capturedPhotoUri;
                   setCapturedPhotoUri(null);
+                  setCapturedAtIso(null);
                   cleanupTempPhoto(previousUri);
                   void handleOpenCamera();
+                }}
+                disabled={isUploading}
+              />
+              <AppButton
+                label="Bỏ ảnh này"
+                variant="outline"
+                onPress={() => {
+                  const previousUri = capturedPhotoUri;
+                  setCapturedPhotoUri(null);
+                  setCapturedAtIso(null);
+                  setAttachmentNote('');
+                  cleanupTempPhoto(previousUri);
                 }}
                 disabled={isUploading}
               />
@@ -350,8 +377,9 @@ export default function EngineerAttachmentsScreen({ route, navigation }: Props) 
           visible={isCameraOpen}
           task={task}
           onClose={() => setIsCameraOpen(false)}
-          onCapturePhoto={(photoUri) => {
+          onCapturePhoto={(photoUri, capturedAt) => {
             setCapturedPhotoUri(photoUri);
+            setCapturedAtIso(capturedAt ?? new Date().toISOString());
             setIsCameraOpen(false);
           }}
         />
