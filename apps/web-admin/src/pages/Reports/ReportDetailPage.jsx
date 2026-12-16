@@ -104,9 +104,11 @@ export default function ReportDetailPage() {
     setDamageTypeDraft(getEffectiveDamageType(report) || 'D40');
     const assessment = getReportPriorityAssessment(report);
     setPriorityDraft(
-      assessment?.effectiveLevelCode && assessment.effectiveLevelCode !== 'unrated'
-        ? assessment.effectiveLevelCode
-        : 'level_3',
+      report.field_priority
+        ? (assessment?.effectiveLevelCode && assessment.effectiveLevelCode !== 'unrated'
+          ? assessment.effectiveLevelCode
+          : 'auto')
+        : 'auto',
     );
     setSelectedEngineerId(report.assigned_engineer_id || '');
   }, [report]);

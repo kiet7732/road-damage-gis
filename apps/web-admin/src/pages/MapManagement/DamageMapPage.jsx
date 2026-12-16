@@ -521,6 +521,7 @@ export default function DamageMapPage() {
   useEffect(() => {
     if (selectedReport && !selectedReportDetail) {
       setSelectedReport(null);
+      setExplicitFocusTarget(null);
     }
   }, [selectedReport, selectedReportDetail]);
 
@@ -857,6 +858,7 @@ export default function DamageMapPage() {
           setIsRestrictionsOverlayOpen(false);
         } else if (selectedReport) {
           setSelectedReport(null);
+          setExplicitFocusTarget(null);
         } else if (isReportListOpen) {
           setIsReportListOpen(false);
         } else if (isMapPanelOpen) {
@@ -1107,7 +1109,10 @@ export default function DamageMapPage() {
                 showDamageMarkers={showDamageMarkers}
                 onToggleDamageMarkers={() => {
                   setShowDamageMarkers((prev) => {
-                    if (prev) setSelectedReport(null);
+                    if (prev) {
+                      setSelectedReport(null);
+                      setExplicitFocusTarget(null);
+                    }
                     return !prev;
                   });
                 }}
@@ -1139,7 +1144,10 @@ export default function DamageMapPage() {
               showDamageMarkers={showDamageMarkers}
               onToggleDamageMarkers={() => {
                 setShowDamageMarkers((prev) => {
-                  if (prev) setSelectedReport(null);
+                  if (prev) {
+                    setSelectedReport(null);
+                    setExplicitFocusTarget(null);
+                  }
                   return !prev;
                 });
               }}

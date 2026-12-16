@@ -285,7 +285,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
         actor_id: str | None = None,
         include_admin_fields: bool = True,
     ) -> ReporterReportResponse | AdminReportResponse | None:
-        self.connection.execute(
+        cursor = self.connection.execute(
             """
             UPDATE reports
             SET field_priority = ?, updated_at = ?
@@ -297,6 +297,8 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
                 report_id,
             ),
         )
+        if getattr(cursor, "rowcount", 1) == 0:
+            return None
         if actor_id and hasattr(self, "_insert_engineer_action"):
             self._insert_engineer_action(
                 report_id=report_id,
@@ -322,7 +324,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
         include_admin_fields: bool = True,
     ) -> ReporterReportResponse | AdminReportResponse | None:
         detections_json = ai_result.model_dump_json()
-        self.connection.execute(
+        cursor = self.connection.execute(
             """
             UPDATE reports
             SET ai_status = ?, ai_message = ?, detections_json = ?, updated_at = ?
@@ -336,6 +338,8 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
                 report_id,
             ),
         )
+        if getattr(cursor, "rowcount", 1) == 0:
+            return None
         if actor_id and hasattr(self, "_insert_engineer_action"):
             self._insert_engineer_action(
                 report_id=report_id,

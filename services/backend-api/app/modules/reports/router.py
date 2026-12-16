@@ -750,7 +750,12 @@ async def reverify_admin_report_ai(
             detail=str(exc) or "AI Service tạm thời không phản hồi. Vui lòng thử lại sau.",
         ) from exc
 
-    next_ai_status = "success" if ai_result.detections_count > 0 else "no_damage_detected"
+    if not ai_result.success:
+        next_ai_status = "manual_review_required"
+    elif ai_result.detections_count > 0:
+        next_ai_status = "success"
+    else:
+        next_ai_status = "no_damage_detected"
     now_iso = datetime.now(timezone.utc).isoformat()
 
     with get_connection() as connection:
@@ -766,8 +771,8 @@ async def reverify_admin_report_ai(
 
     if updated_report is None:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Không thể lưu kết quả xác minh lại AI.",
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Phản ánh không tồn tại hoặc đã bị xóa trong quá trình xác minh AI.",
         )
 
     return updated_report
@@ -815,8 +820,8 @@ def update_admin_report_priority(
 
     if updated_report is None:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Không thể cập nhật mức độ ưu tiên xử lý.",
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Phản ánh không tồn tại hoặc đã bị xóa.",
         )
 
     return updated_report

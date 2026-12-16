@@ -26,6 +26,8 @@ export default function ReportPriorityAssessmentCard({
   const assessment = getReportPriorityAssessment(report);
   const shortSummary = SHORT_LEVEL_SUMMARIES[assessment.effectiveLevelCode] || '';
   const canEditPriority = typeof setPriorityDraft === 'function' && typeof onUpdatePriority === 'function';
+  const isEngineerSurveyPriority = Boolean(assessment.isFieldVerified && report.survey_completed_at);
+  const isAdminAdjustedPriority = Boolean(assessment.isFieldVerified && !report.survey_completed_at);
 
   return (
     <Panel title="Mức độ ưu tiên xử lý">
@@ -48,9 +50,13 @@ export default function ReportPriorityAssessmentCard({
                 borderColor: assessment.borderColor,
               }}
             >
-              {assessment.isFieldVerified ? (
+              {isEngineerSurveyPriority ? (
                 <>
                   <FiCheckCircle size={13} /> Kỹ sư xác minh
+                </>
+              ) : isAdminAdjustedPriority ? (
+                <>
+                  <FiCheckCircle size={13} /> Quản lý điều chỉnh
                 </>
               ) : assessment.levelCode === 'unrated' && assessment.effectiveLevelCode !== 'unrated' ? (
                 <>
@@ -72,7 +78,8 @@ export default function ReportPriorityAssessmentCard({
           assessment.levelCode !== 'unrated' &&
           assessment.levelCode !== assessment.effectiveLevelCode ? (
             <div style={styles.overrideNotice}>
-              AI ban đầu: <strong>{assessment.levelLabel}</strong> → Thực địa:{' '}
+              AI ban đầu: <strong>{assessment.levelLabel}</strong> →{' '}
+              {isEngineerSurveyPriority ? 'Thực địa' : 'Điều chỉnh'}:{' '}
               <strong>{assessment.effectiveLevelLabel}</strong>
             </div>
           ) : null}
