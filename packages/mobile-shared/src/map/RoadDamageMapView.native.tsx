@@ -178,23 +178,11 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
       wheelDebounceTime: 40
     }).setView([${initialRegion.latitude}, ${initialRegion.longitude}], ${initialZoom});
 
-    // Primary CartoDB Voyager tiles (reliable in Android WebView, no 403 Referer block)
-    // with automatic fallback to OpenStreetMap if CartoDB encounters errors.
+    // Primary OpenStreetMap standard tiles (free, no API key required, works with custom WebView Referer/User-Agent)
+    // with automatic fallback to Esri World Street Map if OSM tiles fail.
     var usingFallbackTiles = false;
     var tileErrorCount = 0;
-    var primaryTileLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png', {
-      subdomains: ['a', 'b', 'c', 'd'],
-      maxZoom: 19,
-      maxNativeZoom: 19,
-      detectRetina: false,
-      updateWhenIdle: false,
-      updateInterval: 80,
-      keepBuffer: 8,
-      attribution: '&copy; OpenStreetMap &copy; CARTO'
-    });
-
-    var fallbackTileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      subdomains: ['a', 'b', 'c'],
+    var primaryTileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       maxNativeZoom: 19,
       detectRetina: false,
@@ -202,6 +190,16 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
       updateInterval: 80,
       keepBuffer: 8,
       attribution: '&copy; OpenStreetMap contributors'
+    });
+
+    var fallbackTileLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 19,
+      maxNativeZoom: 18,
+      detectRetina: false,
+      updateWhenIdle: false,
+      updateInterval: 80,
+      keepBuffer: 8,
+      attribution: 'Tiles &copy; Esri'
     });
 
     primaryTileLayer.on('tileerror', function() {
@@ -985,6 +983,7 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
           ref={webViewRef}
           source={htmlSource}
           style={styles.webView}
+          userAgent="RoadDamageGIS/1.0 (Android; +https://admin.tuannguyenkiet0612.dpdns.org)"
           originWhitelist={['*']}
           javaScriptEnabled={true}
           domStorageEnabled={true}
@@ -1008,7 +1007,7 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
           onHttpError={(syntheticEvent) => {
             const url = syntheticEvent?.nativeEvent?.url ?? '';
             // Ignore subresource HTTP errors (single tile 404/429, favicon.ico, etc.) so map stays usable
-            if (isMapReadyRef.current || !url || /tile|basemaps|openstreetmap|favicon/i.test(url)) {
+            if (isMapReadyRef.current || !url || /tile|basemaps|openstreetmap|arcgisonline|favicon/i.test(url)) {
               return;
             }
             isMapReadyRef.current = false;
