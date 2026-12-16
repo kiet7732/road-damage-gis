@@ -25,6 +25,7 @@ import {
 import type { EngineerTask } from '../../../services/engineerReportService';
 
 const MAX_IMAGE_DIMENSION = 1600;
+const MAX_GPS_ACCURACY_METERS = 20;
 
 type Props = {
   visible: boolean;
@@ -41,6 +42,15 @@ export default function EngineerCameraView({
 }: Props) {
   const cameraRef = useRef<CameraView | null>(null);
   const isMountedRef = useRef(true);
+  const currentGpsRef = useRef<{
+    latitude: number;
+    longitude: number;
+    accuracy: number;
+    altitude?: number | null;
+    heading?: number | null;
+    timestamp: number;
+  } | null>(null);
+  const lastAcceptedTimestampRef = useRef(0);
 
   const [currentGps, setCurrentGps] = useState<{
     latitude: number;
@@ -48,13 +58,22 @@ export default function EngineerCameraView({
     accuracy: number;
     altitude?: number | null;
     heading?: number | null;
+    timestamp: number;
   } | null>(null);
+  const [gpsAccuracyHint, setGpsAccuracyHint] = useState<number | null>(null);
 
   const [isCapturing, setIsCapturing] = useState(false);
   const [cameraError, setCameraError] = useState('');
 
   useEffect(() => {
     isMountedRef.current = true;
+    // Luôn xóa tọa độ cũ khi đóng hoặc mở lại camera ở góc chụp mới
+    currentGpsRef.current = null;
+    lastAcceptedTimestampRef.current = 0;
+    setCurrentGps(null);
+    setGpsAccuracyHint(null);
+    setCameraError('');
+
     if (!visible) {
       return () => {
         isMountedRef.current = false;
@@ -62,30 +81,78 @@ export default function EngineerCameraView({
     }
 
     let cancelled = false;
+    let watchSub: Location.LocationSubscription | null = null;
+
+    const applySample = (loc: Location.LocationObject) => {
+      if (cancelled || !isMountedRef.current) return;
+      const sampleTimestamp =
+        typeof loc.timestamp === 'number' && Number.isFinite(loc.timestamp)
+          ? loc.timestamp
+          : Date.now();
+      if (sampleTimestamp < lastAcceptedTimestampRef.current) return;
+
+      if (loc.mocked) {
+        currentGpsRef.current = null;
+        setCurrentGps(null);
+        setGpsAccuracyHint(null);
+        setCameraError(
+          'Phát hiện thiết bị đang bật vị trí giả lập (Mock Location). Vui lòng tắt giả lập GPS trước khi chụp ảnh đối chứng.',
+        );
+        return;
+      }
+
+      if (!isValidGpsCoordinates(loc.coords.latitude, loc.coords.longitude)) {
+        return;
+      }
+
+      const acc = normalizeGpsAccuracy(loc.coords.accuracy) ?? 0;
+      lastAcceptedTimestampRef.current = sampleTimestamp;
+
+      if (acc <= 0 || acc > MAX_GPS_ACCURACY_METERS) {
+        currentGpsRef.current = null;
+        setCurrentGps(null);
+        setGpsAccuracyHint(acc > 0 ? Math.round(acc) : null);
+        return;
+      }
+
+      const nextGps = {
+        latitude: loc.coords.latitude,
+        longitude: loc.coords.longitude,
+        accuracy: acc,
+        altitude: loc.coords.altitude ?? null,
+        heading: loc.coords.heading ?? null,
+        timestamp: sampleTimestamp,
+      };
+      currentGpsRef.current = nextGps;
+      setGpsAccuracyHint(null);
+      setCameraError('');
+      setCurrentGps(nextGps);
+    };
+
     void (async () => {
       try {
         const { status } = await Location.getForegroundPermissionsAsync();
-        if (status === 'granted' && !cancelled) {
-          const loc = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.High,
-          });
-          if (cancelled || !isMountedRef.current) return;
-          if (loc.mocked) {
-            setCameraError(
-              'Phát hiện thiết bị đang bật vị trí giả lập (Mock Location). Vui lòng tắt giả lập GPS trước khi chụp ảnh đối chứng.',
-            );
-            return;
-          }
-          if (isValidGpsCoordinates(loc.coords.latitude, loc.coords.longitude)) {
-            setCurrentGps({
-              latitude: loc.coords.latitude,
-              longitude: loc.coords.longitude,
-              accuracy: normalizeGpsAccuracy(loc.coords.accuracy) ?? 0,
-              altitude: loc.coords.altitude ?? null,
-              heading: loc.coords.heading ?? null,
-            });
-          }
+        if (status !== 'granted' || cancelled) return;
+
+        watchSub = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.BestForNavigation,
+            timeInterval: 1000,
+            distanceInterval: 1,
+          },
+          applySample,
+        );
+        if (cancelled) {
+          watchSub.remove();
+          watchSub = null;
+          return;
         }
+
+        void Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+        })
+          .then(applySample)
+          .catch(() => {});
       } catch {
         // Fallback to task coords if needed
       }
@@ -94,6 +161,9 @@ export default function EngineerCameraView({
     return () => {
       cancelled = true;
       isMountedRef.current = false;
+      if (watchSub) {
+        watchSub.remove();
+      }
     };
   }, [visible]);
 
@@ -149,32 +219,57 @@ export default function EngineerCameraView({
         }
       }
 
-      let deviceGps = currentGps;
+      let deviceGps = currentGpsRef.current ?? currentGps;
       let isMockDetected = false;
-      try {
-        const { status } = await Location.getForegroundPermissionsAsync();
-        if (status === 'granted') {
-          const loc = await Promise.race([
-            Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
-          ]);
-          if (loc?.mocked) {
-            isMockDetected = true;
-          } else if (
-            loc?.coords &&
-            isValidGpsCoordinates(loc.coords.latitude, loc.coords.longitude)
-          ) {
-            deviceGps = {
-              latitude: loc.coords.latitude,
-              longitude: loc.coords.longitude,
-              accuracy: normalizeGpsAccuracy(loc.coords.accuracy) ?? 0,
-              altitude: loc.coords.altitude ?? null,
-              heading: loc.coords.heading ?? null,
-            };
+      const gpsAgeMs = deviceGps ? Date.now() - deviceGps.timestamp : Number.POSITIVE_INFINITY;
+      if (!deviceGps || gpsAgeMs > 5000 || deviceGps.accuracy > MAX_GPS_ACCURACY_METERS) {
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        try {
+          const { status } = await Location.getForegroundPermissionsAsync();
+          if (status === 'granted') {
+            const loc = await Promise.race([
+              Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
+              new Promise<null>((resolve) => {
+                timer = setTimeout(() => resolve(null), 3000);
+              }),
+            ]).finally(() => {
+              if (timer) clearTimeout(timer);
+            });
+            if (loc?.mocked) {
+              isMockDetected = true;
+            } else if (
+              loc?.coords &&
+              isValidGpsCoordinates(loc.coords.latitude, loc.coords.longitude)
+            ) {
+              const freshAcc = normalizeGpsAccuracy(loc.coords.accuracy) ?? 0;
+              const freshTs =
+                typeof loc.timestamp === 'number' && Number.isFinite(loc.timestamp)
+                  ? loc.timestamp
+                  : Date.now();
+              if (
+                freshTs >= lastAcceptedTimestampRef.current &&
+                freshAcc > 0 &&
+                freshAcc <= MAX_GPS_ACCURACY_METERS
+              ) {
+                lastAcceptedTimestampRef.current = freshTs;
+                deviceGps = {
+                  latitude: loc.coords.latitude,
+                  longitude: loc.coords.longitude,
+                  accuracy: freshAcc,
+                  altitude: loc.coords.altitude ?? null,
+                  heading: loc.coords.heading ?? null,
+                  timestamp: freshTs,
+                };
+                currentGpsRef.current = deviceGps;
+                if (isMountedRef.current) {
+                  setCurrentGps(deviceGps);
+                }
+              }
+            }
           }
+        } catch {
+          // Ignore GPS refresh failure and fall back to currentGps
         }
-      } catch {
-        // Ignore GPS refresh failure and fall back to currentGps
       }
 
       if (isMockDetected) {
@@ -238,8 +333,12 @@ export default function EngineerCameraView({
 
   const lat = (currentGps?.latitude ?? task.gps?.latitude ?? 0).toFixed(6);
   const lng = (currentGps?.longitude ?? task.gps?.longitude ?? 0).toFixed(6);
-  const acc = currentGps?.accuracy ?? task.gps?.accuracy ?? 0;
-  const accSuffix = acc > 0 ? ` (±${Math.round(acc)}m)` : '';
+  const acc = currentGps?.accuracy ?? 0;
+  const headerGpsStatus = currentGps
+    ? `${lat}, ${lng} (±${Math.round(acc)}m)`
+    : gpsAccuracyHint
+      ? `Đang ổn định GPS (±${gpsAccuracyHint}m → ≤±${MAX_GPS_ACCURACY_METERS}m)...`
+      : 'Đang lấy vị trí GPS...';
   const taskCode = task.id.slice(0, 8).toUpperCase();
 
   return (
@@ -284,7 +383,7 @@ export default function EngineerCameraView({
                   Chụp ảnh bổ sung
                 </Text>
                 <Text numberOfLines={1} style={styles.headerSubtitle}>
-                  #{taskCode} • {lat}, {lng}{accSuffix}
+                  #{taskCode} • {headerGpsStatus}
                 </Text>
               </View>
             </View>

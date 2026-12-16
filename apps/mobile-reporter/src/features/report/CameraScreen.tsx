@@ -28,6 +28,16 @@ import FocusFrame from './components/FocusFrame';
 
 type CameraScreenProps = NativeStackScreenProps<RootStackParamList, 'CameraScreen'>;
 
+const MAX_CAPTURE_GPS_AGE_MS = 20_000;
+const RESTRICTED_RECHECK_MIN_DISTANCE_METERS = 5;
+
+function approxDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const rad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * 111_320;
+  const dLon = (lon2 - lon1) * 111_320 * Math.cos(((lat1 + lat2) / 2) * rad);
+  return Math.sqrt(dLat * dLat + dLon * dLon);
+}
+
 export default function CameraScreen({ navigation }: CameraScreenProps) {
   const cameraRef = useRef<CameraView | null>(null);
   const isMountedRef = useRef(true);
@@ -35,6 +45,9 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
   const locationWatchSubRef = useRef<Location.LocationSubscription | null>(null);
   const gpsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gpsSessionIdRef = useRef(0);
+  const lastAcceptedTimestampRef = useRef(0);
+  const gpsRef = useRef<GpsLocation | null>(null);
+  const lastCheckedRestrictedCoordsRef = useRef<{ latitude: number; longitude: number } | null>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [gps, setGps] = useState<GpsLocation | null>(null);
   const [gpsAccuracyHint, setGpsAccuracyHint] = useState<number | null>(null);
@@ -83,9 +96,24 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
 
   useEffect(() => {
     if (!gps) {
+      lastCheckedRestrictedCoordsRef.current = null;
       setRestrictedWarning('');
       return;
     }
+
+    const lastChecked = lastCheckedRestrictedCoordsRef.current;
+    if (
+      lastChecked &&
+      approxDistanceMeters(lastChecked.latitude, lastChecked.longitude, gps.latitude, gps.longitude) <
+        RESTRICTED_RECHECK_MIN_DISTANCE_METERS
+    ) {
+      return;
+    }
+
+    lastCheckedRestrictedCoordsRef.current = {
+      latitude: gps.latitude,
+      longitude: gps.longitude,
+    };
 
     let cancelled = false;
     checkRestrictedZone({
@@ -120,7 +148,18 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
       return;
     }
 
+    const sampleTimestamp =
+      typeof location.timestamp === 'number' && Number.isFinite(location.timestamp)
+        ? location.timestamp
+        : Date.now();
+
+    // Bỏ qua mẫu GPS cũ hơn mẫu mới nhất đã nhận (tránh getCurrentPositionAsync ghi đè ngược watchPositionAsync)
+    if (sampleTimestamp < lastAcceptedTimestampRef.current) {
+      return;
+    }
+
     if (location.mocked) {
+      gpsRef.current = null;
       setGps(null);
       setGpsAccuracyHint(null);
       setIsGettingGps(false);
@@ -137,6 +176,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
     const heading = location.coords.heading ?? null;
 
     if (latitude === 0 && longitude === 0) {
+      gpsRef.current = null;
       setGps(null);
       setGpsAccuracyHint(null);
       setGpsError(
@@ -153,7 +193,12 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
       return;
     }
 
+    lastAcceptedTimestampRef.current = sampleTimestamp;
+
+    // Nếu người dùng di chuyển sang vị trí mới có GPS yếu (> ±20m), xóa tọa độ cũ ngay để không gắn nhầm tọa độ điểm trước
     if (accuracy > MAX_GPS_ACCURACY_METERS) {
+      gpsRef.current = null;
+      setGps(null);
       setGpsAccuracyHint(Math.round(accuracy));
       setGpsError('');
       return;
@@ -163,23 +208,30 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
       clearTimeout(gpsTimeoutRef.current);
       gpsTimeoutRef.current = null;
     }
-    setGpsAccuracyHint(null);
-    setGpsError('');
-    setIsGettingGps(false);
-    setGps({
+    const nextGps: GpsLocation = {
       latitude,
       longitude,
       accuracy,
       altitude,
       heading,
-      capturedAt: new Date(location.timestamp || Date.now()).toISOString(),
+      capturedAt: new Date(sampleTimestamp).toISOString(),
       source: 'camera_gps',
-    });
+    };
+    gpsRef.current = nextGps;
+    setGpsAccuracyHint(null);
+    setGpsError('');
+    setIsGettingGps(false);
+    setGps(nextGps);
   }
 
   async function requestGpsLocation() {
     const sessionId = ++gpsSessionIdRef.current;
     stopGpsWatch();
+    lastAcceptedTimestampRef.current = 0;
+    lastCheckedRestrictedCoordsRef.current = null;
+    gpsRef.current = null;
+    setGps(null);
+    setRestrictedWarning('');
     setIsGettingGps(true);
     setGpsError('');
     setGpsAccuracyHint(null);
@@ -330,62 +382,111 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
       }
       rawCapturedUri = photo.uri;
 
-      // Ghi nhận trạng thái vị trí thời gian thực NGAY TẠI THỜI ĐIỂM CHỤP
+      // Dùng mẫu GPS mới nhất từ watchPositionAsync (gpsRef) và giữ nguyên capturedAt thực tế
+      const latestGps = gpsRef.current ?? gps;
       let snapshotGps: GpsLocation = {
-        ...gps,
-        capturedAt: new Date().toISOString(),
+        ...latestGps,
         source: 'camera_gps',
       };
 
-      // Chỉ gọi làm mới GPS nếu tọa độ hiện tại đã cũ (> 10s) hoặc sai số chưa thật tốt (> 20m)
-      const existingGpsAgeMs = gps.capturedAt ? Date.now() - Date.parse(gps.capturedAt) : Number.POSITIVE_INFINITY;
+      // Làm mới GPS nếu tọa độ hiện tại đã cũ (> 5s) hoặc sai số chưa đạt (≤ ±20m)
+      const existingGpsAgeMs = snapshotGps.capturedAt
+        ? Date.now() - Date.parse(snapshotGps.capturedAt)
+        : Number.POSITIVE_INFINITY;
       const shouldRefreshGps =
         !Number.isFinite(existingGpsAgeMs) ||
-        existingGpsAgeMs > 10_000 ||
-        !Number.isFinite(gps.accuracy) ||
-        gps.accuracy > MAX_GPS_ACCURACY_METERS;
+        existingGpsAgeMs > 5_000 ||
+        !Number.isFinite(snapshotGps.accuracy) ||
+        snapshotGps.accuracy > MAX_GPS_ACCURACY_METERS;
 
       if (shouldRefreshGps) {
+        let refreshTimer: ReturnType<typeof setTimeout> | null = null;
         try {
           const freshLocation = await Promise.race([
             Location.getCurrentPositionAsync({
               accuracy: Location.Accuracy.High,
             }),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1800)),
-          ]);
+            new Promise<null>((resolve) => {
+              refreshTimer = setTimeout(() => resolve(null), 2200);
+            }),
+          ]).finally(() => {
+            if (refreshTimer) {
+              clearTimeout(refreshTimer);
+            }
+          });
 
           if (freshLocation) {
             if (freshLocation.mocked) {
               throw new Error('Phát hiện thiết bị đang bật định vị giả lập (Mock Location). Vui lòng tắt để tiếp tục phản ánh.');
             }
 
+            const freshTimestamp =
+              typeof freshLocation.timestamp === 'number' && Number.isFinite(freshLocation.timestamp)
+                ? freshLocation.timestamp
+                : Date.now();
             const freshLat = freshLocation.coords.latitude;
             const freshLon = freshLocation.coords.longitude;
-            const freshAccuracy =
-              normalizeGpsAccuracy(freshLocation.coords.accuracy) ??
-              normalizeGpsAccuracy(gps.accuracy) ??
-              0;
+            const freshAccuracy = normalizeGpsAccuracy(freshLocation.coords.accuracy) ?? 0;
+
             if (
+              freshTimestamp >= lastAcceptedTimestampRef.current &&
               isValidGpsCoordinates(freshLat, freshLon) &&
               freshAccuracy > 0 &&
               freshAccuracy <= MAX_GPS_ACCURACY_METERS
             ) {
+              lastAcceptedTimestampRef.current = freshTimestamp;
               snapshotGps = {
                 latitude: freshLat,
                 longitude: freshLon,
                 accuracy: freshAccuracy,
-                altitude: freshLocation.coords.altitude ?? gps.altitude ?? null,
-                heading: freshLocation.coords.heading ?? gps.heading ?? null,
-                capturedAt: new Date(freshLocation.timestamp || Date.now()).toISOString(),
+                altitude: freshLocation.coords.altitude ?? snapshotGps.altitude ?? null,
+                heading: freshLocation.coords.heading ?? snapshotGps.heading ?? null,
+                capturedAt: new Date(freshTimestamp).toISOString(),
                 source: 'camera_gps',
               };
+              gpsRef.current = snapshotGps;
+              if (isMountedRef.current) {
+                setGps(snapshotGps);
+              }
             }
           }
         } catch (freshErr) {
           if (freshErr instanceof Error && freshErr.message.includes('Mock Location')) {
             throw freshErr;
           }
-          // Giữ nguyên snapshotGps đã kiểm tra hợp lệ nếu việc refresh vị trí nền timeout/lỗi tạm thời
+        }
+      }
+
+      // Từ chối nếu tọa độ chụp đã quá cũ (> 20s) để tránh gắn tọa độ điểm cũ sau khi di chuyển
+      const finalGpsAgeMs = snapshotGps.capturedAt
+        ? Date.now() - Date.parse(snapshotGps.capturedAt)
+        : Number.POSITIVE_INFINITY;
+      if (!Number.isFinite(finalGpsAgeMs) || finalGpsAgeMs > MAX_CAPTURE_GPS_AGE_MS) {
+        throw new Error('Tọa độ GPS đã cũ sau khi di chuyển. Vui lòng chờ tín hiệu GPS cập nhật rồi chụp lại.');
+      }
+
+      // Kiểm tra lại vùng hạn chế nếu tọa độ cuối cùng vừa thay đổi đáng kể so với lúc precheck
+      if (
+        approxDistanceMeters(latestGps.latitude, latestGps.longitude, snapshotGps.latitude, snapshotGps.longitude) >= 3
+      ) {
+        try {
+          const finalCheck = await checkRestrictedZone({
+            latitude: snapshotGps.latitude,
+            longitude: snapshotGps.longitude,
+            notifyIfRestricted: true,
+          });
+          if (finalCheck.is_restricted) {
+            const msg =
+              finalCheck.message ||
+              'Không thể gửi báo cáo vì vị trí hiện tại nằm trong vùng hạn chế.';
+            if (isMountedRef.current) {
+              setRestrictedWarning(msg);
+            }
+            Alert.alert('Không thể gửi báo cáo', msg);
+            return;
+          }
+        } catch {
+          // Fall back to backend POST /reports validation.
         }
       }
 

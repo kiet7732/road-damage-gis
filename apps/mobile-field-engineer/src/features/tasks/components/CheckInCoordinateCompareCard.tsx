@@ -2,7 +2,11 @@ import { StyleSheet, Text, View } from 'react-native';
 import { formatGpsCoordinates } from '../../../../../../packages/mobile-shared/src/locationService';
 import { engineerColors, engineerRadius, engineerSpacing } from '../../../styles/engineerTheme';
 import type { EngineerTask } from '../../../services/engineerReportService';
-import type { LivePositionState } from '../utils/engineerCheckInUtils';
+import {
+  DISTANCE_OK_METERS,
+  MAX_GPS_ACCURACY_METERS,
+  type LivePositionState,
+} from '../utils/engineerCheckInUtils';
 
 type CheckInCoordinateCompareCardProps = {
   task: EngineerTask;
@@ -49,7 +53,9 @@ export default function CheckInCoordinateCompareCard({
 
       {livePosition?.warningText ? (
         <View style={[styles.noticeBox, styles.noticeDanger]}>
-          <Text style={styles.noticeTitle}>VỊ TRÍ CHƯA HỢP LỆ (YÊU CẦU ≤ 30M)</Text>
+          <Text style={styles.noticeTitle}>
+            VỊ TRÍ CHƯA HỢP LỆ (CỰ LY ≤ {DISTANCE_OK_METERS}M · SAI SỐ ≤ ±{MAX_GPS_ACCURACY_METERS}M)
+          </Text>
           <Text style={styles.noticeText}>{livePosition.warningText}</Text>
         </View>
       ) : null}

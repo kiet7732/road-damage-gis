@@ -56,10 +56,12 @@ export default function CheckInRadarCard({
           : livePosition.isMocked
             ? '⛔ PHÁT HIỆN ĐỊNH VỊ GIẢ LẬP (MOCK LOCATION)'
             : livePosition.quality === 'valid'
-              ? `🎯 ĐÃ TRONG BÁN KÍNH HỢP LỆ (≤ ${DISTANCE_OK_METERS}M)`
-              : livePosition.distanceMeters <= DISTANCE_OK_METERS && livePosition.accuracy > MAX_GPS_ACCURACY_METERS
-                ? `⚠️ SAI SỐ GPS QUÁ LỚN (±${Math.round(livePosition.accuracy)}M > ${MAX_GPS_ACCURACY_METERS}M)`
-                : `⛔ NGOÀI BÁN KÍNH CHO PHÉP (${Math.round(livePosition.distanceMeters)}M > ${DISTANCE_OK_METERS}M)`}
+              ? `🎯 ĐÃ TRONG BÁN KÍNH HỢP LỆ (≤ ${DISTANCE_OK_METERS}M · ±${Math.round(livePosition.accuracy)}M)`
+              : livePosition.distanceMeters > DISTANCE_OK_METERS
+                ? `⛔ NGOÀI BÁN KÍNH CHO PHÉP (${Math.round(livePosition.distanceMeters)}M > ${DISTANCE_OK_METERS}M)`
+                : livePosition.accuracy <= 0
+                  ? '⚠️ CHƯA XÁC ĐỊNH ĐƯỢC ĐỘ CHÍNH XÁC GPS'
+                  : `⚠️ SAI SỐ GPS QUÁ LỚN (±${Math.round(livePosition.accuracy)}M > ${MAX_GPS_ACCURACY_METERS}M)`}
       </Text>
     </View>
   );

@@ -41,6 +41,7 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
   const taskRef = useRef<EngineerTask | null>(null);
   const locationRequestIdRef = useRef(0);
   const livePositionCapturedAtRef = useRef<number>(0);
+  const lastAcceptedTimestampRef = useRef<number>(0);
   const locationWatchSubRef = useRef<Location.LocationSubscription | null>(null);
 
   const stopLocationWatch = useCallback(() => {
@@ -66,8 +67,41 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
       }
 
       const requestId = ++locationRequestIdRef.current;
+      stopLocationWatch();
+      lastAcceptedTimestampRef.current = 0;
+      livePositionCapturedAtRef.current = 0;
+      setLivePosition(null);
       setIsRefreshingLocation(true);
       setError('');
+
+      let hasUsablePosition = false;
+
+      const applyCheckInSample = (
+        coords: Location.LocationObjectCoords,
+        isMocked: boolean,
+        rawTimestamp: number | undefined,
+      ) => {
+        const latestTask = taskRef.current || activeTask;
+        if (!isMountedRef.current || requestId !== locationRequestIdRef.current || !latestTask) {
+          return;
+        }
+        if (!isValidGpsCoordinates(coords.latitude, coords.longitude)) {
+          return;
+        }
+        const sampleTs =
+          typeof rawTimestamp === 'number' && Number.isFinite(rawTimestamp)
+            ? rawTimestamp
+            : Date.now();
+        if (sampleTs < lastAcceptedTimestampRef.current) {
+          return;
+        }
+        lastAcceptedTimestampRef.current = sampleTs;
+        livePositionCapturedAtRef.current = sampleTs;
+        hasUsablePosition = true;
+        setError('');
+        setIsRefreshingLocation(false);
+        setLivePosition(buildLivePositionState(coords, isMocked, latestTask.gps));
+      };
 
       try {
         const readiness = await ensureLocationReady({ requestPermission: true, promptAlert: true });
@@ -79,26 +113,20 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
           throw new Error('Vui lòng bật định vị GPS của thiết bị để xác thực hiện trường.');
         }
 
+        // Chỉ chấp nhận lastKnown cực mới (≤ 15 giây) để đảm bảo chống gian lận hiện trường
         const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
         if (!isMountedRef.current || requestId !== locationRequestIdRef.current) return;
         const lastKnownAgeMs =
           typeof lastKnown?.timestamp === 'number' ? Date.now() - lastKnown.timestamp : Number.POSITIVE_INFINITY;
-        let hasUsablePosition = false;
         if (
           lastKnown?.coords &&
-          isValidGpsCoordinates(lastKnown.coords.latitude, lastKnown.coords.longitude) &&
-          lastKnownAgeMs >= -30_000 &&
-          lastKnownAgeMs <= 120_000
+          lastKnownAgeMs >= -15_000 &&
+          lastKnownAgeMs <= 15_000
         ) {
-          hasUsablePosition = true;
-          livePositionCapturedAtRef.current = lastKnown.timestamp;
-          setLivePosition(
-            buildLivePositionState(lastKnown.coords, Boolean(lastKnown.mocked), activeTask.gps),
-          );
+          applyCheckInSample(lastKnown.coords, Boolean(lastKnown.mocked), lastKnown.timestamp);
         }
 
         // Bật theo dõi GPS realtime để radar tự hội tụ xuống ≤ ±20m và cập nhật khoảng cách liên tục
-        stopLocationWatch();
         try {
           const sub = await Location.watchPositionAsync(
             {
@@ -107,20 +135,8 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
               distanceInterval: 1,
             },
             (watchLoc) => {
-              const latestTask = taskRef.current || activeTask;
-              if (!isMountedRef.current || !latestTask) return;
-              if (
-                watchLoc?.coords &&
-                isValidGpsCoordinates(watchLoc.coords.latitude, watchLoc.coords.longitude)
-              ) {
-                livePositionCapturedAtRef.current =
-                  typeof watchLoc.timestamp === 'number' && Number.isFinite(watchLoc.timestamp)
-                    ? watchLoc.timestamp
-                    : Date.now();
-                setError('');
-                setLivePosition(
-                  buildLivePositionState(watchLoc.coords, Boolean(watchLoc.mocked), latestTask.gps),
-                );
+              if (watchLoc?.coords) {
+                applyCheckInSample(watchLoc.coords, Boolean(watchLoc.mocked), watchLoc.timestamp);
               }
             },
           );
@@ -149,21 +165,11 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
 
         if (!isMountedRef.current || requestId !== locationRequestIdRef.current) return;
 
-        if (
-          location?.coords &&
-          isValidGpsCoordinates(location.coords.latitude, location.coords.longitude)
-        ) {
-          hasUsablePosition = true;
-          livePositionCapturedAtRef.current =
-            typeof location.timestamp === 'number' && Number.isFinite(location.timestamp)
-              ? location.timestamp
-              : Date.now();
-          setLivePosition(
-            buildLivePositionState(location.coords, Boolean(location.mocked), activeTask.gps),
-          );
+        if (location?.coords) {
+          applyCheckInSample(location.coords, Boolean(location.mocked), location.timestamp);
         } else if (!hasUsablePosition) {
           setError(
-            'Hết thời gian chờ tín hiệu GPS (8 giây). Vui lòng di chuyển ra khu vực thoáng và bấm "Cập nhật GPS" để thử lại.',
+            'Hết thời gian chờ tín hiệu GPS (8 giây). Vui lòng di chuyển ra khu vực thoáng và bấm "QUÉT LẠI VỊ TRÍ GPS HIỆN TẠI".',
           );
         }
       } catch (locationError) {
@@ -179,7 +185,7 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
         }
       }
     },
-    [],
+    [stopLocationWatch],
   );
 
   const loadTask = useCallback(async (isRefresh = false) => {
