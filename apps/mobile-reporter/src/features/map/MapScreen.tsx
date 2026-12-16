@@ -18,6 +18,7 @@ import {
 import {
   ensureLocationReady,
   getCachedUserLocation,
+  isValidGpsCoordinates,
   setCachedUserLocation,
 } from '../../services/locationService';
 import type { BottomTabParamList, RootStackParamList } from '../../types/navigation';
@@ -214,6 +215,7 @@ export default function MapScreen({ navigation }: MapScreenProps) {
   }, [reports, selectedReport]);
 
   const lastLocationLoadedAtRef = useRef<number>(0);
+  const locationRequestIdRef = useRef<number>(0);
   const hasAnimatedToUserRef = useRef<boolean>(Boolean(initialCachedLocation));
   const hasUserPannedRef = useRef<boolean>(false);
 
@@ -224,6 +226,7 @@ export default function MapScreen({ navigation }: MapScreenProps) {
         return;
       }
 
+      const requestId = ++locationRequestIdRef.current;
       setIsLoadingLocation(true);
       setLocationError('');
 
@@ -235,11 +238,11 @@ export default function MapScreen({ navigation }: MapScreenProps) {
           promptAlert: force,
         });
 
-        if (!readiness.permissionGranted) {
-          if (!isMountedRef.current) {
-            return;
-          }
+        if (!isMountedRef.current || requestId !== locationRequestIdRef.current) {
+          return;
+        }
 
+        if (!readiness.permissionGranted) {
           setLocationError('Ứng dụng cần quyền vị trí để hiển thị khu vực xung quanh bạn.');
           if (!userLocationRef.current && !isSameRegion(currentRegionRef.current, DEFAULT_REGION)) {
             currentRegionRef.current = DEFAULT_REGION;
@@ -249,10 +252,6 @@ export default function MapScreen({ navigation }: MapScreenProps) {
         }
 
         if (!readiness.servicesEnabled) {
-          if (!isMountedRef.current) {
-            return;
-          }
-
           setLocationError('Thiết bị chưa bật định vị GPS. Vui lòng bật định vị rồi thử lại.');
           if (!userLocationRef.current && !isSameRegion(currentRegionRef.current, DEFAULT_REGION)) {
             currentRegionRef.current = DEFAULT_REGION;
@@ -262,6 +261,9 @@ export default function MapScreen({ navigation }: MapScreenProps) {
         }
 
         const lastKnownLocation = await Location.getLastKnownPositionAsync().catch(() => null);
+        if (!isMountedRef.current || requestId !== locationRequestIdRef.current) {
+          return;
+        }
         const lastKnownAgeMs =
           typeof lastKnownLocation?.timestamp === 'number'
             ? Date.now() - lastKnownLocation.timestamp
@@ -269,12 +271,9 @@ export default function MapScreen({ navigation }: MapScreenProps) {
 
         if (
           lastKnownLocation?.coords &&
-          Number.isFinite(lastKnownLocation.coords.latitude) &&
-          Number.isFinite(lastKnownLocation.coords.longitude) &&
-          !(lastKnownLocation.coords.latitude === 0 && lastKnownLocation.coords.longitude === 0) &&
+          isValidGpsCoordinates(lastKnownLocation.coords.latitude, lastKnownLocation.coords.longitude) &&
           lastKnownAgeMs >= -30_000 &&
-          lastKnownAgeMs <= 120_000 &&
-          isMountedRef.current
+          lastKnownAgeMs <= 120_000
         ) {
           gotValidPositionThisRun = true;
           const quickRegion: MapRegion = {
@@ -309,15 +308,11 @@ export default function MapScreen({ navigation }: MapScreenProps) {
           'Không lấy được vị trí hiện tại. Hãy thử lại.',
         );
 
-        if (!isMountedRef.current) {
+        if (!isMountedRef.current || requestId !== locationRequestIdRef.current) {
           return;
         }
 
-        if (
-          !Number.isFinite(location.coords.latitude) ||
-          !Number.isFinite(location.coords.longitude) ||
-          (location.coords.latitude === 0 && location.coords.longitude === 0)
-        ) {
+        if (!isValidGpsCoordinates(location.coords.latitude, location.coords.longitude)) {
           throw new Error('Tọa độ GPS không hợp lệ.');
         }
 
@@ -346,7 +341,7 @@ export default function MapScreen({ navigation }: MapScreenProps) {
           mapRef.current?.animateToRegion(nextRegion, 650);
         }
       } catch {
-        if (!isMountedRef.current) {
+        if (!isMountedRef.current || requestId !== locationRequestIdRef.current) {
           return;
         }
 
@@ -360,7 +355,7 @@ export default function MapScreen({ navigation }: MapScreenProps) {
           setLocationError('Không cập nhật được GPS mới. Đang hiển thị vị trí gần nhất.');
         }
       } finally {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && requestId === locationRequestIdRef.current) {
           setIsLoadingLocation(false);
         }
       }

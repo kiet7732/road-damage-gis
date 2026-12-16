@@ -57,7 +57,7 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
   <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin />
   <link rel="preconnect" href="https://a.basemaps.cartocdn.com" crossorigin />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';" />
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';document.head.appendChild(s);"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   <style>
     html, body, #map {
       width: 100%;
@@ -115,15 +115,20 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
 <body>
   <div id="map"></div>
   <script>
-    if (typeof L === 'undefined') {
+    function reportMapLoadError(msg) {
       if (window.ReactNativeWebView) {
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type: 'MAP_LOAD_ERROR',
-          message: 'Không thể tải thư viện bản đồ. Vui lòng kiểm tra kết nối mạng và thử lại.'
+          message: msg || 'Không thể tải thư viện bản đồ. Vui lòng kiểm tra kết nối mạng và thử lại.'
         }));
       }
-      throw new Error('Leaflet library failed to load');
     }
+
+    function initMap() {
+      if (typeof L === 'undefined') {
+        reportMapLoadError();
+        return;
+      }
 
     var map;
     var reportLayerGroup = null;
@@ -135,10 +140,23 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
     var userLocationMarker = null;
     var isUserInteracting = false;
     var isProgrammaticMove = false;
+    var programmaticResetTimer = null;
     var isMapReady = false;
     var svgBoundaryRenderer = L.svg({ padding: 0.5 });
     var DETAIL_ZOOM = 16;
     var MIN_VISIBLE_ZOOM = 8;
+
+    function beginProgrammaticMove(durationMs) {
+      isProgrammaticMove = true;
+      isUserInteracting = false;
+      if (programmaticResetTimer) {
+        clearTimeout(programmaticResetTimer);
+      }
+      programmaticResetTimer = setTimeout(function() {
+        isProgrammaticMove = false;
+        programmaticResetTimer = null;
+      }, (durationMs || 0) + 300);
+    }
 
     function escapeHtml(raw) {
       return String(raw == null ? '' : raw)
@@ -200,7 +218,7 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
 
     var zoomHintEl = document.createElement('div');
     zoomHintEl.id = 'zoom-hint';
-    zoomHintEl.style.cssText = 'position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:900;background:rgba(15,23,42,0.82);color:#ffffff;font-size:11px;font-weight:700;padding:5px 12px;border-radius:999px;pointer-events:none;white-space:nowrap;display:none;font-family:-apple-system,Roboto,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,0.2);';
+    zoomHintEl.style.cssText = 'position:fixed;bottom:118px;left:50%;transform:translateX(-50%);z-index:900;background:rgba(15,23,42,0.84);color:#ffffff;font-size:11px;font-weight:700;padding:6px 14px;border-radius:999px;pointer-events:none;white-space:nowrap;display:none;font-family:-apple-system,Roboto,sans-serif;box-shadow:0 3px 10px rgba(0,0,0,0.22);';
     zoomHintEl.textContent = 'Phóng to để xem các điểm hư hỏng';
     document.body.appendChild(zoomHintEl);
 
@@ -231,6 +249,10 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
     });
 
     map.on('moveend', function() {
+      if (programmaticResetTimer) {
+        clearTimeout(programmaticResetTimer);
+        programmaticResetTimer = null;
+      }
       if (isProgrammaticMove) {
         isProgrammaticMove = false;
         isUserInteracting = false;
@@ -556,8 +578,12 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
           var clusterMarker = L.marker([cl.lat, cl.lng], { icon: clusterIcon, zIndexOffset: hasSel ? 900 : 200 });
           (function(cLat, cLng, bMinLat, bMaxLat, bMinLng, bMaxLng) {
             clusterMarker.on('click', function() {
-              isProgrammaticMove = true;
-              isUserInteracting = false;
+              if (programmaticResetTimer) {
+                clearTimeout(programmaticResetTimer);
+                programmaticResetTimer = null;
+              }
+              isProgrammaticMove = false;
+              isUserInteracting = true;
               if (bMaxLat - bMinLat > 0.00025 || bMaxLng - bMinLng > 0.00025) {
                 map.fitBounds([[bMinLat, bMinLng], [bMaxLat, bMaxLng]], {
                   padding: [56, 56],
@@ -713,17 +739,16 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
         var provinceKey = String((payload.boundary && payload.boundary.province) || '') + ':' + payload.bbox.join(',');
         if (lastFittedProvinceKey !== provinceKey) {
           lastFittedProvinceKey = provinceKey;
-          isProgrammaticMove = true;
-          isUserInteracting = false;
+          beginProgrammaticMove(0);
           map.fitBounds(b.pad(0.05), { animate: false });
         }
       }
     };
 
     window.flyToRegion = function(lat, lng, zoom, duration) {
-      isProgrammaticMove = true;
-      isUserInteracting = false;
-      map.flyTo([lat, lng], zoom, { duration: (duration || 650) / 1000 });
+      var dur = duration || 650;
+      beginProgrammaticMove(dur);
+      map.flyTo([lat, lng], zoom, { duration: dur / 1000 });
     };
 
     window.addEventListener('resize', function() {
@@ -737,6 +762,19 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'MAP_READY' }));
       }
     }, 100);
+    }
+
+    if (typeof L !== 'undefined') {
+      initMap();
+    } else {
+      var fallbackScript = document.createElement('script');
+      fallbackScript.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+      fallbackScript.onload = initMap;
+      fallbackScript.onerror = function() {
+        reportMapLoadError('Không thể tải thư viện bản đồ. Vui lòng kiểm tra kết nối mạng và thử lại.');
+      };
+      document.head.appendChild(fallbackScript);
+    }
   </script>
 </body>
 </html>`;
@@ -825,21 +863,9 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
       },
     }));
 
-    // Flush any animateToRegion call queued before the WebView finished initializing
-    useEffect(() => {
-      isMapReadyRef.current = isMapReady;
-      if (isMapReady && pendingRegionRef.current) {
-        const { region: pendingRegion, duration } = pendingRegionRef.current;
-        pendingRegionRef.current = null;
-        const zoom = getZoomFromRegion(pendingRegion);
-        webViewRef.current?.injectJavaScript(
-          `if (window.flyToRegion) { window.flyToRegion(${pendingRegion.latitude}, ${pendingRegion.longitude}, ${zoom}, ${duration}); } true;`,
-        );
-      }
-    }, [isMapReady]);
-
     // Synchronize reports and selectedReportId to the Leaflet map
     useEffect(() => {
+      isMapReadyRef.current = isMapReady;
       if (!isMapReady) return;
       const payload = JSON.stringify(serializedReports);
       const selId = JSON.stringify(selectedReportId ?? null);
@@ -897,6 +923,21 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
       webViewRef.current?.injectJavaScript(
         `if (window.renderProvinceBoundary) { window.renderProvinceBoundary(${payload}); } true;`,
       );
+    }, [isMapReady, provinceBoundaryPayload]);
+
+    // Flush any animateToRegion call queued before the WebView finished initializing
+    // Runs AFTER renderProvinceBoundary so an explicit task-bounds focus is not overwritten by province fitBounds
+    useEffect(() => {
+      if (!isMapReady || !pendingRegionRef.current) return;
+      const { region: pendingRegion, duration } = pendingRegionRef.current;
+      pendingRegionRef.current = null;
+      const zoom = getZoomFromRegion(pendingRegion);
+      const timer = setTimeout(() => {
+        webViewRef.current?.injectJavaScript(
+          `if (window.flyToRegion) { window.flyToRegion(${pendingRegion.latitude}, ${pendingRegion.longitude}, ${zoom}, ${duration}); } true;`,
+        );
+      }, 60);
+      return () => clearTimeout(timer);
     }, [isMapReady, provinceBoundaryPayload]);
 
     // Synchronize user location marker to the Leaflet map
