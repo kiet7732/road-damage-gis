@@ -306,7 +306,7 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
                 report_id=report_id,
                 engineer_id=actor_id,
                 action_type="admin_reverify_ai",
-                action_payload={
+                payload={
                     "ai_status": ai_status,
                     "detections_count": ai_result.detections_count,
                     "message": ai_result.message,
