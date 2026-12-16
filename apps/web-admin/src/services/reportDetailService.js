@@ -45,6 +45,12 @@ export async function updateAdminReportDamageType(reportId, payload) {
   return api.patch(`/admin/reports/${reportId}/damage-type`, payload);
 }
 
+export async function updateAdminReportPriority(reportId, payload) {
+  const response = await api.patch(`/admin/reports/${encodeURIComponent(reportId)}/priority`, payload);
+  clearMapAdminCaches();
+  return response;
+}
+
 export async function fetchEngineerTimeline(reportId) {
   return api.get(`/admin/reports/${reportId}/engineer-timeline`, { suppressGlobalError: true });
 }

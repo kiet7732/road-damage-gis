@@ -1,5 +1,6 @@
 import { FiCheckCircle, FiCpu } from 'react-icons/fi';
 import Panel from '../Panel';
+import WebButton from '../WebButton';
 import { UI_COLORS } from '../../constants/statusColors';
 import { getReportPriorityAssessment, PRIORITY_LEVEL_METADATA } from '../../utils/reportDamage';
 
@@ -12,11 +13,19 @@ const SHORT_LEVEL_SUMMARIES = {
   level_4: 'Nhẹ — theo dõi bảo trì định kỳ',
 };
 
-export default function ReportPriorityAssessmentCard({ report }) {
+export default function ReportPriorityAssessmentCard({
+  report,
+  priorityDraft = '',
+  setPriorityDraft = null,
+  isUpdatingPriority = false,
+  onUpdatePriority = null,
+  disabled = false,
+}) {
   if (!report) return null;
 
   const assessment = getReportPriorityAssessment(report);
   const shortSummary = SHORT_LEVEL_SUMMARIES[assessment.effectiveLevelCode] || '';
+  const canEditPriority = typeof setPriorityDraft === 'function' && typeof onUpdatePriority === 'function';
 
   return (
     <Panel title="Mức độ ưu tiên xử lý">
@@ -70,6 +79,40 @@ export default function ReportPriorityAssessmentCard({ report }) {
         </div>
       </div>
 
+      {canEditPriority ? (
+        <div style={styles.editSection}>
+          <label style={styles.editLabel}>
+            <span style={styles.editLabelText}>Chỉnh sửa mức độ ưu tiên xử lý</span>
+            <div style={styles.editRow}>
+              <select
+                value={priorityDraft}
+                onChange={(event) => setPriorityDraft(event.target.value)}
+                disabled={disabled || isUpdatingPriority}
+                style={styles.select}
+              >
+                {ALL_LEVEL_KEYS.map((lvlKey) => {
+                  const meta = PRIORITY_LEVEL_METADATA[lvlKey];
+                  return (
+                    <option key={lvlKey} value={lvlKey}>
+                      {meta.label}
+                    </option>
+                  );
+                })}
+                <option value="auto">Tự động theo đánh giá AI</option>
+              </select>
+              <WebButton
+                variant="secondary"
+                onClick={onUpdatePriority}
+                disabled={disabled || isUpdatingPriority || !priorityDraft}
+                style={styles.saveButton}
+              >
+                {isUpdatingPriority ? 'Đang lưu...' : 'Lưu mức ưu tiên'}
+              </WebButton>
+            </div>
+          </label>
+        </div>
+      ) : null}
+
       <details style={styles.referenceDetails}>
         <summary style={styles.referenceSummary}>Tham chiếu nhanh 4 cấp độ</summary>
         <div style={styles.referenceList}>
@@ -117,6 +160,43 @@ const styles = {
     padding: '14px 16px',
     borderRadius: 14,
     border: '1.5px solid',
+  },
+  editSection: {
+    marginTop: 14,
+    paddingTop: 14,
+    borderTop: `1px solid ${UI_COLORS.border}`,
+  },
+  editLabel: {
+    display: 'grid',
+    gap: 8,
+  },
+  editLabelText: {
+    color: UI_COLORS.text,
+    fontSize: 13,
+    fontWeight: 800,
+  },
+  editRow: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+  },
+  select: {
+    flex: '1 1 240px',
+    minHeight: 42,
+    padding: '9px 12px',
+    borderRadius: 10,
+    border: `1px solid ${UI_COLORS.border}`,
+    background: UI_COLORS.surface,
+    color: UI_COLORS.text,
+    fontSize: 13,
+    fontWeight: 700,
+    outline: 'none',
+    boxSizing: 'border-box',
+  },
+  saveButton: {
+    minHeight: 42,
+    whiteSpace: 'nowrap',
   },
   heroLeft: {
     flex: '1 1 320px',

@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiClientError } from '../../../../../packages/api-client/src';
 import { UI_COLORS } from '../../constants/statusColors';
 import { formatDateTime, getStatusLabel } from '../../utils/formatters';
-import { getEffectiveDamageType } from '../../utils/reportDamage';
+import { getEffectiveDamageType, getReportPriorityAssessment } from '../../utils/reportDamage';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import EmptyState from '../../components/EmptyState';
 import PageHeader from '../../components/PageHeader';
@@ -26,6 +26,7 @@ import {
   reverifyAdminReportAi,
   revokeReportEngineer,
   updateAdminReportDamageType,
+  updateAdminReportPriority,
   updateAdminReportStatus,
 } from '../../services/reportDetailService';
 import ReportEngineerAssignCard from '../../components/report-detail/ReportEngineerAssignCard';
@@ -47,6 +48,8 @@ export default function ReportDetailPage() {
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [damageTypeDraft, setDamageTypeDraft] = useState('D40');
   const [isUpdatingDamageType, setIsUpdatingDamageType] = useState(false);
+  const [priorityDraft, setPriorityDraft] = useState('level_3');
+  const [isUpdatingPriority, setIsUpdatingPriority] = useState(false);
   const [selectedEngineerId, setSelectedEngineerId] = useState('');
   const [isAssigningEngineer, setIsAssigningEngineer] = useState(false);
   const [isRevokingEngineer, setIsRevokingEngineer] = useState(false);
@@ -99,6 +102,12 @@ export default function ReportDetailPage() {
     );
     setAdminNoteDraft(report.admin_note || '');
     setDamageTypeDraft(getEffectiveDamageType(report) || 'D40');
+    const assessment = getReportPriorityAssessment(report);
+    setPriorityDraft(
+      assessment?.effectiveLevelCode && assessment.effectiveLevelCode !== 'unrated'
+        ? assessment.effectiveLevelCode
+        : 'level_3',
+    );
     setSelectedEngineerId(report.assigned_engineer_id || '');
   }, [report]);
 
@@ -222,6 +231,13 @@ export default function ReportDetailPage() {
             description: `${detCount > 0 ? `Phát hiện ${detCount} vùng hư hỏng` : 'Chưa phát hiện hư hỏng rõ ràng'} · ${timeStr}`,
             isSuccess: detCount > 0,
           });
+        } else if (event.action_type === 'admin_update_priority') {
+          const nextPriority = event.action_payload_json?.field_priority;
+          items.push({
+            key: `action-${event.id}`,
+            title: 'Cập nhật mức độ ưu tiên',
+            description: `${nextPriority && nextPriority !== 'auto' ? nextPriority : 'Tự động theo đánh giá AI'} · ${timeStr}`,
+          });
         }
       }
     }
@@ -318,6 +334,7 @@ export default function ReportDetailPage() {
   const isMutatingAny =
     isUpdatingStatus ||
     isUpdatingDamageType ||
+    isUpdatingPriority ||
     isAssigningEngineer ||
     isRevokingEngineer ||
     isDeletingReport ||
@@ -430,6 +447,32 @@ export default function ReportDetailPage() {
     }
   };
 
+  const handleUpdatePriority = async () => {
+    if (!reportId || !priorityDraft || isMutatingAny || !isWithinManagedRegion) {
+      return;
+    }
+
+    setIsUpdatingPriority(true);
+    try {
+      const updated = await updateAdminReportPriority(reportId, {
+        priority_level: priorityDraft,
+      });
+      if (updated) {
+        setReportState(updated);
+      }
+      await Promise.all([reload('refresh'), reloadTimeline('refresh')]);
+      showToast(
+        priorityDraft === 'auto'
+          ? 'Đã chuyển mức độ ưu tiên về chế độ tự động theo AI.'
+          : 'Đã cập nhật mức độ ưu tiên xử lý thành công.',
+      );
+    } catch (requestError) {
+      showToast(getReportDetailErrorMessage(requestError), 'error');
+    } finally {
+      setIsUpdatingPriority(false);
+    }
+  };
+
   const handleAssignEngineer = async () => {
     if (!reportId || !selectedEngineerId || isMutatingAny || !isWithinManagedRegion) {
       return;
@@ -516,7 +559,14 @@ export default function ReportDetailPage() {
             />
           </Panel>
 
-          <ReportPriorityAssessmentCard report={activeReport} />
+          <ReportPriorityAssessmentCard
+            report={activeReport}
+            priorityDraft={priorityDraft}
+            setPriorityDraft={setPriorityDraft}
+            isUpdatingPriority={isUpdatingPriority}
+            onUpdatePriority={handleUpdatePriority}
+            disabled={!isWithinManagedRegion || isMutatingAny}
+          />
 
           <ReportInfoCard report={activeReport} />
 

@@ -276,6 +276,41 @@ class ReportRepository(ReportGisMixin, ReportEngineerMixin, ReportAnalyticsMixin
 
         return self.get_report(report_id, include_admin_fields=include_admin_fields)
 
+    def update_report_priority(
+        self,
+        report_id: str,
+        *,
+        field_priority: str | None,
+        updated_at: str,
+        actor_id: str | None = None,
+        include_admin_fields: bool = True,
+    ) -> ReporterReportResponse | AdminReportResponse | None:
+        self.connection.execute(
+            """
+            UPDATE reports
+            SET field_priority = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                field_priority,
+                updated_at,
+                report_id,
+            ),
+        )
+        if actor_id and hasattr(self, "_insert_engineer_action"):
+            self._insert_engineer_action(
+                report_id=report_id,
+                engineer_id=actor_id,
+                action_type="admin_update_priority",
+                payload={
+                    "field_priority": field_priority or "auto",
+                },
+                created_at=updated_at,
+            )
+        self.connection.commit()
+
+        return self.get_report(report_id, include_admin_fields=include_admin_fields)
+
     def update_report_ai_result(
         self,
         report_id: str,

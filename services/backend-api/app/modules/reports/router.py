@@ -37,6 +37,7 @@ from app.modules.reports.repository import (
     CHECKIN_NEAR_THRESHOLD_METERS,
     ReportRepository,
 )
+from app.modules.reports.priority_calculator import PRIORITY_LEVEL_METADATA
 from app.modules.reports.schemas import (
     AdminAssignEngineerRequest,
     AdminDashboardResponse,
@@ -56,6 +57,7 @@ from app.modules.reports.schemas import (
     ReporterReportListResponse,
     ReporterReportResponse,
     UpdateReportDamageTypeRequest,
+    UpdateReportPriorityRequest,
     UpdateReportStatusRequest,
 )
 from app.modules.reports.service import ReportService, validate_and_read_image_upload
@@ -766,6 +768,55 @@ async def reverify_admin_report_ai(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Không thể lưu kết quả xác minh lại AI.",
+        )
+
+    return updated_report
+
+
+@router.patch("/admin/reports/{report_id}/priority", response_model=AdminReportResponse)
+def update_admin_report_priority(
+    report_id: str,
+    payload: UpdateReportPriorityRequest = Body(...),
+    current_user: AuthUser = Depends(get_admin_user),
+) -> AdminReportResponse:
+    with get_connection() as connection:
+        repository = ReportRepository(connection)
+        existing_report = repository.get_report(report_id, include_admin_fields=True)
+
+        if existing_report is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Không tìm thấy phản ánh.",
+            )
+
+        verify_report_spatial_access(
+            current_user,
+            existing_report.district,
+            report_province=existing_report.province,
+            report_latitude=existing_report.latitude,
+            report_longitude=existing_report.longitude,
+            report_formatted_address=existing_report.formatted_address,
+            action_description="cập nhật mức độ ưu tiên cho",
+        )
+
+        next_field_priority = (
+            None
+            if payload.priority_level == "auto"
+            else PRIORITY_LEVEL_METADATA[payload.priority_level]["level_label"]
+        )
+
+        updated_report = repository.update_report_priority(
+            report_id,
+            field_priority=next_field_priority,
+            updated_at=datetime.now(timezone.utc).isoformat(),
+            actor_id=current_user.id,
+            include_admin_fields=True,
+        )
+
+    if updated_report is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Không thể cập nhật mức độ ưu tiên xử lý.",
         )
 
     return updated_report

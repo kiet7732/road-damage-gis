@@ -254,6 +254,10 @@ class UpdateReportDamageTypeRequest(BaseModel):
     is_ai_overridden: bool = True
 
 
+class UpdateReportPriorityRequest(BaseModel):
+    priority_level: Literal["level_1", "level_2", "level_3", "level_4", "auto"]
+
+
 
 class EngineerReportResponse(ReporterReportResponse):
     assigned_engineer_id: str | None = None
