@@ -59,7 +59,7 @@ export default function DamageMapPage() {
   const [wardBoundariesGeoJson, setWardBoundariesGeoJson] = useState(null);
   const [showWardBoundaries, setShowWardBoundaries] = useState(false);
   const [selectedReport, setSelectedReport] = useState(null);
-  const [focusNonce, setFocusNonce] = useState(0);
+  const [explicitFocusTarget, setExplicitFocusTarget] = useState(null);
   const [fitResultsNonce, setFitResultsNonce] = useState(() => (managedProvince ? 0 : 1));
   const [fitBoundsRequest, setFitBoundsRequest] = useState(null);
   const [isReportListOpen, setIsReportListOpen] = useState(false);
@@ -692,8 +692,9 @@ export default function DamageMapPage() {
     }
 
     setShowDamageMarkers(true);
-    setSelectedReport({ ...report, latitude: lat, longitude: lng });
-    setFocusNonce((value) => value + 1);
+    const nextReport = { ...report, latitude: lat, longitude: lng };
+    setSelectedReport(nextReport);
+    setExplicitFocusTarget({ ...nextReport, minZoom: SELECTED_REPORT_FOCUS_ZOOM, nonce: Date.now() });
   }, []);
 
   const handleViewportChange = useCallback(
@@ -967,17 +968,14 @@ export default function DamageMapPage() {
             zoom={DEFAULT_GIS_CENTER.zoom}
             selectedReportId={showDamageMarkers ? (activeSelectedReport?.id ?? null) : null}
             fitBoundsTarget={fitBoundsRequest}
-            focusTarget={
-              showDamageMarkers && activeSelectedReport
-                ? { ...activeSelectedReport, zoom: SELECTED_REPORT_FOCUS_ZOOM, nonce: focusNonce }
-                : null
-            }
+            focusTarget={showDamageMarkers ? explicitFocusTarget : null}
             selectedReport={showDamageMarkers ? activeSelectedReport : null}
             onViewportChange={handleViewportChange}
             onSelectPoint={handleSelectPoint}
             onOpenDetail={handleOpenDetail}
             onCloseDetail={() => {
               setSelectedReport(null);
+              setExplicitFocusTarget(null);
             }}
             roadRestrictions={showRoadRestrictions ? roadRestrictions : []}
             selectedRestrictionId={selectedRestrictionId}

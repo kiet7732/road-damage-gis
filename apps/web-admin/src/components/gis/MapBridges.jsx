@@ -231,7 +231,14 @@ export function MapFocusBridge({ focusTarget, fitBoundsTarget }) {
     }
 
     map.invalidateSize({ pan: false, animate: false });
-    map.setView([lat, lng], focusTarget.zoom ?? Math.max(map.getZoom(), 16), {
+    const currentZoom = map.getZoom();
+    const targetZoom =
+      focusTarget.zoom != null
+        ? focusTarget.zoom
+        : focusTarget.minZoom != null
+          ? Math.max(currentZoom, focusTarget.minZoom)
+          : currentZoom;
+    map.setView([lat, lng], targetZoom, {
       animate: true,
     });
     lastFocusedRef.current = focusSignature;
