@@ -1,7 +1,7 @@
 import type * as Location from 'expo-location';
 import { isValidGpsCoordinates, normalizeGpsAccuracy } from '../../../shared/mobileShared';
 
-export const MAX_GPS_ACCURACY_METERS = 25;
+export const MAX_GPS_ACCURACY_METERS = 20;
 export const DISTANCE_OK_METERS = 30;
 
 export type LivePositionState = {

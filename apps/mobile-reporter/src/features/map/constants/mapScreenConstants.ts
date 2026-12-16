@@ -21,7 +21,7 @@ export const VIEWPORT_FETCH_DEBOUNCE_MS = 450;
 export const MAP_LOAD_TIMEOUT_MS = 20000;
 export const LOCATION_LOAD_TIMEOUT_MS = 8000;
 export const MAP_VIEWPORT_LIMIT = 200;
-export const STATUS_FILTERS = ['all', 'pending', 'processing', 'repaired'] as const;
+export const STATUS_FILTERS = ['all', 'pending', 'processing'] as const;
 export const DAMAGE_TYPE_FILTERS = ['all', 'D00', 'D10', 'D20', 'D40'] as const;
 
 export type StatusFilterValue = (typeof STATUS_FILTERS)[number];

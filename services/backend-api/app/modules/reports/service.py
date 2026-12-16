@@ -705,7 +705,7 @@ class ReportService:
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=(
                     "Độ chính xác vị trí chưa phù hợp. "
-                    f"Vui lòng thử lại ở nơi tín hiệu ổn định hơn (tối đa {self.settings.max_gps_accuracy_meters}m)."
+                    f"Vui lòng thử lại ở nơi tín hiệu ổn định hơn (tối đa ±{self.settings.max_gps_accuracy_meters}m)."
                 ),
             )
 

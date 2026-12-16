@@ -56,8 +56,8 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
   <link rel="dns-prefetch" href="https://tile.openstreetmap.org" />
   <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin />
   <link rel="preconnect" href="https://a.basemaps.cartocdn.com" crossorigin />
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';document.head.appendChild(s);"></script>
   <style>
     html, body, #map {
       width: 100%;
@@ -134,9 +134,11 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
     var lastFittedProvinceKey = null;
     var userLocationMarker = null;
     var isUserInteracting = false;
+    var isProgrammaticMove = false;
     var isMapReady = false;
     var svgBoundaryRenderer = L.svg({ padding: 0.5 });
     var DETAIL_ZOOM = 16;
+    var MIN_VISIBLE_ZOOM = 8;
 
     function escapeHtml(raw) {
       return String(raw == null ? '' : raw)
@@ -158,35 +160,82 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
       wheelDebounceTime: 40
     }).setView([${initialRegion.latitude}, ${initialRegion.longitude}], ${initialZoom});
 
-    // High-performance OpenStreetMap standard tiles (No API key required)
-    var tileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    // Primary CartoDB Voyager tiles (reliable in Android WebView, no 403 Referer block)
+    // with automatic fallback to OpenStreetMap if CartoDB encounters errors.
+    var usingFallbackTiles = false;
+    var tileErrorCount = 0;
+    var primaryTileLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png', {
+      subdomains: ['a', 'b', 'c', 'd'],
+      maxZoom: 19,
+      maxNativeZoom: 19,
+      detectRetina: false,
+      updateWhenIdle: false,
+      updateInterval: 80,
+      keepBuffer: 8,
+      attribution: '&copy; OpenStreetMap &copy; CARTO'
+    });
+
+    var fallbackTileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       subdomains: ['a', 'b', 'c'],
       maxZoom: 19,
       maxNativeZoom: 19,
       detectRetina: false,
       updateWhenIdle: false,
       updateInterval: 80,
-      keepBuffer: 12,
+      keepBuffer: 8,
       attribution: '&copy; OpenStreetMap contributors'
     });
 
-    tileLayer.addTo(map);
+    primaryTileLayer.on('tileerror', function() {
+      tileErrorCount += 1;
+      if (!usingFallbackTiles && tileErrorCount >= 4) {
+        usingFallbackTiles = true;
+        try { map.removeLayer(primaryTileLayer); } catch (e) {}
+        fallbackTileLayer.addTo(map);
+      }
+    });
+
+    primaryTileLayer.addTo(map);
     reportLayerGroup = L.layerGroup().addTo(map);
+
+    var zoomHintEl = document.createElement('div');
+    zoomHintEl.id = 'zoom-hint';
+    zoomHintEl.style.cssText = 'position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:900;background:rgba(15,23,42,0.82);color:#ffffff;font-size:11px;font-weight:700;padding:5px 12px;border-radius:999px;pointer-events:none;white-space:nowrap;display:none;font-family:-apple-system,Roboto,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,0.2);';
+    zoomHintEl.textContent = 'Phóng to để xem các điểm hư hỏng';
+    document.body.appendChild(zoomHintEl);
+
+    function updateZoomHint(show) {
+      zoomHintEl.style.display = show ? 'block' : 'none';
+    }
 
     map.on('zoomend', function() {
       if (Array.isArray(lastReportsData) && lastReportsData.length > 0) {
         renderClusteredReports(lastReportsData, lastSelectedId);
+      } else {
+        updateZoomHint(false);
       }
     });
 
-    map.on('movestart', function() {
+    map.on('dragstart', function() {
+      isProgrammaticMove = false;
       isUserInteracting = true;
       if (window.ReactNativeWebView) {
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'PAN_DRAG' }));
       }
     });
 
+    map.on('zoomstart', function() {
+      if (!isProgrammaticMove) {
+        isUserInteracting = true;
+      }
+    });
+
     map.on('moveend', function() {
+      if (isProgrammaticMove) {
+        isProgrammaticMove = false;
+        isUserInteracting = false;
+        return;
+      }
       if (!isUserInteracting) return;
       isUserInteracting = false;
       var center = map.getCenter();
@@ -235,14 +284,14 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
     }
 
     function createClusterIcon(count, primaryColor, hasSelected) {
-      var outerSize = count >= 50 ? 56 : (count >= 10 ? 48 : 42);
-      var innerSize = count >= 50 ? 40 : (count >= 10 ? 34 : 30);
-      var fontSize = count >= 50 ? 13 : (count >= 10 ? 12 : 11);
+      var outerSize = count >= 100 ? 44 : (count >= 25 ? 40 : (count >= 10 ? 36 : 30));
+      var innerSize = count >= 100 ? 34 : (count >= 25 ? 30 : (count >= 10 ? 26 : 22));
       var label = count > 999 ? '999+' : String(count);
+      var fontSize = label.length >= 4 ? 9.5 : (label.length === 3 ? 10 : (count >= 10 ? 11 : 10.5));
       var haloBg = hexToRgba(primaryColor, hasSelected ? 0.34 : 0.24);
       var haloBorder = hasSelected ? '2px solid #1D4ED8' : '1.5px solid ' + hexToRgba(primaryColor, 0.38);
       var html = '<div class="custom-marker" style="width:' + outerSize + 'px;height:' + outerSize + 'px;border-radius:50%;background:' + haloBg + ';border:' + haloBorder + ';display:flex;align-items:center;justify-content:center;box-sizing:border-box;">' +
-        '<div style="width:' + innerSize + 'px;height:' + innerSize + 'px;border-radius:50%;background:' + primaryColor + ';border:2.5px solid #ffffff;box-shadow:0 5px 14px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;color:#ffffff;font-weight:900;font-size:' + fontSize + 'px;font-family:-apple-system,Roboto,sans-serif;box-sizing:border-box;">' +
+        '<div style="width:' + innerSize + 'px;height:' + innerSize + 'px;border-radius:50%;background:' + primaryColor + ';border:2px solid #ffffff;box-shadow:0 3px 10px rgba(15,23,42,0.28);display:flex;align-items:center;justify-content:center;color:#ffffff;font-weight:900;font-size:' + fontSize + 'px;line-height:1;font-family:-apple-system,Roboto,sans-serif;box-sizing:border-box;">' +
         label +
         '</div></div>';
       return L.divIcon({
@@ -380,7 +429,10 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
     function renderClusteredReports(reportsData, selectedId) {
       if (!reportLayerGroup) return;
       reportLayerGroup.clearLayers();
-      if (!Array.isArray(reportsData) || reportsData.length === 0) return;
+      if (!Array.isArray(reportsData) || reportsData.length === 0) {
+        updateZoomHint(false);
+        return;
+      }
 
       var validReports = [];
       for (var i = 0; i < reportsData.length; i++) {
@@ -389,9 +441,18 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
           validReports.push(r);
         }
       }
-      if (validReports.length === 0) return;
+      if (validReports.length === 0) {
+        updateZoomHint(false);
+        return;
+      }
 
       var zoom = map.getZoom();
+      if (zoom < MIN_VISIBLE_ZOOM) {
+        updateZoomHint(true);
+        return;
+      }
+      updateZoomHint(false);
+
       if (zoom >= DETAIL_ZOOM) {
         renderSpiderfiedPoints(validReports, selectedId);
         return;
@@ -495,6 +556,7 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
           var clusterMarker = L.marker([cl.lat, cl.lng], { icon: clusterIcon, zIndexOffset: hasSel ? 900 : 200 });
           (function(cLat, cLng, bMinLat, bMaxLat, bMinLng, bMaxLng) {
             clusterMarker.on('click', function() {
+              isProgrammaticMove = true;
               isUserInteracting = false;
               if (bMaxLat - bMinLat > 0.00025 || bMaxLng - bMinLng > 0.00025) {
                 map.fitBounds([[bMinLat, bMinLng], [bMaxLat, bMaxLng]], {
@@ -651,6 +713,7 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
         var provinceKey = String((payload.boundary && payload.boundary.province) || '') + ':' + payload.bbox.join(',');
         if (lastFittedProvinceKey !== provinceKey) {
           lastFittedProvinceKey = provinceKey;
+          isProgrammaticMove = true;
           isUserInteracting = false;
           map.fitBounds(b.pad(0.05), { animate: false });
         }
@@ -658,11 +721,17 @@ function generateMapHtml(initialRegion: MapRegion, initialZoom: number): string 
     };
 
     window.flyToRegion = function(lat, lng, zoom, duration) {
+      isProgrammaticMove = true;
       isUserInteracting = false;
       map.flyTo([lat, lng], zoom, { duration: (duration || 650) / 1000 });
     };
 
+    window.addEventListener('resize', function() {
+      try { map.invalidateSize(false); } catch (e) {}
+    });
+
     setTimeout(function() {
+      try { map.invalidateSize(false); } catch (e) {}
       isMapReady = true;
       if (window.ReactNativeWebView) {
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'MAP_READY' }));
@@ -692,19 +761,25 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
     ref,
   ) => {
     const webViewRef = useRef<WebView | null>(null);
+    const pendingRegionRef = useRef<{ region: MapRegion; duration: number } | null>(null);
+    const isMapReadyRef = useRef(false);
     const [isMapReady, setIsMapReady] = useState(false);
     const [mapLoadError, setMapLoadError] = useState<string | null>(null);
     const [webViewKey, setWebViewKey] = useState(0);
 
     const handleRetryMap = () => {
       setMapLoadError(null);
+      isMapReadyRef.current = false;
       setIsMapReady(false);
       setWebViewKey((prev) => prev + 1);
     };
 
     const initialZoom = useMemo(() => getZoomFromRegion(region), []);
     const htmlSource = useMemo(
-      () => ({ html: generateMapHtml(region, initialZoom) }),
+      () => ({
+        html: generateMapHtml(region, initialZoom),
+        baseUrl: 'https://admin.tuannguyenkiet0612.dpdns.org/',
+      }),
       [], // only compute once so WebView does not reload on region changes
     );
 
@@ -739,12 +814,29 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
         ) {
           return;
         }
+        if (!isMapReadyRef.current) {
+          pendingRegionRef.current = { region: nextRegion, duration };
+          return;
+        }
         const zoom = getZoomFromRegion(nextRegion);
         webViewRef.current?.injectJavaScript(
           `if (window.flyToRegion) { window.flyToRegion(${nextRegion.latitude}, ${nextRegion.longitude}, ${zoom}, ${duration}); } true;`,
         );
       },
     }));
+
+    // Flush any animateToRegion call queued before the WebView finished initializing
+    useEffect(() => {
+      isMapReadyRef.current = isMapReady;
+      if (isMapReady && pendingRegionRef.current) {
+        const { region: pendingRegion, duration } = pendingRegionRef.current;
+        pendingRegionRef.current = null;
+        const zoom = getZoomFromRegion(pendingRegion);
+        webViewRef.current?.injectJavaScript(
+          `if (window.flyToRegion) { window.flyToRegion(${pendingRegion.latitude}, ${pendingRegion.longitude}, ${zoom}, ${duration}); } true;`,
+        );
+      }
+    }, [isMapReady]);
 
     // Synchronize reports and selectedReportId to the Leaflet map
     useEffect(() => {
@@ -863,15 +955,27 @@ const RoadDamageMapView = forwardRef<RoadDamageMapHandle, RoadDamageMapViewProps
           bounces={false}
           overScrollMode="never"
           onMessage={handleMessage}
-          onError={() => {
+          onError={(syntheticEvent) => {
+            const url = syntheticEvent?.nativeEvent?.url ?? '';
+            if (isMapReadyRef.current || /tile|basemaps|favicon/i.test(url)) {
+              return;
+            }
+            isMapReadyRef.current = false;
             setIsMapReady(false);
             setMapLoadError('Không thể tải bản đồ. Vui lòng kiểm tra kết nối mạng và thử lại.');
           }}
-          onHttpError={() => {
+          onHttpError={(syntheticEvent) => {
+            const url = syntheticEvent?.nativeEvent?.url ?? '';
+            // Ignore subresource HTTP errors (single tile 404/429, favicon.ico, etc.) so map stays usable
+            if (isMapReadyRef.current || !url || /tile|basemaps|openstreetmap|favicon/i.test(url)) {
+              return;
+            }
+            isMapReadyRef.current = false;
             setIsMapReady(false);
             setMapLoadError('Dịch vụ bản đồ tạm thời phản hồi lỗi. Vui lòng thử tải lại.');
           }}
           onRenderProcessGone={() => {
+            isMapReadyRef.current = false;
             setIsMapReady(false);
             setMapLoadError('Tiến trình hiển thị bản đồ bị gián đoạn. Bấm thử lại để khôi phục.');
           }}

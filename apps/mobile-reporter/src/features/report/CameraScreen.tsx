@@ -1,9 +1,10 @@
+import { useFocusEffect } from '@react-navigation/native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { File as ExpoFile } from 'expo-file-system';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as Location from 'expo-location';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { ActivityIndicator, Alert, AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -31,17 +32,31 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
   const cameraRef = useRef<CameraView | null>(null);
   const isMountedRef = useRef(true);
   const captureLockRef = useRef(false);
+  const locationWatchSubRef = useRef<Location.LocationSubscription | null>(null);
+  const gpsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const gpsSessionIdRef = useRef(0);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [gps, setGps] = useState<GpsLocation | null>(null);
+  const [gpsAccuracyHint, setGpsAccuracyHint] = useState<number | null>(null);
   const [gpsError, setGpsError] = useState('');
   const [isGettingGps, setIsGettingGps] = useState(true);
   const [isCapturing, setIsCapturing] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [restrictedWarning, setRestrictedWarning] = useState('');
 
+  const stopGpsWatch = () => {
+    if (gpsTimeoutRef.current) {
+      clearTimeout(gpsTimeoutRef.current);
+      gpsTimeoutRef.current = null;
+    }
+    if (locationWatchSubRef.current) {
+      locationWatchSubRef.current.remove();
+      locationWatchSubRef.current = null;
+    }
+  };
+
   useEffect(() => {
     isMountedRef.current = true;
-    requestGpsLocation();
 
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active' && isMountedRef.current) {
@@ -52,9 +67,19 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
 
     return () => {
       isMountedRef.current = false;
+      stopGpsWatch();
       appStateSub.remove();
     };
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void requestGpsLocation();
+      return () => {
+        stopGpsWatch();
+      };
+    }, []),
+  );
 
   useEffect(() => {
     if (!gps) {
@@ -90,9 +115,74 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
     };
   }, [gps?.latitude, gps?.longitude]);
 
+  function applyLocationSample(location: Location.LocationObject, sessionId: number) {
+    if (!isMountedRef.current || sessionId !== gpsSessionIdRef.current) {
+      return;
+    }
+
+    if (location.mocked) {
+      setGps(null);
+      setGpsAccuracyHint(null);
+      setIsGettingGps(false);
+      setGpsError(
+        'Phát hiện thiết bị đang bật định vị giả lập (Mock Location). Vui lòng tắt để tiếp tục phản ánh.',
+      );
+      return;
+    }
+
+    const latitude = location.coords.latitude;
+    const longitude = location.coords.longitude;
+    const accuracy = normalizeGpsAccuracy(location.coords.accuracy) ?? 0;
+    const altitude = location.coords.altitude ?? null;
+    const heading = location.coords.heading ?? null;
+
+    if (latitude === 0 && longitude === 0) {
+      setGps(null);
+      setGpsAccuracyHint(null);
+      setGpsError(
+        'Thiết bị đang trả về vị trí 0,0. Vui lòng di chuyển đến vị trí thực tế và thử lại.',
+      );
+      return;
+    }
+
+    if (!isValidGpsCoordinates(latitude, longitude)) {
+      return;
+    }
+
+    if (!Number.isFinite(accuracy) || accuracy <= 0) {
+      return;
+    }
+
+    if (accuracy > MAX_GPS_ACCURACY_METERS) {
+      setGpsAccuracyHint(Math.round(accuracy));
+      setGpsError('');
+      return;
+    }
+
+    if (gpsTimeoutRef.current) {
+      clearTimeout(gpsTimeoutRef.current);
+      gpsTimeoutRef.current = null;
+    }
+    setGpsAccuracyHint(null);
+    setGpsError('');
+    setIsGettingGps(false);
+    setGps({
+      latitude,
+      longitude,
+      accuracy,
+      altitude,
+      heading,
+      capturedAt: new Date(location.timestamp || Date.now()).toISOString(),
+      source: 'camera_gps',
+    });
+  }
+
   async function requestGpsLocation() {
+    const sessionId = ++gpsSessionIdRef.current;
+    stopGpsWatch();
     setIsGettingGps(true);
     setGpsError('');
+    setGpsAccuracyHint(null);
 
     try {
       const readiness = await ensureLocationReady({
@@ -100,87 +190,71 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
         promptAlert: true,
       });
 
+      if (!isMountedRef.current || sessionId !== gpsSessionIdRef.current) {
+        return;
+      }
+
       if (!readiness.permissionGranted) {
-        if (!isMountedRef.current) {
-          return;
-        }
         setGps(null);
+        setIsGettingGps(false);
         setGpsError('Ứng dụng cần quyền vị trí để ghi nhận nơi xảy ra hư hỏng.');
         return;
       }
 
       if (!readiness.servicesEnabled) {
-        if (!isMountedRef.current) {
-          return;
-        }
         setGps(null);
+        setIsGettingGps(false);
         setGpsError('Vui lòng bật định vị GPS trên thiết bị để chụp ảnh hiện trường.');
         return;
       }
 
-      const location = await Location.getCurrentPositionAsync({
+      // Timeout 12s nếu vẫn chưa khóa được GPS đạt ≤ ±20m thì hiện thông báo hướng dẫn
+      gpsTimeoutRef.current = setTimeout(() => {
+        if (!isMountedRef.current || sessionId !== gpsSessionIdRef.current) {
+          return;
+        }
+        setGps((currentGps) => {
+          if (!currentGps) {
+            setIsGettingGps(false);
+            setGpsError(
+              `Tín hiệu GPS chưa đạt độ chính xác ≤ ±${MAX_GPS_ACCURACY_METERS}m. Vui lòng di chuyển ra nơi thoáng hoặc bấm "Lấy lại vị trí".`,
+            );
+          }
+          return currentGps;
+        });
+      }, 12_000);
+
+      // Theo dõi GPS liên tục để tự động hội tụ xuống ≤ ±20m và cập nhật theo di chuyển
+      const sub = await Location.watchPositionAsync(
+        {
+          accuracy: Location.Accuracy.BestForNavigation,
+          timeInterval: 1000,
+          distanceInterval: 1,
+        },
+        (loc) => applyLocationSample(loc, sessionId),
+      );
+
+      if (!isMountedRef.current || sessionId !== gpsSessionIdRef.current) {
+        sub.remove();
+        return;
+      }
+      locationWatchSubRef.current = sub;
+
+      // Đồng thời gọi 1 lần getCurrentPositionAsync để nhận mẫu đầu nhanh hơn trên một số máy Android
+      void Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.High,
-      });
-
-      if (!isMountedRef.current) {
-        return;
-      }
-
-      if (location.mocked) {
-        setGps(null);
-        setGpsError('Phát hiện thiết bị đang bật định vị giả lập (Mock Location). Vui lòng tắt để tiếp tục phản ánh.');
-        return;
-      }
-
-      const latitude = location.coords.latitude;
-      const longitude = location.coords.longitude;
-      const accuracy = normalizeGpsAccuracy(location.coords.accuracy) ?? 0;
-      const altitude = location.coords.altitude ?? null;
-      const heading = location.coords.heading ?? null;
-
-      if (latitude === 0 && longitude === 0) {
-        setGps(null);
-        setGpsError('Thiết bị đang trả về vị trí 0,0. Vui lòng di chuyển đến vị trí thực tế và thử lại.');
-        return;
-      }
-
-      if (!isValidGpsCoordinates(latitude, longitude)) {
-        setGps(null);
-        setGpsError('Không đọc được vị trí hợp lệ. Vui lòng thử lại.');
-        return;
-      }
-
-      if (!Number.isFinite(accuracy) || accuracy <= 0) {
-        setGps(null);
-        setGpsError('Không đọc được độ chính xác vị trí. Vui lòng thử lại.');
-        return;
-      }
-
-      if (accuracy > MAX_GPS_ACCURACY_METERS) {
-        setGps(null);
-        setGpsError(`Độ chính xác vị trí hiện tại là ±${accuracy}m, vượt mức cho phép ±${MAX_GPS_ACCURACY_METERS}m.`);
-        return;
-      }
-
-      setGps({
-        latitude,
-        longitude,
-        accuracy,
-        altitude,
-        heading,
-        capturedAt: new Date(location.timestamp || Date.now()).toISOString(),
-        source: 'camera_gps',
-      });
+      })
+        .then((loc) => applyLocationSample(loc, sessionId))
+        .catch(() => {
+          // watchPositionAsync vẫn tiếp tục lắng nghe
+        });
     } catch {
-      if (!isMountedRef.current) {
+      if (!isMountedRef.current || sessionId !== gpsSessionIdRef.current) {
         return;
       }
       setGps(null);
+      setIsGettingGps(false);
       setGpsError('Không lấy được vị trí hiện tại. Vui lòng bật định vị và thử lại.');
-    } finally {
-      if (isMountedRef.current) {
-        setIsGettingGps(false);
-      }
     }
   }
 
@@ -269,7 +343,7 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
         !Number.isFinite(existingGpsAgeMs) ||
         existingGpsAgeMs > 10_000 ||
         !Number.isFinite(gps.accuracy) ||
-        gps.accuracy > 20;
+        gps.accuracy > MAX_GPS_ACCURACY_METERS;
 
       if (shouldRefreshGps) {
         try {
@@ -476,6 +550,8 @@ export default function CameraScreen({ navigation }: CameraScreenProps) {
                           ? ` (±${Math.round(gps.accuracy)}m)`
                           : ''
                       }`
+                    : gpsAccuracyHint
+                    ? `Đang ổn định GPS (±${gpsAccuracyHint}m → ≤±${MAX_GPS_ACCURACY_METERS}m)...`
                     : isGettingGps
                     ? 'Đang lấy vị trí GPS...'
                     : 'Chưa xác định vị trí'}

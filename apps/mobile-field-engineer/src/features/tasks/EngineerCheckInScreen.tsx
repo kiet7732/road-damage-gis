@@ -41,13 +41,22 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
   const taskRef = useRef<EngineerTask | null>(null);
   const locationRequestIdRef = useRef(0);
   const livePositionCapturedAtRef = useRef<number>(0);
+  const locationWatchSubRef = useRef<Location.LocationSubscription | null>(null);
+
+  const stopLocationWatch = useCallback(() => {
+    if (locationWatchSubRef.current) {
+      locationWatchSubRef.current.remove();
+      locationWatchSubRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      stopLocationWatch();
     };
-  }, []);
+  }, [stopLocationWatch]);
 
   const refreshCurrentLocation = useCallback(
     async (taskSnapshot?: EngineerTask | null) => {
@@ -88,12 +97,55 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
           );
         }
 
+        // Bật theo dõi GPS realtime để radar tự hội tụ xuống ≤ ±20m và cập nhật khoảng cách liên tục
+        stopLocationWatch();
+        try {
+          const sub = await Location.watchPositionAsync(
+            {
+              accuracy: Location.Accuracy.BestForNavigation,
+              timeInterval: 1000,
+              distanceInterval: 1,
+            },
+            (watchLoc) => {
+              const latestTask = taskRef.current || activeTask;
+              if (!isMountedRef.current || !latestTask) return;
+              if (
+                watchLoc?.coords &&
+                isValidGpsCoordinates(watchLoc.coords.latitude, watchLoc.coords.longitude)
+              ) {
+                livePositionCapturedAtRef.current =
+                  typeof watchLoc.timestamp === 'number' && Number.isFinite(watchLoc.timestamp)
+                    ? watchLoc.timestamp
+                    : Date.now();
+                setError('');
+                setLivePosition(
+                  buildLivePositionState(watchLoc.coords, Boolean(watchLoc.mocked), latestTask.gps),
+                );
+              }
+            },
+          );
+          if (!isMountedRef.current || requestId !== locationRequestIdRef.current) {
+            sub.remove();
+            return;
+          }
+          locationWatchSubRef.current = sub;
+        } catch {
+          // Tiếp tục fallback sang getCurrentPositionAsync bên dưới
+        }
+
+        let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
         const location = await Promise.race([
           Location.getCurrentPositionAsync({
             accuracy: Location.Accuracy.High,
           }),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
-        ]);
+          new Promise<null>((resolve) => {
+            timeoutHandle = setTimeout(() => resolve(null), 8000);
+          }),
+        ]).finally(() => {
+          if (timeoutHandle) {
+            clearTimeout(timeoutHandle);
+          }
+        });
 
         if (!isMountedRef.current || requestId !== locationRequestIdRef.current) return;
 
@@ -111,7 +163,7 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
           );
         } else if (!hasUsablePosition) {
           setError(
-            'Hết thời gian chờ tín hiệu GPS (4 giây). Vui lòng di chuyển ra khu vực thoáng và bấm "Cập nhật GPS" để thử lại.',
+            'Hết thời gian chờ tín hiệu GPS (8 giây). Vui lòng di chuyển ra khu vực thoáng và bấm "Cập nhật GPS" để thử lại.',
           );
         }
       } catch (locationError) {
@@ -161,7 +213,10 @@ export default function EngineerCheckInScreen({ route, navigation }: Props) {
   useFocusEffect(
     useCallback(() => {
       void loadTask();
-    }, [loadTask]),
+      return () => {
+        stopLocationWatch();
+      };
+    }, [loadTask, stopLocationWatch]),
   );
 
   const handleCheckIn = async () => {

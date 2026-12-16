@@ -1,6 +1,10 @@
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { engineerColors, engineerRadius, engineerSpacing } from '../../../styles/engineerTheme';
-import type { LivePositionState } from '../utils/engineerCheckInUtils';
+import {
+  DISTANCE_OK_METERS,
+  MAX_GPS_ACCURACY_METERS,
+  type LivePositionState,
+} from '../utils/engineerCheckInUtils';
 
 type CheckInRadarCardProps = {
   livePosition: LivePositionState | null;
@@ -52,10 +56,10 @@ export default function CheckInRadarCard({
           : livePosition.isMocked
             ? '⛔ PHÁT HIỆN ĐỊNH VỊ GIẢ LẬP (MOCK LOCATION)'
             : livePosition.quality === 'valid'
-              ? '🎯 ĐÃ TRONG BÁN KÍNH HỢP LỆ (≤ 30M)'
-              : livePosition.distanceMeters <= 30 && livePosition.accuracy > 25
-                ? `⚠️ SAI SỐ GPS QUÁ LỚN (±${Math.round(livePosition.accuracy)}M > 25M)`
-                : `⛔ NGOÀI BÁN KÍNH CHO PHÉP (${Math.round(livePosition.distanceMeters)}M > 30M)`}
+              ? `🎯 ĐÃ TRONG BÁN KÍNH HỢP LỆ (≤ ${DISTANCE_OK_METERS}M)`
+              : livePosition.distanceMeters <= DISTANCE_OK_METERS && livePosition.accuracy > MAX_GPS_ACCURACY_METERS
+                ? `⚠️ SAI SỐ GPS QUÁ LỚN (±${Math.round(livePosition.accuracy)}M > ${MAX_GPS_ACCURACY_METERS}M)`
+                : `⛔ NGOÀI BÁN KÍNH CHO PHÉP (${Math.round(livePosition.distanceMeters)}M > ${DISTANCE_OK_METERS}M)`}
       </Text>
     </View>
   );

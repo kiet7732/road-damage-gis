@@ -176,7 +176,7 @@ export default function ReportDetailPage() {
           const reason = rejectReason === 'mock_location_detected'
             ? 'Phát hiện vị trí giả lập'
             : rejectReason === 'accuracy_too_low'
-            ? 'Độ chính xác GPS vượt ngưỡng ±25m'
+            ? 'Độ chính xác GPS vượt ngưỡng ±20m'
             : rejectReason === 'stale_gps_timestamp'
             ? 'Tọa độ GPS đã quá cũ (> 120s)'
             : 'Vượt quá bán kính 30m';

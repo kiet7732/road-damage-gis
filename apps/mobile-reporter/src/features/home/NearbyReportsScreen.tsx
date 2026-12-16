@@ -62,6 +62,7 @@ export default function NearbyReportsScreen({
         const userLocation = await getOrLoadUserLocation({
           requestPermission: true,
           promptAlert: true,
+          forceRefresh: mode === 'refresh',
         });
 
         if (!userLocation) {

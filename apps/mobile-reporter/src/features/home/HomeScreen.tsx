@@ -46,7 +46,10 @@ export default function HomeScreen({ navigation }: HomeScreenProps) {
   });
   const nearbyReportState = useAsyncData(
     useCallback(async () => {
-      const userLocation = await getOrLoadUserLocation({ requestPermission: true });
+      const userLocation = await getOrLoadUserLocation({
+        requestPermission: true,
+        forceRefresh: true,
+      });
 
       if (!userLocation) {
         throw new Error('Chưa lấy được vị trí hiện tại. Vui lòng cấp quyền vị trí và bật GPS.');

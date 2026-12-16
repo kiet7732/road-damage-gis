@@ -214,21 +214,25 @@ export default function MapScreen({ navigation }: MapScreenProps) {
   }, [reports, selectedReport]);
 
   const lastLocationLoadedAtRef = useRef<number>(0);
+  const hasAnimatedToUserRef = useRef<boolean>(Boolean(initialCachedLocation));
+  const hasUserPannedRef = useRef<boolean>(false);
 
   const loadCurrentLocation = useCallback(
     async (force = false) => {
       const now = Date.now();
-      if (!force && lastLocationLoadedAtRef.current > 0 && now - lastLocationLoadedAtRef.current < 60_000) {
+      if (!force && lastLocationLoadedAtRef.current > 0 && now - lastLocationLoadedAtRef.current < 30_000) {
         return;
       }
 
       setIsLoadingLocation(true);
       setLocationError('');
 
+      let gotValidPositionThisRun = false;
+
       try {
         const readiness = await ensureLocationReady({
           requestPermission: true,
-          promptAlert: true,
+          promptAlert: force,
         });
 
         if (!readiness.permissionGranted) {
@@ -237,7 +241,7 @@ export default function MapScreen({ navigation }: MapScreenProps) {
           }
 
           setLocationError('Ứng dụng cần quyền vị trí để hiển thị khu vực xung quanh bạn.');
-          if (!isSameRegion(currentRegionRef.current, DEFAULT_REGION)) {
+          if (!userLocationRef.current && !isSameRegion(currentRegionRef.current, DEFAULT_REGION)) {
             currentRegionRef.current = DEFAULT_REGION;
             setCurrentRegion(DEFAULT_REGION);
           }
@@ -250,7 +254,7 @@ export default function MapScreen({ navigation }: MapScreenProps) {
           }
 
           setLocationError('Thiết bị chưa bật định vị GPS. Vui lòng bật định vị rồi thử lại.');
-          if (!isSameRegion(currentRegionRef.current, DEFAULT_REGION)) {
+          if (!userLocationRef.current && !isSameRegion(currentRegionRef.current, DEFAULT_REGION)) {
             currentRegionRef.current = DEFAULT_REGION;
             setCurrentRegion(DEFAULT_REGION);
           }
@@ -258,8 +262,21 @@ export default function MapScreen({ navigation }: MapScreenProps) {
         }
 
         const lastKnownLocation = await Location.getLastKnownPositionAsync().catch(() => null);
+        const lastKnownAgeMs =
+          typeof lastKnownLocation?.timestamp === 'number'
+            ? Date.now() - lastKnownLocation.timestamp
+            : Number.POSITIVE_INFINITY;
 
-        if (lastKnownLocation && isMountedRef.current) {
+        if (
+          lastKnownLocation?.coords &&
+          Number.isFinite(lastKnownLocation.coords.latitude) &&
+          Number.isFinite(lastKnownLocation.coords.longitude) &&
+          !(lastKnownLocation.coords.latitude === 0 && lastKnownLocation.coords.longitude === 0) &&
+          lastKnownAgeMs >= -30_000 &&
+          lastKnownAgeMs <= 120_000 &&
+          isMountedRef.current
+        ) {
+          gotValidPositionThisRun = true;
           const quickRegion: MapRegion = {
             latitude: lastKnownLocation.coords.latitude,
             longitude: lastKnownLocation.coords.longitude,
@@ -274,9 +291,13 @@ export default function MapScreen({ navigation }: MapScreenProps) {
           setUserLocation(quickUserLocation);
           setCachedUserLocation(quickUserLocation);
 
-          if (!isSameRegion(currentRegionRef.current, quickRegion)) {
-            currentRegionRef.current = quickRegion;
-            setCurrentRegion(quickRegion);
+          if (force || (!hasAnimatedToUserRef.current && !hasUserPannedRef.current)) {
+            hasAnimatedToUserRef.current = true;
+            if (!isSameRegion(currentRegionRef.current, quickRegion)) {
+              currentRegionRef.current = quickRegion;
+              setCurrentRegion(quickRegion);
+            }
+            mapRef.current?.animateToRegion(quickRegion, 550);
           }
         }
 
@@ -292,6 +313,15 @@ export default function MapScreen({ navigation }: MapScreenProps) {
           return;
         }
 
+        if (
+          !Number.isFinite(location.coords.latitude) ||
+          !Number.isFinite(location.coords.longitude) ||
+          (location.coords.latitude === 0 && location.coords.longitude === 0)
+        ) {
+          throw new Error('Tọa độ GPS không hợp lệ.');
+        }
+
+        gotValidPositionThisRun = true;
         const nextRegion: MapRegion = {
           latitude: location.coords.latitude,
           longitude: location.coords.longitude,
@@ -307,19 +337,27 @@ export default function MapScreen({ navigation }: MapScreenProps) {
         setCachedUserLocation(nextUserLocation);
         lastLocationLoadedAtRef.current = Date.now();
 
-        if (!isSameRegion(currentRegionRef.current, nextRegion)) {
-          currentRegionRef.current = nextRegion;
-          setCurrentRegion(nextRegion);
+        if (force || !hasAnimatedToUserRef.current || !hasUserPannedRef.current) {
+          hasAnimatedToUserRef.current = true;
+          if (!isSameRegion(currentRegionRef.current, nextRegion)) {
+            currentRegionRef.current = nextRegion;
+            setCurrentRegion(nextRegion);
+          }
+          mapRef.current?.animateToRegion(nextRegion, 650);
         }
       } catch {
         if (!isMountedRef.current) {
           return;
         }
 
-        setLocationError('Không lấy được vị trí hiện tại. Hãy bật định vị rồi thử lại.');
-        if (!isSameRegion(currentRegionRef.current, DEFAULT_REGION)) {
-          currentRegionRef.current = DEFAULT_REGION;
-          setCurrentRegion(DEFAULT_REGION);
+        if (!gotValidPositionThisRun && !userLocationRef.current) {
+          setLocationError('Không lấy được vị trí hiện tại. Hãy bật định vị rồi thử lại.');
+          if (!isSameRegion(currentRegionRef.current, DEFAULT_REGION)) {
+            currentRegionRef.current = DEFAULT_REGION;
+            setCurrentRegion(DEFAULT_REGION);
+          }
+        } else if (force && !gotValidPositionThisRun) {
+          setLocationError('Không cập nhật được GPS mới. Đang hiển thị vị trí gần nhất.');
         }
       } finally {
         if (isMountedRef.current) {
@@ -379,25 +417,20 @@ export default function MapScreen({ navigation }: MapScreenProps) {
   };
 
   const handleFocusCurrentLocation = () => {
-    if (locationError || userLocationRef.current == null) {
-      loadCurrentLocation(true);
-      return;
+    hasUserPannedRef.current = false;
+
+    if (userLocationRef.current != null) {
+      const focusRegion = {
+        latitude: userLocationRef.current.latitude,
+        longitude: userLocationRef.current.longitude,
+        ...USER_REGION_DELTA,
+      };
+      currentRegionRef.current = focusRegion;
+      setCurrentRegion(focusRegion);
+      mapRef.current?.animateToRegion(focusRegion, 550);
     }
 
-    if (userLocationRef.current == null) {
-      loadCurrentLocation();
-      return;
-    }
-
-    const focusRegion = {
-      latitude: userLocationRef.current.latitude,
-      longitude: userLocationRef.current.longitude,
-      ...USER_REGION_DELTA,
-    };
-
-    currentRegionRef.current = focusRegion;
-    setCurrentRegion(focusRegion);
-    mapRef.current?.animateToRegion(focusRegion, 650);
+    void loadCurrentLocation(true);
   };
 
   const handleSelectReport = useCallback((report: Report) => {
@@ -426,11 +459,12 @@ export default function MapScreen({ navigation }: MapScreenProps) {
           restrictions={activeRestrictions}
           region={currentRegion}
           selectedReportId={selectedReport?.id ?? null}
-          showsUserLocation={!locationError}
+          showsUserLocation={Boolean(userLocation)}
           userLocation={userLocation}
           onRegionChangeComplete={handleRegionChangeComplete}
           onSelectReport={handleSelectReport}
           onMapPanDrag={() => {
+            hasUserPannedRef.current = true;
             if (isFilterOpen) {
               setIsFilterOpen(false);
             }

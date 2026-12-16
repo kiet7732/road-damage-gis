@@ -7,6 +7,24 @@ export type CachedUserLocation = {
 };
 
 const MAX_LAST_KNOWN_AGE_MS = 120_000;
+const USER_LOCATION_CACHE_TTL_MS = 30_000;
+
+const raceWithTimeout = async <T,>(
+  promise: Promise<T>,
+  timeoutMs: number,
+): Promise<T | null> => {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise.catch(() => null), timeoutPromise]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+};
 
 export const isValidGpsCoordinates = (
   latitude: unknown,
@@ -33,6 +51,7 @@ export const normalizeGpsAccuracy = (rawAccuracy: unknown): number | null => {
 };
 
 let cachedUserLocation: CachedUserLocation | null = null;
+let cachedUserLocationAt = 0;
 let preloadPromise: Promise<CachedUserLocation | null> | null = null;
 
 const toCachedUserLocation = (
@@ -58,6 +77,7 @@ export const getCachedUserLocation = (): CachedUserLocation | null => cachedUser
 
 export const setCachedUserLocation = (location: CachedUserLocation | null): void => {
   cachedUserLocation = location;
+  cachedUserLocationAt = location ? Date.now() : 0;
 };
 
 export interface LocationReadiness {
@@ -69,6 +89,7 @@ export interface LocationReadiness {
 export interface EnsureLocationOptions {
   requestPermission?: boolean;
   promptAlert?: boolean;
+  forceRefresh?: boolean;
 }
 
 /**
@@ -164,11 +185,11 @@ export const ensureLocationReady = async (
 export const preloadUserLocation = async (
   options: EnsureLocationOptions = {},
 ): Promise<CachedUserLocation | null> => {
-  if (preloadPromise) {
+  if (preloadPromise && !options.forceRefresh) {
     return preloadPromise;
   }
 
-  preloadPromise = (async () => {
+  const currentPromise = (async () => {
     try {
       const readiness = await ensureLocationReady({
         requestPermission: options.requestPermission ?? true,
@@ -179,43 +200,59 @@ export const preloadUserLocation = async (
         return cachedUserLocation;
       }
 
-      // Lấy nhanh vị trí lưu gần nhất (nếu có)
+      // Nếu yêu cầu làm mới trực tiếp (forceRefresh), ưu tiên lấy vị trí GPS thực tế trước
+      if (options.forceRefresh && readiness.servicesEnabled) {
+        const freshPos = await raceWithTimeout(
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+          5000,
+        );
+        const mappedFresh = toCachedUserLocation(freshPos);
+        if (mappedFresh) {
+          setCachedUserLocation(mappedFresh);
+          return mappedFresh;
+        }
+      }
+
+      // Lấy nhanh vị trí lưu gần nhất (chỉ chấp nhận trong ngưỡng MAX_LAST_KNOWN_AGE_MS)
       const lastKnownLocation = await Location.getLastKnownPositionAsync().catch(() => null);
-      const mappedLastKnownLocation = toCachedUserLocation(lastKnownLocation);
+      const lastKnownAgeMs =
+        typeof lastKnownLocation?.timestamp === 'number'
+          ? Date.now() - lastKnownLocation.timestamp
+          : Number.POSITIVE_INFINITY;
+      const mappedLastKnownLocation =
+        lastKnownAgeMs >= -30_000 && lastKnownAgeMs <= MAX_LAST_KNOWN_AGE_MS
+          ? toCachedUserLocation(lastKnownLocation)
+          : null;
 
       if (mappedLastKnownLocation) {
-        cachedUserLocation = mappedLastKnownLocation;
+        setCachedUserLocation(mappedLastKnownLocation);
 
-        // Trả về ngay lập tức để màn hình chính tải xong tức thì, không bị khựng chờ 3 giây!
-        // Vị trí GPS cập nhật sẽ chạy ngầm không gây nghẽn UI:
+        // Trả về ngay để UI không bị khựng, đồng thời cập nhật GPS mới ngầm
         if (readiness.servicesEnabled) {
           void (async () => {
-            try {
-              const freshPos = await Promise.race([
-                Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
-                new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
-              ]);
-              const mapped = toCachedUserLocation(freshPos);
-              if (mapped) {
-                cachedUserLocation = mapped;
-              }
-            } catch {}
+            const freshPos = await raceWithTimeout(
+              Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+              5000,
+            );
+            const mapped = toCachedUserLocation(freshPos);
+            if (mapped) {
+              setCachedUserLocation(mapped);
+            }
           })();
         }
 
         return cachedUserLocation;
       }
 
-      // Nếu máy chưa từng lưu vị trí trước đó: Lấy nhanh vị trí mạng/WiFi (~300ms)
+      // Nếu máy chưa có vị trí gần đây: lấy nhanh vị trí Balanced/Low
       if (readiness.servicesEnabled) {
-        const freshPos = await Promise.race([
-          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Low }),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
-        ]).catch(() => null);
-
+        const freshPos = await raceWithTimeout(
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+          4000,
+        );
         const mapped = toCachedUserLocation(freshPos);
         if (mapped) {
-          cachedUserLocation = mapped;
+          setCachedUserLocation(mapped);
         }
       }
 
@@ -223,17 +260,25 @@ export const preloadUserLocation = async (
     } catch {
       return cachedUserLocation;
     } finally {
-      preloadPromise = null;
+      if (preloadPromise === currentPromise) {
+        preloadPromise = null;
+      }
     }
   })();
 
-  return preloadPromise;
+  preloadPromise = currentPromise;
+  return currentPromise;
 };
 
 export const getOrLoadUserLocation = async (
   options: EnsureLocationOptions = {},
 ): Promise<CachedUserLocation | null> => {
-  if (cachedUserLocation) {
+  const isCacheFresh =
+    cachedUserLocation !== null &&
+    cachedUserLocationAt > 0 &&
+    Date.now() - cachedUserLocationAt < USER_LOCATION_CACHE_TTL_MS;
+
+  if (isCacheFresh && !options.forceRefresh) {
     return cachedUserLocation;
   }
 
@@ -260,10 +305,10 @@ export const getDeviceCurrentLocation = async (
     throw new Error('Vui lòng bật định vị GPS của thiết bị để xác thực hiện trường.');
   }
 
-  const locationPromise = Location.getCurrentPositionAsync({ accuracy });
-  const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs));
-
-  const location = await Promise.race([locationPromise, timeoutPromise]).catch(() => null);
+  const location = await raceWithTimeout(
+    Location.getCurrentPositionAsync({ accuracy }),
+    timeoutMs,
+  );
   if (location?.coords && isValidGpsCoordinates(location.coords.latitude, location.coords.longitude)) {
     return {
       latitude: location.coords.latitude,
@@ -281,7 +326,7 @@ export const getDeviceCurrentLocation = async (
   if (
     lastKnown?.coords &&
     isValidGpsCoordinates(lastKnown.coords.latitude, lastKnown.coords.longitude) &&
-    lastKnownAgeMs >= 0 &&
+    lastKnownAgeMs >= -30_000 &&
     lastKnownAgeMs <= MAX_LAST_KNOWN_AGE_MS
   ) {
     return {

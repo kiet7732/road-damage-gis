@@ -203,14 +203,17 @@ export default function EngineerMapScreen({ navigation }: Props) {
   }, []);
 
   const handleFocusCurrentLocation = useCallback(async () => {
-    let loc = userLocation;
-    if (!loc) {
-      loc = await getOrLoadUserLocation();
-      if (!isMountedRef.current) return;
-      if (loc) {
-        setUserLocation(loc);
-        setCachedUserLocation(loc);
-      }
+    const freshLoc = await getOrLoadUserLocation({
+      requestPermission: true,
+      promptAlert: true,
+      forceRefresh: true,
+    });
+    if (!isMountedRef.current) return;
+
+    const loc = freshLoc ?? userLocation;
+    if (freshLoc) {
+      setUserLocation(freshLoc);
+      setCachedUserLocation(freshLoc);
     }
 
     if (!loc) {

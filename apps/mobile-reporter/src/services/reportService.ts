@@ -138,7 +138,7 @@ type NearbyReportLookupOptions = {
 };
 
 export const MAX_REPORT_IMAGE_DIMENSION = 1600;
-export const MAX_GPS_ACCURACY_METERS = 80;
+export const MAX_GPS_ACCURACY_METERS = 20;
 export const MAX_REPORT_NOTE_LENGTH = 500;
 export const DEFAULT_NEARBY_REPORT_RADIUS_METERS = 250;
 

@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     upload_dir: str = Field(default="./uploads/reports", alias="BACKEND_UPLOAD_DIR")
     max_upload_size_mb: int = Field(default=15, alias="BACKEND_MAX_UPLOAD_SIZE_MB")
     max_ai_image_dimension: int = Field(default=1600, alias="BACKEND_MAX_AI_IMAGE_DIMENSION")
-    max_gps_accuracy_meters: int = Field(default=80, alias="BACKEND_MAX_GPS_ACCURACY_METERS")
+    max_gps_accuracy_meters: int = Field(default=20, alias="BACKEND_MAX_GPS_ACCURACY_METERS")
     max_note_length: int = Field(default=500, alias="BACKEND_MAX_NOTE_LENGTH")
     ai_service_url: str = Field(default="http://localhost:8001", alias="AI_SERVICE_URL")
     ai_detect_endpoint: str = Field(default="/api/ai/detect-road-damage", alias="AI_DETECT_ENDPOINT")

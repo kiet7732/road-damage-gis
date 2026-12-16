@@ -55,30 +55,32 @@ export default function EngineerCameraView({
 
   useEffect(() => {
     isMountedRef.current = true;
+    if (!visible) {
+      return () => {
+        isMountedRef.current = false;
+      };
+    }
 
+    let cancelled = false;
     void (async () => {
       try {
         const { status } = await Location.getForegroundPermissionsAsync();
-        if (status === 'granted') {
+        if (status === 'granted' && !cancelled) {
           const loc = await Location.getCurrentPositionAsync({
             accuracy: Location.Accuracy.High,
           });
+          if (cancelled || !isMountedRef.current) return;
           if (loc.mocked) {
-            if (isMountedRef.current) {
-              setCameraError(
-                'Phát hiện thiết bị đang bật vị trí giả lập (Mock Location). Vui lòng tắt giả lập GPS trước khi chụp ảnh đối chứng.',
-              );
-            }
+            setCameraError(
+              'Phát hiện thiết bị đang bật vị trí giả lập (Mock Location). Vui lòng tắt giả lập GPS trước khi chụp ảnh đối chứng.',
+            );
             return;
           }
-          if (
-            isMountedRef.current &&
-            isValidGpsCoordinates(loc.coords.latitude, loc.coords.longitude)
-          ) {
+          if (isValidGpsCoordinates(loc.coords.latitude, loc.coords.longitude)) {
             setCurrentGps({
               latitude: loc.coords.latitude,
               longitude: loc.coords.longitude,
-              accuracy: normalizeGpsAccuracy(loc.coords.accuracy) ?? 5,
+              accuracy: normalizeGpsAccuracy(loc.coords.accuracy) ?? 0,
               altitude: loc.coords.altitude ?? null,
               heading: loc.coords.heading ?? null,
             });
@@ -90,9 +92,10 @@ export default function EngineerCameraView({
     })();
 
     return () => {
+      cancelled = true;
       isMountedRef.current = false;
     };
-  }, []);
+  }, [visible]);
 
   async function handleSnapPhoto() {
     if (isCapturing) return;
@@ -164,7 +167,7 @@ export default function EngineerCameraView({
             deviceGps = {
               latitude: loc.coords.latitude,
               longitude: loc.coords.longitude,
-              accuracy: normalizeGpsAccuracy(loc.coords.accuracy) ?? 5,
+              accuracy: normalizeGpsAccuracy(loc.coords.accuracy) ?? 0,
               altitude: loc.coords.altitude ?? null,
               heading: loc.coords.heading ?? null,
             };
@@ -235,7 +238,8 @@ export default function EngineerCameraView({
 
   const lat = (currentGps?.latitude ?? task.gps?.latitude ?? 0).toFixed(6);
   const lng = (currentGps?.longitude ?? task.gps?.longitude ?? 0).toFixed(6);
-  const acc = currentGps?.accuracy ?? task.gps?.accuracy ?? 5;
+  const acc = currentGps?.accuracy ?? task.gps?.accuracy ?? 0;
+  const accSuffix = acc > 0 ? ` (±${Math.round(acc)}m)` : '';
   const taskCode = task.id.slice(0, 8).toUpperCase();
 
   return (
@@ -280,7 +284,7 @@ export default function EngineerCameraView({
                   Chụp ảnh bổ sung
                 </Text>
                 <Text numberOfLines={1} style={styles.headerSubtitle}>
-                  #{taskCode} • {lat}, {lng} (±{acc}m)
+                  #{taskCode} • {lat}, {lng}{accSuffix}
                 </Text>
               </View>
             </View>
